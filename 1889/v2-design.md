@@ -766,6 +766,37 @@ From 2.6's measurements; the profile of v2 itself is Section 9's:
    plain hexes' rows are the other thing v1 has and v2 does not, and 2.4
    found nothing from them. Removal is what this harness measures well:
    parity against v1's own search is the bar, as it was for `cand_head`.
+   **Result (2026-11-13, two seeds, 30,000 steps at batch 256, the 2.4
+   harness and split): v2 is short of v1.** Held-out policy KL is 3.0%
+   above v1's at step 30,000 (seeds +3.1 and +2.9; seed gap 0.4%), and
+   1.9%, 2.5% and 1.8% above at steps 5,000, 10,000 and 20,000, where the
+   seed gap is 4.5%, 2.9% and 0.6%. Held-out value MSE is 13.3%, 10.8%,
+   6.6% and 5.8% above at the four steps, about the same in every phase.
+
+   | Phase at step 30,000 | Held-out rows | v2 against v1, policy KL | v1 with CENTER rows and lay features (2.4's `centers_lay`) |
+   |---|---|---|---|
+   | all | 150,000 | +3.0% | +0.3% |
+   | STOCK | 71,802 | +3.5% | +0.3% |
+   | TRACK | 19,243 | +0.7% (inside the seed gap of 1.9%) | -0.5% |
+   | DIVIDEND | 18,113 | +5.6% | +3.7% |
+   | BUY_TRAIN | 11,697 | +9.8% | -1.0% |
+   | TILE | 10,643 | +4.7% | +1.3% |
+   | SELL_AMOUNT | 2,959 | +8.3% | +3.2% |
+   | TOKEN | 2,123 | +10.2% | +3.1% |
+
+   STOCK is about 70% of the gap by rows and KL. `centers_lay` has v2's 45
+   rows of information in v1's model and is at parity, so the rows are not
+   the cause; the run does not say which of v2's other changes is (the
+   independent choice head, the TRAIN/PRICE/DIVIDEND fold, pair blocks in
+   place of relation records, 4.8M fewer parameters). Two cautions on the
+   reading. Every arm overfits in this harness: v1's held-out policy KL is
+   lowest near step 5,000-10,000 and its held-out value MSE rises from
+   0.116 at step 5,000 to 0.145 at step 30,000, with no score before step
+   5,000. And v2 fits the training rows differently: its training value
+   loss is lower than v1's early (0.088 against 0.109 at step 5,000) while
+   its held-out value MSE is higher, and its training policy KL is 18%
+   higher at step 30,000. So the value figures compare how fast the two
+   overfit, not their best points.
 2. **The profile** (`cloud/profile_1889.py`) on v2: model time, a served
    launch, extraction by phase, and the eval server's stage shares.
 3. **In play:** v2 trained from scratch beside v1's curve, then a tournament.
