@@ -259,6 +259,10 @@ def test_play_game_pruned_policy_targets(evaluator, pruning, forced_k):
     np.testing.assert_allclose(
         targets[rows, visits.argmax(axis=1)], targets.max(axis=1), atol=1e-6,
     )
+    action_lut = build_action_lut().numpy()
+    selected_slots = action_lut[record.phase_ids, trace.selected_action_ids]
+    # Action sampling uses pruned target_counts, so pruned-to-0 actions are never played.
+    assert (targets[rows, selected_slots] > 0.0).all()
     scalars = record.policy_metrics.scalars()
     assert scalars["policy/all/target_pruned_visit_fraction_mean"] > 0.0
     # Replay priority is KL(stored target || unnoised prior); the trace
@@ -271,6 +275,96 @@ def test_play_game_pruned_policy_targets(evaluator, pruning, forced_k):
     ]
     assert record.policy_priorities.shape == (record.num_examples,)
     np.testing.assert_allclose(record.policy_priorities, expected, rtol=1e-3, atol=1e-5)
+
+
+def test_play_game_samples_actions_from_pruned_visits(evaluator, monkeypatch):
+    """play_game samples from pruned target_counts, never a pruned-to-0 forced action."""
+    import train.self_play as sp_mod
+
+    real_run_search = sp_mod.run_search
+    injected = False
+
+    def run_search_with_pruned_forced_visits(
+        game, state, ev, mcts_cfg, rng, **kwargs,
+    ):
+        nonlocal injected
+        root = real_run_search(game, state, ev, mcts_cfg, rng, **kwargs)
+        if not injected and root.legal_actions is not None and len(root.legal_actions) >= 2:
+            injected = True
+            n = len(root.legal_actions)
+            priors = np.zeros(n, dtype=np.float32)
+            priors[0] = 0.85
+            priors[1] = 0.15
+            visits = np.zeros(n, dtype=np.int32)
+            visits[0] = 95
+            visits[1] = 4
+            value_sums = np.zeros((n, NUM_PLAYERS), dtype=np.float32)
+            value_sums[0, root.active_player_id] = 95.0 * 0.5
+            value_sums[1, root.active_player_id] = 4.0 * (-0.5)
+            root.priors = priors
+            root.visit_counts = visits
+            root.visit_count = 100
+            root.value_sums = value_sums
+            root_priors_out = kwargs.get("root_priors_out")
+            if root_priors_out is not None:
+                root_priors_out[:] = [priors.copy()]
+        return root
+
+    monkeypatch.setattr(sp_mod, "run_search", run_search_with_pruned_forced_visits)
+
+    class _RecordingRNG:
+        def __init__(self, seed: int) -> None:
+            self._rng = np.random.default_rng(seed)
+            self.recorded_probs: list[np.ndarray] = []
+
+        def choice(self, a, p=None):
+            assert p is not None
+            self.recorded_probs.append(np.asarray(p, dtype=np.float32).copy())
+            if len(self.recorded_probs) == 1:
+                # Pick the highest-index nonzero action so any probability
+                # leaked onto pruned action 1 would deterministically select it.
+                return int(np.flatnonzero(p > 0.0)[-1])
+            return int(self._rng.choice(a, p=p))
+
+        def __getattr__(self, name: str):
+            return getattr(self._rng, name)
+
+    config = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        num_simulations=8,
+        c_puct_initial=1.0,
+        c_puct_final=1.0,
+        temp_initial=1.0,
+        temp_final=1.0,
+        policy_target_temp_initial=1.0,
+        policy_target_temp_final=1.0,
+        forced_playouts_k=2.0,
+        policy_target_pruning="forced",
+    )
+    rng = _RecordingRNG(seed=7)
+    record = play_game(
+        evaluator, config, game_seed=7, rng=rng,  # type: ignore[arg-type]
+        collect_strategy_trace=True,
+    )
+    assert injected
+    # On move 0, action 1 had 4 forced visits that pruning stripped to 0.
+    move0_probs = rng.recorded_probs[0]
+    assert move0_probs[0] == pytest.approx(1.0)
+    assert move0_probs[1] == 0.0
+    # With equal action and target temperatures (1.0), both distributions use
+    # the exact same pruned counts, so their entropy and top-1 stats match.
+    assert record.sample_policy_entropy_mean == pytest.approx(
+        record.policy_target_entropy_mean, abs=1e-6,
+    )
+    assert record.sample_top1_action_fraction == pytest.approx(
+        record.policy_target_top1_fraction, abs=1e-6,
+    )
+    trace = record.strategy_trace
+    assert trace is not None
+    action_lut = build_action_lut().numpy()
+    selected_slots = action_lut[record.phase_ids, trace.selected_action_ids]
+    rows = np.arange(record.num_examples)
+    assert (record.policy_targets[rows, selected_slots] > 0.0).all()
 
 
 def test_pruning_config_validation():

@@ -452,7 +452,8 @@ def play_game(
         # Sparse policy target: temperature-shaped visit-count proportions
         # over legal actions, after any policy-target pruning. Setting
         # policy_target_temp_* to a constant 1.0 recovers raw visit-count
-        # targets. Action sampling below uses the unpruned visits.
+        # targets (when pruning is "none"). Action sampling below uses the
+        # pruned visits as well, so forced-playout visits are not sampled.
         assert root.visit_counts is not None
         counts = root.visit_counts.astype(np.float32)
         counts_sum = float(counts.sum())
@@ -460,6 +461,9 @@ def play_game(
         target_counts = policy_target_visits(
             root, mcts_config.c_puct, config.policy_target_pruning,
             root_priors[0], mcts_config.forced_playouts_k,
+        )
+        assert float(target_counts.sum()) > 0.0, (
+            "policy_target_visits produced zero total visits"
         )
         target_temperature = _compute_policy_target_temperature(
             move_number, config, num_players,
@@ -483,7 +487,7 @@ def play_game(
             config.temp_initial if move_count < explore_moves
             else _compute_temperature(move_number, config, num_players, epoch_config)
         )
-        sample_probs = scale_visit_counts_by_temperature(counts, temperature)
+        sample_probs = scale_visit_counts_by_temperature(target_counts, temperature)
 
         # Stats: keep target and action-sampling distributions separate.
         target_nonzero = policy_target_sparse[policy_target_sparse > 0]

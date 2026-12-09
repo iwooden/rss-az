@@ -152,9 +152,11 @@ cdef (int, int) _select_child_impl(
     so in-flight leaves never push negative Q toward 0; in-flight counts enter only
     the exploration term (pure visit-count repulsion).
 
-    With ``forced_k > 0`` (KataGo forced playouts), any action with
-    N_eff(a) < sqrt(forced_k * P(a) * N_eff_parent) is selected first, the highest
-    UCB among them winning. Locked edges (Q = -inf) are never forced.
+    With ``forced_k > 0`` (KataGo forced playouts, Wu 2019 §3.1), any
+    already-visited action (N(a) > 0) with
+    N_eff(a) < sqrt(forced_k * P(a) * N_eff_parent) is selected first, the
+    highest UCB among them winning. Unvisited actions (N(a) == 0) enter
+    organically via PUCT; locked edges (Q = -inf) are never forced.
 
     Returns (action_index, array_index).
     """
@@ -181,8 +183,10 @@ cdef (int, int) _select_child_impl(
             best_ucb = ucb
             best_idx = i
         # eff_vc < sqrt(k P N_eff) without the sqrt; eff_vc >= 0 so squaring is safe.
+        # Only already-visited children (vc > 0) are forced (Wu 2019 §3.1).
         if (
             forced_scale > 0.0
+            and vc > 0
             and <float>eff_vc * <float>eff_vc < forced_scale * priors[i]
             and not isinf(q)
             and ucb > forced_ucb

@@ -50,9 +50,10 @@ Notes below name RSS's implementations where they matter
   `dirichlet_alpha_numerator / num_legal` (10/n). `dirichlet_alpha` applies
   only when dynamic mode is off. Every root gets noise, reused roots included.
 - **Optional forced playouts.** With `forced_playouts_k > 0` (default 0;
-  KataGo uses 2), self-play roots select any child with fewer than
-  `sqrt(k * P * N)` visits first, using the noised priors and the root's
-  `visit_count` as N. Locked edges are never forced. Only `play_game` sets
+  KataGo uses 2), self-play roots select any already-visited child (`N(c) > 0`)
+  with fewer than `sqrt(k * P * N)` visits first, using the noised priors and
+  the root's `visit_count` as N (Wu 2019 §3.1). Unvisited children enter
+  organically via PUCT; locked edges are never forced. Only `play_game` sets
   `MCTSConfig.forced_playouts_k`; tournament, live play and analysis leave
   it at 0.
 - **ACQ price cap.** `max_acq_price_actions > 0` (v3 config: 8) keeps only the
@@ -124,7 +125,8 @@ Notes below name RSS's implementations where they matter
   priors, removal capped at the child's forced allotment. `raw_prior` uses
   the unnoised prior with no cap, so it also strips visits that root noise or
   since-revised Q estimates earned. Forced playouts require one of these.
-  Action sampling and A0GB use unpruned visits.
+  Action sampling uses the pruned visits; A0GB uses unpruned visits (whose
+  argmax child at the root is unchanged by pruning).
 - **Outcome/A0GB blend by epoch.** `compute_epoch_config` gives
   `value_blend_alpha = 0` before zero-indexed epoch `value_blend_start_epoch`
   (10), rising linearly to `value_blend_final` (default 1) at

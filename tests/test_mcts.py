@@ -1011,11 +1011,66 @@ class _PeakedRootEvaluator:
         return np.zeros(NUM_PLAYERS, dtype=np.float32)
 
 
+class _VisitedPoorSecondEvaluator:
+    """Root has a strong top action, a visited-but-poor 2nd action, and tiny-prior tail."""
+
+    def __init__(self) -> None:
+        self._second_company: int = -1
+
+    def evaluate(self, state):
+        action_ids = np.empty(MAX_ACTION_SIZE, dtype=np.uint16)
+        n = enumerate_legal_actions_py(state, action_ids)
+        child1 = GameState.from_array(state._array.copy(), NUM_PLAYERS)
+        DRIVER.apply_action(child1, int(action_ids[1]))
+        self._second_company = TURN.get_active_company(child1)
+        priors = np.full(n, 0.002, dtype=np.float32)
+        priors[1] = 0.25
+        priors[0] = 1.0 - 0.25 - 0.002 * (n - 2)
+        values = np.zeros(NUM_PLAYERS, dtype=np.float32)
+        return priors, values, action_ids[:n].copy(), n, get_decision_phase_py(state)
+
+    def evaluate_leaves(self, state_arrays, legal_mask):
+        from entities.company import COMPANIES
+
+        priors = np.zeros_like(legal_mask, dtype=np.float32)
+        first = np.argmax(legal_mask, axis=1)
+        priors[np.arange(len(state_arrays)), first] = 1.0
+        values = np.full((len(state_arrays), NUM_PLAYERS), 0.5, dtype=np.float32)
+        for i, row in enumerate(state_arrays):
+            st = GameState.from_array(row, NUM_PLAYERS)
+            if (
+                TURN.get_active_company(st) == self._second_company
+                or COMPANIES[self._second_company].is_owned_by_player(st, 0)
+            ):
+                values[i] = -0.5
+        return priors, values
+
+    def evaluate_terminal(self, state):
+        return np.zeros(NUM_PLAYERS, dtype=np.float32)
+
+
 class TestForcedPlayouts:
     def test_under_allotment_action_is_forced(self):
         root = _forced_candidate_root()
         assert select_child(root, c_puct=1.0)[0] == 0
         assert select_child(root, c_puct=1.0, forced_k=2.0)[0] == 1
+
+    def test_unvisited_action_is_not_forced(self):
+        # Identical to _forced_candidate_root except action 1 has 0 visits:
+        # sqrt(2 * 0.02 * 91) ~= 1.91 > 0, yet KataGo forced playouts
+        # (Wu 2019 §3.1) only force already-visited children (vc > 0).
+        root = _make_expanded_node(
+            active_player=0, num_actions=2,
+            priors=np.array([0.98, 0.02], dtype=np.float32),
+            visit_counts=np.array([90, 0], dtype=np.int32),
+            value_sums=np.array([[45.0, 0, 0], [-0.5, 0, 0]], dtype=np.float32),
+        )
+        assert select_child(root, c_puct=1.0, forced_k=2.0)[0] == 0
+        # An in-flight visit does not make vc > 0; wait until a visit completes.
+        assert root.in_flight_counts is not None
+        root.in_flight_counts[1] = 1
+        root.in_flight_count = 1
+        assert select_child(root, c_puct=1.0, forced_k=2.0)[0] == 0
 
     def test_locked_edge_is_never_forced(self):
         root = _forced_candidate_root()
@@ -1038,22 +1093,45 @@ class TestForcedPlayouts:
         assert node is child
         assert action == 0
 
-    def test_search_gives_every_root_child_its_allotment(self, game_state):
+    def test_search_does_not_force_unvisited_actions(self, game_state):
+        k = 2.0
+        config = MCTSConfig(
+            num_simulations=400, search_batch_size=1, dirichlet_epsilon=0,
+            num_players=NUM_PLAYERS, forced_playouts_k=k,
+        )
+        root = run_search(RSS_GAME, game_state, _PeakedRootEvaluator(), config)
+        assert root.priors is not None and root.visit_counts is not None
+        allotment = np.sqrt(k * root.priors * root.visit_count)
+        # Even though allotment > 1 for the 0.2% actions, PUCT never visits
+        # them and forced playouts must not force vc == 0 edges.
+        assert (allotment[1:] > 1.0).all()
+        assert (root.visit_counts[1:] == 0).all()
+        assert root.visit_count == 1 + int(root.visit_counts.sum())
+
+    def test_search_gives_visited_root_children_their_allotment(self, game_state):
         k = 2.0
         for forced_k in (0.0, k):
             config = MCTSConfig(
                 num_simulations=400, search_batch_size=1, dirichlet_epsilon=0,
-                num_players=NUM_PLAYERS, forced_playouts_k=forced_k,
+                c_puct=1.0, num_players=NUM_PLAYERS, forced_playouts_k=forced_k,
             )
-            root = run_search(RSS_GAME, game_state, _PeakedRootEvaluator(), config)
+            root = run_search(
+                RSS_GAME, game_state, _VisitedPoorSecondEvaluator(), config,
+            )
             assert root.priors is not None and root.visit_counts is not None
             allotment = np.sqrt(k * root.priors * root.visit_count)
+            # Tiny-prior actions stay unvisited under both settings.
+            assert (root.visit_counts[2:] == 0).all()
+            assert root.visit_counts[1] > 0
             if forced_k == 0.0:
-                # Without forcing, plain PUCT starves the 0.2% actions.
-                assert (root.visit_counts[1:] == 0).all()
+                # Without forcing, plain PUCT abandons the poor 2nd action
+                # well below its forced allotment.
+                assert root.visit_counts[1] + 1 < allotment[1]
             else:
-                # The final selection can raise N past an allotment boundary.
-                assert (root.visit_counts + 1 > allotment).all()
+                # Every visited root child receives its full forced allotment
+                # (the final selection can raise N past an allotment boundary).
+                visited = root.visit_counts > 0
+                assert (root.visit_counts[visited] + 1 > allotment[visited]).all()
             assert root.visit_count == 1 + int(root.visit_counts.sum())
 
     @pytest.mark.parametrize("bs", [1, 8])
