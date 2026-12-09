@@ -831,11 +831,34 @@ def _sync_eval_servers(
     *,
     timeout: float = 300.0,
 ) -> None:
-    """Push the trainer's current weights into all eval-server replicas."""
+    """Push the trainer's current weights into eval-server replicas.
+
+    Same-device CUDA eval servers share parameter storage with the trainer
+    zero-copy via CUDA IPC and already observe in-place optimizer updates
+    once the trainer's CUDA stream is synchronized; only cross-device or CPU
+    replicas receive a CPU state-dict snapshot copy.
+    """
     if not eval_servers:
         return
-    state_dict = _model_state_dict_cpu_snapshot(model)
+    replica_servers: list[EvaluationServer] = []
+    ipc_device_indices: set[int] = set()
     for server in eval_servers:
+        server.check_alive()
+        if server.shares_cuda_ipc_with(model):
+            idx = (
+                server.device.index
+                if server.device.index is not None
+                else torch.cuda.current_device()
+            )
+            ipc_device_indices.add(idx)
+        else:
+            replica_servers.append(server)
+    for idx in ipc_device_indices:
+        torch.cuda.synchronize(idx)
+    if not replica_servers:
+        return
+    state_dict = _model_state_dict_cpu_snapshot(model)
+    for server in replica_servers:
         server.sync_weights(state_dict, timeout=timeout)
 
 
@@ -1739,7 +1762,8 @@ def main() -> None:
 
                 logger.end_training()
                 if eval_servers:
-                    print("Syncing eval server weights...")
+                    if any(not s.shares_cuda_ipc_with(model) for s in eval_servers):
+                        print("Syncing eval server weights...")
                     _sync_eval_servers(eval_servers, model)
 
                 avg_losses = average_training_metrics(epoch_losses)

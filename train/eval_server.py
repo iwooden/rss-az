@@ -72,12 +72,12 @@ partition size / 64)`` uint64 words, with each word padded to its own
 Workers atomically set their bit in the appropriate word via fetch-or
 (release); the server atomically exchanges each word to zero (acquire)
 to claim all pending work in O(W + k ready). A per-server mp.Event
-doorbell wakes idle servers. Done-notification is a per-server
-mp.Condition plus a shared-memory uint8 ``done_flags`` array: the
-scatter thread takes the condition lock once per batch, stamps
-``done_flags[widx]=1`` for every completed worker, and calls
-``notify_all`` a single time — eliminating the per-worker Event.set
-burst that used to dominate the scatter thread.
+doorbell wakes idle servers. Done-notification uses a per-worker
+mp.Event plus a shared-memory int64 ``result_gen`` counter: the scatter
+thread (off the main GPU-launch critical path) increments
+``result_gen[widx]`` and sets ``worker_done_events[widx]`` only for the
+workers in that completed batch, avoiding shared-condition lock
+contention and spurious wakeups across idle workers in the partition.
 
 **Multi-server concurrency:**
 
@@ -247,6 +247,69 @@ def _partition_request_groups(
     return groups
 
 
+def _select_launch_groups(
+    cnts: np.ndarray,
+    *,
+    n_req: int,
+    actual_launch_cap: int,
+    min_batch_size: int,
+    flush_tail: bool = False,
+) -> tuple[list[RequestBatchGroup], RequestBatchGroup | None]:
+    """Partition requests into launch groups, optionally retaining a tiny tail.
+
+    When ``min_batch_size > 0`` and ``not flush_tail``, if partitioning splits
+    accumulated requests into multiple groups and the final group has fewer
+    than ``min_batch_size`` states, return ``(groups[:-1], groups[-1])`` so the
+    caller launches the full prefix groups and retains the sub-floor tail in
+    its accumulator for the next drain or timeout flush.
+    """
+    groups = _partition_request_groups(
+        cnts,
+        n_req=n_req,
+        actual_launch_cap=actual_launch_cap,
+    )
+    if (
+        not flush_tail
+        and min_batch_size > 0
+        and len(groups) > 1
+        and groups[-1].actual_n < min_batch_size
+    ):
+        return groups[:-1], groups[-1]
+    return groups, None
+
+
+def _canonical_device(device: torch.device) -> torch.device:
+    """Resolve an unindexed ``cuda`` device to its concrete device index."""
+    if device.type == "cuda" and device.index is None:
+        return torch.device("cuda", torch.cuda.current_device())
+    return device
+
+
+def _cuda_ipc_state_ptrs(
+    model: torch.nn.Module,
+    server_device: torch.device,
+) -> dict[str, int] | None:
+    """Snapshot state-dict data pointers if ``model`` shares CUDA IPC storage
+    with an eval server on ``server_device``.
+
+    Returns ``None`` for CPU servers, empty state dicts, or models whose
+    state-dict tensors live on a different device than ``server_device``.
+    """
+    if server_device.type != "cuda":
+        return None
+    target = _canonical_device(server_device)
+    base_model = getattr(model, "_orig_mod", model)
+    state = base_model.state_dict()
+    if not state:
+        return None
+    ptrs: dict[str, int] = {}
+    for name, tensor in state.items():
+        if tensor.device.type != "cuda" or _canonical_device(tensor.device) != target:
+            return None
+        ptrs[name] = tensor.data_ptr()
+    return ptrs
+
+
 class SharedEvalBuffers:
     """Pre-allocated shared memory for zero-copy worker <-> server communication.
 
@@ -379,13 +442,11 @@ class SharedEvalBuffers:
         # Per-worker state counts (how many states in current request).
         self._counts = torch.zeros(num_workers, dtype=torch.int32).share_memory_()
 
-        # Per-worker done flags (server → worker). Written by the scatter
-        # thread under its server's ``done_cond`` lock; read by the owning
-        # worker both under the lock (for the wait-loop predicate) and
-        # outside (for the pre-publish clear, which is safe because the
-        # flag is only ever transitioned 1→0 by its owner between request
-        # cycles and 0→1 by the server after the bitmap submission).
-        self._done_flags = torch.zeros(num_workers, dtype=torch.uint8).share_memory_()
+        # Monotonic per-worker completion counter (server → worker).
+        # Incremented by the server after scattering outputs into shared
+        # memory and before signaling ``worker_done_events[widx]``; checked
+        # by the owning worker to guard against spurious Event wakeups.
+        self._result_gen = torch.zeros(num_workers, dtype=torch.int64).share_memory_()
 
         # Bitmap signaling and events — initialized lazily via init_bitmap().
         self._submitted_masks: torch.Tensor | None = None
@@ -393,7 +454,7 @@ class SharedEvalBuffers:
         self._worker_to_server: np.ndarray | None = None
         self._worker_to_local_idx: np.ndarray | None = None
         self.server_events: list[Any] | None = None
-        self.done_conds: list[Any] | None = None
+        self.worker_done_events: list[Any] | None = None
 
     # ------------------------------------------------------------------
     # Per-worker input accessors. Numpy views are created on-demand
@@ -477,10 +538,11 @@ class SharedEvalBuffers:
 
         # Per-server doorbell events (wake idle servers on new work)
         self.server_events = [ctx.Event() for _ in range(num_servers)]
-        # Per-server done-conditions (one shared condvar per server partition).
-        # Workers in partition P wait on done_conds[P]; the server's scatter
-        # thread notifies it exactly once per batch after stamping flags.
-        self.done_conds = [ctx.Condition() for _ in range(num_servers)]
+        # Per-worker done events (one mp.Event per worker slot). Each worker
+        # sleeps only on its own event, and the scatter thread wakes only the
+        # workers in the completed batch — avoiding shared-condition lock
+        # contention and thundering-herd wakeups across the whole partition.
+        self.worker_done_events = [ctx.Event() for _ in range(self.num_workers)]
 
     def get_bitmap_arrays(self) -> tuple[np.ndarray, np.ndarray]:
         """Return (submitted_masks_uint64, counts_int32) numpy views.
@@ -499,13 +561,13 @@ class SharedEvalBuffers:
         assert self._worker_to_local_idx is not None
         return int(self._worker_to_server[worker_idx]), int(self._worker_to_local_idx[worker_idx])
 
-    def get_done_flags_np(self) -> np.ndarray:
-        """uint8 (num_workers,) view of the shared done-flag array.
+    def get_result_gen_np(self) -> np.ndarray:
+        """int64 (num_workers,) view of the shared per-worker completion counters.
 
         Numpy views over shared-memory torch tensors don't survive spawn
         pickling, so each process must call this for its own view.
         """
-        return self._done_flags.numpy()
+        return self._result_gen.numpy()
 
 
 def _warmup_compiled_model(
@@ -904,10 +966,10 @@ def _eval_server_serve(
     # Bitmap and event handles
     submitted_masks, sig_counts = shared_bufs.get_bitmap_arrays()
     num_words = shared_bufs._num_words
-    assert shared_bufs.done_conds is not None
+    assert shared_bufs.worker_done_events is not None
     assert shared_bufs.server_events is not None
-    done_cond = shared_bufs.done_conds[server_id]
-    done_flags_np = shared_bufs.get_done_flags_np()
+    worker_done_events = shared_bufs.worker_done_events
+    result_gen_np = shared_bufs.get_result_gen_np()
     server_event = shared_bufs.server_events[server_id]
 
     # Pre-allocate request arrays (filled each drain, avoids per-batch alloc)
@@ -916,11 +978,8 @@ def _eval_server_serve(
 
     # --- Async-completion infrastructure ---------------------------------
     # The scatter thread takes the blocking cuda.synchronize() and the
-    # done-notify work off the main serve loop's critical path. Profiling
-    # before this change showed 70% of wall time in synchronize and 14%
-    # in the per-worker Event.set burst — both are now pipelined behind
-    # batch N+1's input prep and GPU launch, and the burst itself has
-    # collapsed to a single notify_all on a shared condition.
+    # per-worker done-event wakeups off the main serve loop's critical path
+    # so they overlap with batch N+1's input prep and GPU launch.
     #
     # Slot ownership:
     #   main thread  — writes pin_*[slot] inputs, launches GPU work,
@@ -928,8 +987,8 @@ def _eval_server_serve(
     #                  the slot off via _scatter_jobs.
     #   scatter thr  — event.synchronize() (releases GIL → main runs free),
     #                  reads pin_priors[slot]/pin_val[slot] into shared
-    #                  memory, stamps per-worker done_flags and notifies
-    #                  the done-condition, returns the slot via _free_slots.
+    #                  memory, bumps result_gen and sets each completed
+    #                  worker's done event, returns the slot via _free_slots.
     #
     # The single recorded event covers BOTH halves of the slot's lifetime:
     # the H→D copies must have completed (GPU copy engine finished reading
@@ -963,13 +1022,13 @@ def _eval_server_serve(
                 all_priors_np.view(np.int8), all_values_np,
                 widx_copy, cnts_copy, n_req, priors_row_bytes,
             )
-            # Consolidated wake: one lock acquire, N byte stores, one
-            # notify_all. Replaces the old per-worker Event.set() burst
-            # (N × (lock + notify + unlock)).
-            with done_cond:
-                for i in range(n_req):
-                    done_flags_np[widx_copy[i]] = 1
-                done_cond.notify_all()
+            # Targeted per-worker wake: bump each completed worker's generation
+            # counter, then set only its own Event (avoiding a shared-condition
+            # thundering herd across all sleeping workers in the partition).
+            for i in range(n_req):
+                w = int(widx_copy[i])
+                result_gen_np[w] += 1
+                worker_done_events[w].set()
             with _stats_lock:
                 stats.record_batch(actual_n, launch_n, perf_counter() - start_ti)
             _free_slots.put(slot)
@@ -1130,10 +1189,10 @@ def _eval_server_serve(
                 all_priors_np.view(np.int8), all_values_np,
                 widx_copy, cnts_copy, n_req, priors_row_bytes,
             )
-            with done_cond:
-                for i in range(n_req):
-                    done_flags_np[widx_copy[i]] = 1
-                done_cond.notify_all()
+            for i in range(n_req):
+                w = int(widx_copy[i])
+                result_gen_np[w] += 1
+                worker_done_events[w].set()
             stats.record_batch(actual_n, launch_n, perf_counter() - start_ti)
             _free_slots.put(slot)
             stats.charge(SCATTER)
@@ -1227,6 +1286,7 @@ def _eval_server_serve(
         _accum_cnts = np.empty(partition_size, dtype=np.int32)
         _accum_n = 0          # number of worker entries in accumulator
         _accum_states = 0     # sum of cnts across accumulator entries
+        _partial_deadline: float | None = None
         _timeout_s = max(min_batch_timeout_ms, 0.0) / 1000.0
 
         while not stop_event.is_set():
@@ -1238,16 +1298,76 @@ def _eval_server_serve(
                 _widx_buf, _cnt_buf, server_id, worker_start, num_words,
             )
             if num_drained > 0:
+                if _accum_n == 0:
+                    _partial_deadline = perf_counter() + _timeout_s
                 _accum_widx[_accum_n:_accum_n + num_drained] = _widx_buf[:num_drained]
                 _accum_cnts[_accum_n:_accum_n + num_drained] = _cnt_buf[:num_drained]
                 _accum_n += num_drained
                 _accum_states += int(_cnt_buf[:num_drained].sum())
 
-            # Submit once the accumulator crosses the floor. A single
-            # drain can push us well past min_batch_size — submit all
-            # of it in one forward pass (bounded by the partition's
-            # natural max_batch).
+            # Submit once the accumulator crosses the floor. If partitioning
+            # into launch-cap chunks leaves a sub-floor tail group, retain it
+            # in the accumulator so it coalesces with the next drain (or
+            # flushes on timeout) instead of launching a tiny tail batch.
             if _accum_states >= min_batch_size:
+                stats.charge(GATHER)
+                launch_groups, tail_group = _select_launch_groups(
+                    _accum_cnts,
+                    n_req=_accum_n,
+                    actual_launch_cap=actual_launch_cap,
+                    min_batch_size=min_batch_size,
+                    flush_tail=False,
+                )
+                for group in launch_groups:
+                    _infer_and_scatter(
+                        _accum_widx[group.start:group.end],
+                        _accum_cnts[group.start:group.end],
+                        group.end - group.start,
+                    )
+                if tail_group is not None:
+                    rem = tail_group.end - tail_group.start
+                    _accum_widx[:rem] = _accum_widx[tail_group.start:tail_group.end].copy()
+                    _accum_cnts[:rem] = _accum_cnts[tail_group.start:tail_group.end].copy()
+                    _accum_n = rem
+                    _accum_states = tail_group.actual_n
+                    _partial_deadline = perf_counter() + _timeout_s
+                else:
+                    _accum_n = 0
+                    _accum_states = 0
+                    _partial_deadline = None
+
+            # Idle / doorbell handling.
+            if _accum_n == 0:
+                _check_stats_report()
+                _check_weight_sync()
+                _idle_wait()
+                if num_drained == 0:
+                    with _stats_lock:
+                        stats.record_idle(perf_counter() - _tp)
+                stats.charge(IDLE)
+            else:
+                # Have partial work — wait up to the cumulative deadline for
+                # more arrivals, then flush all accumulated groups on timeout
+                # (anti-starvation for epoch end and single-worker root evals).
+                _check_stats_report()
+                _check_weight_sync()
+                assert _partial_deadline is not None
+                remaining = _partial_deadline - perf_counter()
+                if remaining > 0.0:
+                    server_event.clear()
+                    if _peek(submitted_masks, server_id, num_words):
+                        continue
+                    if server_event.wait(timeout=remaining):
+                        continue
+                extra = _drain(
+                    submitted_masks, sig_counts,
+                    _widx_buf, _cnt_buf, server_id, worker_start, num_words,
+                )
+                if extra > 0:
+                    _accum_widx[_accum_n:_accum_n + extra] = _widx_buf[:extra]
+                    _accum_cnts[_accum_n:_accum_n + extra] = _cnt_buf[:extra]
+                    _accum_n += extra
+                    _accum_states += int(_cnt_buf[:extra].sum())
                 stats.charge(GATHER)
                 for group in _partition_request_groups(
                     _accum_cnts,
@@ -1261,38 +1381,7 @@ def _eval_server_serve(
                     )
                 _accum_n = 0
                 _accum_states = 0
-
-            # Idle / doorbell handling.
-            if _accum_n == 0:
-                _check_stats_report()
-                _check_weight_sync()
-                _idle_wait()
-                if num_drained == 0:
-                    with _stats_lock:
-                        stats.record_idle(perf_counter() - _tp)
-                stats.charge(IDLE)
-            else:
-                # Have partial work — brief wait for more arrivals, then
-                # flush whatever's accumulated on timeout (anti-starvation
-                # for epoch end and single-worker root evals).
-                _check_stats_report()
-                _check_weight_sync()
-                server_event.clear()
-                if not _peek(submitted_masks, server_id, num_words):
-                    if not server_event.wait(timeout=_timeout_s):
-                        stats.charge(GATHER)
-                        for group in _partition_request_groups(
-                            _accum_cnts,
-                            n_req=_accum_n,
-                            actual_launch_cap=actual_launch_cap,
-                        ):
-                            _infer_and_scatter(
-                                _accum_widx[group.start:group.end],
-                                _accum_cnts[group.start:group.end],
-                                group.end - group.start,
-                            )
-                        _accum_n = 0
-                        _accum_states = 0
+                _partial_deadline = None
     else:
         # --- Greedy loop (no min batch, no accumulation, no timeout) ---
         while not stop_event.is_set():
@@ -1327,8 +1416,8 @@ def _eval_server_serve(
             _check_weight_sync()
 
     # Drain the scatter thread: any batches launched before stop_event was
-    # observed must finish their notify so workers aren't left stuck on
-    # done_cond.wait(). The sentinel tells the thread to exit once it's
+    # observed must finish signaling their worker_done_events so workers aren't
+    # left stuck waiting. The sentinel tells the thread to exit once it's
     # worked through the queue.
     _scatter_jobs.put(None)
     _scatter_thread.join()
@@ -1409,6 +1498,25 @@ class EvaluationServer:
         self._mp_context = ctx
         self._server_id = server_id
         self._shared_bufs = shared_bufs
+        self.device = device
+        self._ipc_device: torch.device | None = (
+            _canonical_device(device) if device.type == "cuda" else None
+        )
+        self._ipc_state_ptrs: dict[str, int] | None = _cuda_ipc_state_ptrs(
+            model, device,
+        )
+
+    def shares_cuda_ipc_with(self, model: torch.nn.Module) -> bool:
+        """Whether this server observes ``model``'s live GPU storage via CUDA IPC.
+
+        True only when the server started on the same CUDA device as ``model``
+        (so spawn passed every state-dict tensor via CUDA IPC and the server's
+        ``model.to(device)`` was a no-op) and every tensor in ``model``'s
+        current state dict still resides at the same device address.
+        """
+        if self._ipc_state_ptrs is None or self._ipc_device is None:
+            return False
+        return _cuda_ipc_state_ptrs(model, self._ipc_device) == self._ipc_state_ptrs
 
     def start(self) -> None:
         """Start the server process."""
@@ -1454,6 +1562,8 @@ class EvaluationServer:
     def stop(self) -> None:
         """Signal the server to stop and wait for it."""
         self._stop_event.set()
+        if self._shared_bufs.server_events is not None:
+            self._shared_bufs.server_events[self._server_id].set()
         if self._process is not None:
             self._process.join(timeout=5.0)
             if self._process.is_alive():
@@ -1558,14 +1668,15 @@ class RemoteEvaluator(BaseEvaluator):
     Hot path is pure numpy: workers fill transformer token buffers and their
     relation records, or a packed layout's vectors, and a dense
     ``unified_dim`` legal mask into shared-memory slots, publish a bitmap
-    bit, and sleep on the per-server done-condition until a shared-memory done
-    flag flips. Returned priors are already masked and softmaxed on the GPU;
-    values are in canonical player order.
+    bit, and sleep on their own per-worker ``mp.Event`` until the server
+    bumps their shared-memory ``result_gen`` counter and signals it. Returned
+    priors are already masked and softmaxed on the GPU; values are in
+    canonical player order.
 
     Communication uses per-server uint64 bitmap arrays (W cache-line-padded
-    words each) for lockfree request submission (atomic fetch-or) and a
-    per-server mp.Condition + shm ``done_flags`` array for done notification
-    (one notify_all per batch instead of N per-worker Event.set() calls).
+    words each) for lockfree request submission (atomic fetch-or) and
+    per-worker ``mp.Event`` + shm ``result_gen`` counters for targeted done
+    notification (waking only the workers in each completed batch).
 
     Invariant: each worker may have at most one outstanding eval request
     at a time. Output slots are keyed by worker_idx alone (no request id),
@@ -1630,19 +1741,19 @@ class RemoteEvaluator(BaseEvaluator):
         self._profile = profile
         self._stats: EvalClientStats | None = EvalClientStats() if profile else None
 
-        # Bitmap signaling: atomic fetch-or to publish, per-server
-        # Condition + shm done flag for completion.
+        # Bitmap signaling: atomic fetch-or to publish, per-worker Event +
+        # shm result_gen counter for targeted completion wakeups.
         from mcts.mcts_core import worker_publish_request
         self._submitted_masks, self._sig_counts = shared_bufs.get_bitmap_arrays()
         self._num_words = shared_bufs._num_words
         self._publish = worker_publish_request
         self._server_id, self._local_idx = shared_bufs.get_worker_mapping(worker_idx)
-        assert shared_bufs.done_conds is not None, (
+        assert shared_bufs.worker_done_events is not None, (
             "SharedEvalBuffers.init_bitmap() must be called before creating RemoteEvaluator"
         )
         assert shared_bufs.server_events is not None
-        self._done_cond = shared_bufs.done_conds[self._server_id]
-        self._done_flags_np = shared_bufs.get_done_flags_np()
+        self._done_event = shared_bufs.worker_done_events[worker_idx]
+        self._result_gen_np = shared_bufs.get_result_gen_np()
         self._server_event = shared_bufs.server_events[self._server_id]
 
     def _fill_mask_row(
@@ -1660,31 +1771,31 @@ class RemoteEvaluator(BaseEvaluator):
     def _request_eval(self, n: int) -> None:
         """Publish request via bitmap, wake server if needed, sleep until done.
 
-        Uses a per-server mp.Condition + shared-memory ``done_flags``
-        byte array. Clearing our flag outside the condition's lock is
-        safe because this worker is the only actor that transitions it
-        1→0 (and only here, strictly between response observation and
-        next publish); the server only transitions it 0→1 after observing
-        the bitmap bit we set in ``publish``.
+        Uses a per-worker ``mp.Event`` paired with a monotonic shared-memory
+        ``result_gen`` counter. Clearing the event strictly before publishing
+        the bitmap bit makes lost wakeups impossible because each worker has
+        at most one outstanding request at a time, so the server cannot
+        complete this request and call ``set()`` before ``clear()``.
         """
-        self._done_flags_np[self._worker_idx] = 0
+        widx = self._worker_idx
+        expected_gen = int(self._result_gen_np[widx]) + 1
+        self._done_event.clear()
         became_nonempty = self._publish(
             self._submitted_masks, self._sig_counts,
-            self._worker_idx, self._server_id, self._local_idx, n,
+            widx, self._server_id, self._local_idx, n,
             self._num_words,
         )
         if became_nonempty:
             self._server_event.set()
         deadline = perf_counter() + self._EVAL_TIMEOUT
-        with self._done_cond:
-            while self._done_flags_np[self._worker_idx] == 0:
-                remaining = deadline - perf_counter()
-                if remaining <= 0:
-                    raise RuntimeError(
-                        f"Eval server did not respond within {self._EVAL_TIMEOUT}s "
-                        f"(worker {self._worker_idx}, batch {n})"
-                    )
-                self._done_cond.wait(timeout=remaining)
+        while int(self._result_gen_np[widx]) != expected_gen:
+            remaining = deadline - perf_counter()
+            if remaining <= 0:
+                raise RuntimeError(
+                    f"Eval server did not respond within {self._EVAL_TIMEOUT}s "
+                    f"(worker {widx}, batch {n})"
+                )
+            self._done_event.wait(timeout=remaining)
 
     def evaluate(
         self, state: Any,

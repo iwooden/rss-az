@@ -95,12 +95,12 @@ This cleanly separates:
   * **Issue:** Starting at 800 sims on Epoch 0 (vs `v3-09-20-26`'s `100 -> 800`) and running full 800–1600 sims on every micro-decision burns 3–5× more GPU inference than needed while packing ~570 correlated rows per game into the buffer.
   * **Recommended fix:** Implement playout cap randomization (e.g., 75% fast ~150-sim searches excluded from policy training, 25% full 800–1600-sim searches recorded) + `100–200 -> 800+` epoch warmup. Simultaneously gives **~3× faster games/hour** and **~4× more distinct games** in the same buffer row count.
 
-- [ ] **P1-13 `[PERF]` `[Both]` Blocking mid-step GPU sync on `if torch.isnan(total_loss):`**
+- [x] **P1-13 `[PERF]` `[Both]` Blocking mid-step GPU sync on `if torch.isnan(total_loss):`**
   * **Where:** [`train/trainer.py:724`](train/trainer.py#L724)
   * **Issue:** Evaluates a CUDA scalar in Python *between forward and backward*, forcing a full `cudaStreamSynchronize` on every single training step before `backward()` launches (contradicting the comment at line 698).
   * **Recommended fix:** Check finiteness via the post-step `all_scalars` sync (or skip when not debugging).
 
-- [ ] **P1-14 `[PERF]` `[Both]` Eval-server batching & 128-worker `Condition.notify_all()` contention**
+- [x] **P1-14 `[PERF]` `[Both]` Eval-server batching & 128-worker `Condition.notify_all()` contention** *(retained sub-min-batch tail fragments with cumulative partial timeout, replaced shared `done_cond` with per-worker `mp.Event`s + `result_gen`)*
   * **Where:** [`train/eval_server.py:969-972, 1250-1263`](train/eval_server.py#L1250-L1263)
   * **Issue:** `eval_min_batch_size = 8` equals `search_batch_size = 8`, so a single worker triggers a GPU launch immediately; `_partition_request_groups` also flushes tiny tail fragments (`264 -> 256 + 8`) instead of leaving them in `_accum`. Every launch calls `done_cond.notify_all()`, waking ~96 irrelevant sleeping workers per batch.
   * **Recommended fix:** Raise `eval_min_batch_size` (e.g. 64–128 with a short timeout), keep tail fragments below `min_batch_size` in `_accum`, and shard wakeup conditions/events (e.g. per-worker or 4–8 buckets).
@@ -130,7 +130,7 @@ This cleanly separates:
   * **Where:** [`train/self_play.py:403, 470-474`](train/self_play.py#L403-L474)
   * **Issue:** Buckets against unused `policy_target_temp` move windows `[100..200]` instead of active `temp_anneal_*_pcts` (`0.3–0.6`).
 
-- [ ] **P1-20 `[PERF]` `[Both]` Redundant CPU weight snapshot sync for same-device CUDA-IPC eval servers**
+- [x] **P1-20 `[PERF]` `[Both]` Redundant CPU weight snapshot sync for same-device CUDA-IPC eval servers**
   * **Where:** [`train/main.py:1741-1743`](train/main.py#L1741-L1743)
   * **Issue:** Unconditionally serializes weights through CPU numpy + pickle + `load_state_dict` even for same-device servers that already share CUDA IPC parameter storage.
 

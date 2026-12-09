@@ -284,7 +284,9 @@ Notes below name RSS's implementations where they matter
   server) the server upcasts a token model's fp16 wire to fp32 on the device.
   A packed model casts its input to fp32 itself, so its device buffer stays
   fp16 in every mode, and its warmup traces fp16 inputs. After training,
-  every server reloads a CPU snapshot (`_sync_eval_servers`). `bucketed`
+  same-device CUDA servers synchronize on the trainer's CUDA stream (observing
+  in-place optimizer updates via CUDA IPC), while cross-device and CPU
+  replicas reload a CPU snapshot (`_sync_eval_servers`). `bucketed`
   mode pads launches to powers of 2.
 - **Launch and stage tags.** `eval_server/` gives each epoch's real and
   launched (padded) rows, launches by launched size, and the serve loop's time

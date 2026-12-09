@@ -700,7 +700,7 @@ class Trainer:
         # Order: policy_loss, value_loss, total_loss, target_entropy,
         # policy_loss_residual, policy_kl_sampled, *per-phase, *pass-stats,
         # *count policy, *count value, *raw value stats, *per-phase target
-        # entropy.
+        # entropy, raw_total_loss, raw_policy_loss[, grad_norm].
         # ``pass_stats`` carries (pass_abs, action_abs) interleaved over the
         # phases in policy.phases_with_pass_slot — used to detect logit-scale drift
         # between the Linear(d, 1) pass heads and the q·k/√dp scored logits.
@@ -719,13 +719,8 @@ class Trainer:
             per_count_value_means,
             raw_value_stats.to(per_count_value_means.dtype),
             per_phase_entropy_means,
+            torch.stack([total_loss.detach(), policy_loss.detach()]),
         ])
-
-        if torch.isnan(total_loss):
-            raise RuntimeError(
-                f"NaN loss at step {self._global_step}: "
-                f"policy={policy_loss.item()}, value={value_loss.item()}"
-            )
 
         # Backward + optimize
         self.optimizer.zero_grad()
@@ -749,11 +744,18 @@ class Trainer:
         if self._aux_scheduler is not None:
             self._aux_scheduler.step()
 
-        self._global_step += 1
-
-        # Single H←D sync for all scalars.
+        # Single H←D sync for all scalars (including the NaN guard, avoiding a
+        # mid-step GPU sync between forward and backward).
         scalars = all_scalars.tolist()
         grad_norm_value = scalars.pop() if self.config.grad_clip > 0 else None
+        raw_policy_loss = scalars.pop()
+        raw_total_loss = scalars.pop()
+        if math.isnan(raw_total_loss):
+            raise RuntimeError(
+                f"NaN loss at step {self._global_step}: "
+                f"policy={raw_policy_loss}, value={scalars[1]}"
+            )
+        self._global_step += 1
         result: dict[str, float] = {
             "policy_loss": scalars[0],
             "value_loss": scalars[1],

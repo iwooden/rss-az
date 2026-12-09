@@ -314,3 +314,69 @@ def test_train_step_mixed_batch_uses_masked_value_mse_and_max_width_inputs() -> 
         get_num_tokens(5),
     )
     assert model.last_relations_dtype == torch.uint8
+
+
+def test_train_step_detects_nan_loss_via_single_post_step_sync(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NaN loss raises RuntimeError without a mid-step torch.isnan GPU sync."""
+
+    class NaNValueModel(ConstantValueModel):
+        def __init__(self, num_players: int, *, produce_nan: bool) -> None:
+            super().__init__(num_players)
+            self.produce_nan = produce_nan
+
+        def forward(
+            self,
+            tokens: torch.Tensor,
+            legal_masks: torch.Tensor,
+            relations: torch.Tensor,
+        ) -> tuple[torch.Tensor, torch.Tensor]:
+            logits, values = super().forward(tokens, legal_masks, relations)
+            if self.produce_nan:
+                values = values + float("nan")
+            return logits, values
+
+    def _forbid_torch_isnan(*_args, **_kwargs):
+        raise AssertionError("train_step must not call torch.isnan mid-step")
+
+    monkeypatch.setattr(torch, "isnan", _forbid_torch_isnan)
+
+    cfg = TrainingConfig(
+        model_path="nn/transformer-v2.py",
+        num_players=NUM_PLAYERS,
+        optimizer="adamw",
+        batch_size=1,
+        num_epochs=1,
+        training_steps_per_epoch=2,
+        warmup_epochs=0,
+        learning_rate=1e-3,
+        policy_loss_weight=0.0,
+        value_loss_weight=1.0,
+        grad_clip=1.0,
+    )
+    model = NaNValueModel(NUM_PLAYERS, produce_nan=False)
+    trainer = Trainer(model, cfg, torch.device("cpu"))
+    layout = get_layout(NUM_PLAYERS)
+    buffer = ReplayBuffer(RSS_GAME, 1, layout.total_size, NUM_PLAYERS)
+    state = _make_initialized_state(NUM_PLAYERS)
+    legal_mask, policy_target = _one_hot_policy_targets()
+    value_target = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    buffer.add_stacked(
+        states=state[None, :],
+        phase_ids=np.array([0], dtype=np.int8),
+        legal_masks=legal_mask[None, :],
+        policy_targets=policy_target[None, :],
+        value_targets=value_target[None, :],
+    )
+
+    # Normal step succeeds without invoking torch.isnan.
+    losses = trainer.train_step(buffer, batch_size=1, rng=np.random.default_rng(0))
+    assert losses["value_loss"] == pytest.approx(1.0 / NUM_PLAYERS)
+    assert trainer.global_step == 1
+
+    # NaN loss is still caught cleanly after the single scalar readback.
+    model.produce_nan = True
+    with pytest.raises(RuntimeError, match=r"NaN loss at step 1:"):
+        trainer.train_step(buffer, batch_size=1, rng=np.random.default_rng(0))
+    assert trainer.global_step == 1

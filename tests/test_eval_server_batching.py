@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import multiprocessing as mp
+import threading
 from time import perf_counter, sleep
 from types import SimpleNamespace
 from typing import Any
@@ -31,8 +32,10 @@ from train.eval_server import (
     _resolve_actual_launch_cap,
     _resolve_launch_batch_size,
     _resolve_max_launch_batch_size,
+    _select_launch_groups,
     get_worker_result,
 )
+from train.main import _sync_eval_servers
 
 RSS_GAME = get_game(TrainingConfig())
 
@@ -487,5 +490,301 @@ def test_eval_server_record_idle_includes_idle_wait_sleep(min_batch_size: int) -
         assert snap.idle_polls >= 1
         assert snap.idle_secs >= 0.08
         assert snap.stage_secs[IDLE] >= 0.08
+    finally:
+        server.stop()
+
+
+def test_select_launch_groups_retains_sub_floor_tail_unless_flushing() -> None:
+    cnts = np.array([8, 8, 2], dtype=np.int32)
+    launch, tail = _select_launch_groups(
+        cnts,
+        n_req=3,
+        actual_launch_cap=16,
+        min_batch_size=8,
+        flush_tail=False,
+    )
+    assert launch == [RequestBatchGroup(start=0, end=2, actual_n=16)]
+    assert tail == RequestBatchGroup(start=2, end=3, actual_n=2)
+
+    # Timeout flush launches every group without retaining anything.
+    flush_groups, flush_tail = _select_launch_groups(
+        cnts,
+        n_req=3,
+        actual_launch_cap=16,
+        min_batch_size=8,
+        flush_tail=True,
+    )
+    assert flush_groups == [
+        RequestBatchGroup(start=0, end=2, actual_n=16),
+        RequestBatchGroup(start=2, end=3, actual_n=2),
+    ]
+    assert flush_tail is None
+
+    # A tail meeting min_batch_size launches immediately.
+    full_tail = np.array([8, 8, 8], dtype=np.int32)
+    launch_full, tail_full = _select_launch_groups(
+        full_tail,
+        n_req=3,
+        actual_launch_cap=16,
+        min_batch_size=8,
+        flush_tail=False,
+    )
+    assert launch_full == [
+        RequestBatchGroup(start=0, end=2, actual_n=16),
+        RequestBatchGroup(start=2, end=3, actual_n=8),
+    ]
+    assert tail_full is None
+
+    # A single group never gets deferred.
+    single = np.array([8, 2], dtype=np.int32)
+    launch_single, tail_single = _select_launch_groups(
+        single,
+        n_req=2,
+        actual_launch_cap=16,
+        min_batch_size=8,
+        flush_tail=False,
+    )
+    assert launch_single == [RequestBatchGroup(start=0, end=2, actual_n=10)]
+    assert tail_single is None
+
+
+def test_eval_server_retains_tail_fragment_until_coalesced_or_timeout() -> None:
+    """Draining 18 states with cap=16, min=8 launches 16 and retains the 2-state
+    tail until more work coalesces it (or timeout flushes it)."""
+    from mcts.mcts_core import worker_publish_request
+
+    ctx = mp.get_context("spawn")
+    shared_bufs = SharedEvalBuffers(
+        RSS_GAME,
+        num_workers=4,
+        batch_size=8,
+        num_players=NUM_PLAYERS,
+        input_spec=V2_SPEC,
+    )
+    shared_bufs.init_bitmap([(0, 4)], ctx)
+    server = EvaluationServer(
+        SyncValueModel(),
+        torch.device("cpu"),
+        shared_bufs,
+        profile=True,
+        mp_context=ctx,
+        no_compile=True,
+        min_batch_size=8,
+        min_batch_timeout_ms=250.0,
+        batch_shape_mode="bucketed",
+        max_batch_size=16,
+    )
+    submitted_masks, sig_counts = shared_bufs.get_bitmap_arrays()
+    assert shared_bufs.worker_done_events is not None
+    assert shared_bufs.server_events is not None
+    done_events = shared_bufs.worker_done_events
+    server_event = shared_bufs.server_events[0]
+
+    # Give every worker slot a valid legal mask bit so softmax stays finite.
+    for w in range(4):
+        shared_bufs.get_input_legal_mask_np(w)[:, 0] = 1
+
+    try:
+        server.start()
+        assert server.wait_ready(timeout=15.0)
+        server.reset_profile_stats()
+
+        # Publish workers 0 (8), 1 (8), 2 (2) atomically before waking the server
+        # so the server drains all 18 states together.
+        for w, cnt in ((0, 8), (1, 8), (2, 2)):
+            done_events[w].clear()
+            worker_publish_request(
+                submitted_masks, sig_counts, w, 0, w, cnt, shared_bufs._num_words,
+            )
+        server_event.set()
+
+        # Workers 0 and 1 (16 states) must finish immediately; worker 2 (2 states)
+        # must be retained in the accumulator rather than flushed immediately.
+        assert done_events[0].wait(timeout=5.0)
+        assert done_events[1].wait(timeout=5.0)
+        assert not done_events[2].is_set()
+        assert not done_events[3].is_set()
+
+        # Now worker 3 publishes 6 states: 2 + 6 = 8 >= min_batch_size -> both
+        # workers 2 and 3 launch together in a single 8-state batch.
+        done_events[3].clear()
+        worker_publish_request(
+            submitted_masks, sig_counts, 3, 0, 3, 6, shared_bufs._num_words,
+        )
+        server_event.set()
+        assert done_events[2].wait(timeout=5.0)
+        assert done_events[3].wait(timeout=5.0)
+
+        snap = server.get_profile_stats()
+        assert snap is not None
+        assert snap.batch_count == 2
+        assert snap.total_states == 24
+        assert dict(snap.batch_size_hist) == {16: 1, 8: 1}
+
+        # Anti-starvation: a lone sub-floor tail flushes once timeout expires.
+        done_events[2].clear()
+        started = perf_counter()
+        worker_publish_request(
+            submitted_masks, sig_counts, 2, 0, 2, 2, shared_bufs._num_words,
+        )
+        server_event.set()
+        assert done_events[2].wait(timeout=5.0)
+        elapsed = perf_counter() - started
+        assert elapsed >= 0.15
+    finally:
+        server.stop()
+
+
+def test_eval_server_per_worker_done_events_targeted_and_concurrent() -> None:
+    """Per-worker done events wake only served workers and complete concurrent
+    multi-worker traffic with zero lost wakeups."""
+    ctx = mp.get_context("spawn")
+    num_workers = 8
+    shared_bufs = SharedEvalBuffers(
+        RSS_GAME,
+        num_workers=num_workers,
+        batch_size=2,
+        num_players=NUM_PLAYERS,
+        input_spec=V2_SPEC,
+    )
+    shared_bufs.init_bitmap([(0, num_workers)], ctx)
+    model = SyncValueModel()
+    with torch.no_grad():
+        model.values.copy_(torch.tensor([0.1, 0.2, -0.3]))
+    server = EvaluationServer(
+        model,
+        torch.device("cpu"),
+        shared_bufs,
+        mp_context=ctx,
+        no_compile=True,
+    )
+    state = GameState(NUM_PLAYERS)
+    state.initialize_game(NUM_PLAYERS, seed=7)
+    legal_mask = np.zeros((1, U_DIM), dtype=np.uint8)
+    legal_mask[0, 0] = 1
+    assert shared_bufs.worker_done_events is not None
+
+    try:
+        server.start()
+        assert server.wait_ready(timeout=15.0)
+
+        # Targeted wakeup check: serving worker 0 sets only event 0.
+        for ev in shared_bufs.worker_done_events:
+            ev.clear()
+        ev0 = RemoteEvaluator(RSS_GAME, NUM_PLAYERS, shared_bufs, worker_idx=0)
+        _priors, values = ev0.evaluate_leaves([state._array], legal_mask)
+        np.testing.assert_allclose(values, np.array([[0.1, 0.2, -0.3]], dtype=np.float32))
+        assert shared_bufs.worker_done_events[0].is_set()
+        for w in range(1, num_workers):
+            assert not shared_bufs.worker_done_events[w].is_set()
+
+        # Concurrent multi-worker stress: 8 workers × 20 back-to-back evals.
+        errors: list[BaseException] = []
+
+        def _worker_loop(widx: int) -> None:
+            try:
+                ev = RemoteEvaluator(RSS_GAME, NUM_PLAYERS, shared_bufs, worker_idx=widx)
+                for _ in range(20):
+                    _p, vals = ev.evaluate_leaves([state._array], legal_mask)
+                    np.testing.assert_allclose(
+                        vals, np.array([[0.1, 0.2, -0.3]], dtype=np.float32),
+                    )
+            except BaseException as exc:  # pragma: no cover - surfaced below
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=_worker_loop, args=(w,))
+            for w in range(num_workers)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30.0)
+            assert not t.is_alive()
+        assert not errors
+    finally:
+        server.stop()
+
+
+def test_sync_eval_servers_pushes_cpu_snapshot_for_cpu_replicas() -> None:
+    """CPU eval servers do not share CUDA IPC and must receive CPU snapshots."""
+    model = SyncValueModel()
+    server, shared_bufs = _cpu_server(model)
+    assert not server.shares_cuda_ipc_with(model)
+    state = GameState(NUM_PLAYERS)
+    state.initialize_game(NUM_PLAYERS, seed=123)
+    legal_mask = np.zeros((1, U_DIM), dtype=np.uint8)
+    legal_mask[0, 0] = 1
+
+    try:
+        server.start()
+        assert server.wait_ready(timeout=15.0)
+        evaluator = RemoteEvaluator(RSS_GAME, NUM_PLAYERS, shared_bufs, worker_idx=0)
+        with torch.no_grad():
+            model.values.copy_(torch.tensor([0.5, -0.25, 0.75]))
+        _sync_eval_servers([server], model, timeout=15.0)
+        _priors, values = evaluator.evaluate_leaves([state._array], legal_mask)
+        np.testing.assert_allclose(
+            values, np.array([[0.5, -0.25, 0.75]], dtype=np.float32),
+        )
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+def test_sync_eval_servers_skips_cpu_snapshot_for_same_device_cuda_ipc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Same-device CUDA eval servers observe in-place updates via CUDA IPC
+    without pushing a CPU state-dict snapshot."""
+    ctx = torch.multiprocessing.get_context("spawn")
+    device = torch.device("cuda")
+    model = SyncValueModel().to(device)
+    shared_bufs = SharedEvalBuffers(
+        RSS_GAME,
+        num_workers=1,
+        batch_size=1,
+        num_players=NUM_PLAYERS,
+        input_spec=V2_SPEC,
+    )
+    shared_bufs.init_bitmap([(0, 1)], ctx)
+    server = EvaluationServer(
+        model,
+        device,
+        shared_bufs,
+        mp_context=ctx,
+        no_compile=True,
+    )
+    assert server.shares_cuda_ipc_with(model)
+
+    def _forbid_sync_weights(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("same-device CUDA-IPC server should skip CPU snapshot sync")
+
+    monkeypatch.setattr(server, "sync_weights", _forbid_sync_weights)
+
+    state = GameState(NUM_PLAYERS)
+    state.initialize_game(NUM_PLAYERS, seed=123)
+    legal_mask = np.zeros((1, U_DIM), dtype=np.uint8)
+    legal_mask[0, 0] = 1
+
+    try:
+        server.start()
+        assert server.wait_ready(timeout=30.0)
+        evaluator = RemoteEvaluator(RSS_GAME, NUM_PLAYERS, shared_bufs, worker_idx=0)
+
+        _priors, values = evaluator.evaluate_leaves([state._array], legal_mask)
+        np.testing.assert_allclose(
+            values, np.zeros((1, NUM_PLAYERS), dtype=np.float32),
+        )
+
+        # In-place update (matching optimizer.step()) on the trainer's GPU model.
+        with torch.no_grad():
+            model.values.copy_(torch.tensor([0.3, -0.6, 0.9], device=device))
+        _sync_eval_servers([server], model, timeout=15.0)
+
+        _priors, values = evaluator.evaluate_leaves([state._array], legal_mask)
+        np.testing.assert_allclose(
+            values, np.array([[0.3, -0.6, 0.9]], dtype=np.float32), atol=1e-6,
+        )
     finally:
         server.stop()
