@@ -135,6 +135,20 @@ def has_room(state, corp):
     return TRAINS.corp_total(state, corp) < TRAINS.limit(state)
 
 
+def route_within_limit(state, corp):
+    """``corp``'s maximum revenue on ``state``, after taking the best legal
+    discards down to ``TRAINS.limit(state)`` if the corp is crowded."""
+    if TRAINS.corp_total(state, corp) <= TRAINS.limit(state):
+        return max_route_revenue(copy_of(state), corp)
+    best = 0
+    for t in range(D.NUM_TRAIN_TYPES):
+        if TRAINS.corp_trains(state, corp, t) > 0:
+            trimmed = copy_of(state)
+            TRAINS.discard(trimmed, corp, t)
+            best = max(best, route_within_limit(trimmed, corp))
+    return best
+
+
 class Sample:
     def __init__(self, kind, state):
         self.kind = kind
@@ -416,11 +430,11 @@ def test_the_hypothetical_route_maxes_are_those_after_the_rust_and_the_purchase(
             row, held = s.of('CORP')[c], TRAINS.corp_total(state, c)
             now = max_route_revenue(copy_of(state), c)
             assert row[34] == f32(now, 100) and row[76] == log_yen(now)
-            assert row[65] == f32(max_route_revenue(rusted, c), 100)
+            assert row[65] == f32(route_within_limit(rusted, c), 100)
             rusts += row[65] != row[34]
             if held < limit:
                 after = bought(state, c, next_type)
-                assert row[66] == f32(max_route_revenue(after, c), 100)
+                assert row[66] == f32(route_within_limit(after, c), 100)
                 purchases += 1
                 phase_changes += PHASE.current(after) != s.game_phase
             else:
@@ -478,7 +492,7 @@ def test_train_deltas_are_the_route_max_after_the_real_purchase(samples):
                     np.testing.assert_array_equal(priced[action, [10, 13]], tokens[action, [10, 13]])
                     seen['price'] += 1
                 after = _priced(chosen)
-                delta = f32(max_route_revenue(after, corp) - before, 100)
+                delta = f32(route_within_limit(after, corp) - before, 100)
                 changed = PHASE.current(after) != s.game_phase
                 if action < K.SELECT_TRAIN_TRADE_IN:
                     expected[action, 0] = delta
@@ -522,7 +536,7 @@ def test_train_10_at_buy_train_and_dividend_is_each_offered_types_gain(samples):
         expected = np.zeros(D.NUM_TRAIN_TYPES, np.float32)
         for t in offered:
             after = bought(state, corp, t)
-            expected[t] = f32(max_route_revenue(after, corp) - now, 100)
+            expected[t] = f32(route_within_limit(after, corp) - now, 100)
             seen['phase'] += PHASE.current(after) != s.game_phase
         np.testing.assert_array_equal(deltas, expected)
         seen[s.phase] += bool(offered)
@@ -533,7 +547,7 @@ def test_train_10_at_buy_train_and_dividend_is_each_offered_types_gain(samples):
                     continue
                 for action in legal_ids(opened):
                     if action < K.SELECT_TRAIN_TRADE_IN:
-                        assert deltas[action] == f32(max_route_revenue(applied(opened, action), corp) - now, 100)
+                        assert deltas[action] == f32(route_within_limit(applied(opened, action), corp) - now, 100)
                         seen['real'] += 1
     assert all(count > 20 for count in seen.values()), seen
 
@@ -576,7 +590,7 @@ def test_a_candidates_delta_with_the_next_train(samples):
         state, corp = s.state, s.corp
         er = s.phase == K.DPHASE_ER_BONUS
         room, next_type = has_room(state, corp), TRAINS.cheapest_type(state)
-        before = max_route_revenue(bought(state, corp, next_type), corp) if room else None
+        before = route_within_limit(bought(state, corp, next_type), corp) if room else 0
         for k, action in enumerate(legal_ids(state)[er:]):
             row = s.of('CANDIDATE')[k]
             if not room:
@@ -584,7 +598,7 @@ def test_a_candidates_delta_with_the_next_train(samples):
                 seen['full'] += 1
                 continue
             with_next = bought(applied(state, action), corp, next_type)
-            assert row[108] == f32(max_route_revenue(with_next, corp) - before, 100)
+            assert row[108] == f32(route_within_limit(with_next, corp) - before, 100)
             seen['room'] += 1
             seen['differs'] += row[108] != row[104]
             seen['phase'] += PHASE.current(with_next) != s.game_phase

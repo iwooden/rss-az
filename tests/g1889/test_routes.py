@@ -290,3 +290,45 @@ def test_four_train_fleet_matches_brute_force(trains, expected):
     three = network(*FOUR_ROUTE_NETWORK, trains=trains[:3], tokens=((KO, 'K4'), (KO, 'I4')))
     with_fourth = network(*FOUR_ROUTE_NETWORK, trains=[*trains[:3], D.TRAIN_2], tokens=((KO, 'K4'), (KO, 'I4')))
     assert route_hypotheticals_py(three, KO)[1] == max_route_revenue(with_fourth, KO)
+
+
+def test_crowded_phase_transitions_trim_to_new_train_limit():
+    """Hypothetical solves (``route_with_next`` and ``route_after_rust``) must
+    discard excess trains down to the new phase's train limit rather than
+    solving with an illegal crowded fleet."""
+    tokens = ((KO, 'K4'), (KO, 'I4'))
+
+    # 1. Phase 3 (limit 4) holding [3, 3, 3], cheapest train is 4-train (starts Phase 4, limit 3):
+    #    post-discard fleet is [3, 3, 4], strictly less than illegal [3, 3, 3, 4].
+    s3 = network(*FOUR_ROUTE_NETWORK, trains=[D.TRAIN_3, D.TRAIN_3, D.TRAIN_3], tokens=tokens, phase=D.GAME_PHASE_3)
+    for t in (D.TRAIN_2, D.TRAIN_3):
+        TRAINS.set_depot(s3, t, 0)
+    assert TRAINS.cheapest_type(s3) == D.TRAIN_4
+    legal_p4 = network(*FOUR_ROUTE_NETWORK, trains=[D.TRAIN_3, D.TRAIN_3, D.TRAIN_4], tokens=tokens,
+                       phase=D.GAME_PHASE_4)
+    illegal_p4 = network(*FOUR_ROUTE_NETWORK, trains=[D.TRAIN_3, D.TRAIN_3, D.TRAIN_3, D.TRAIN_4], tokens=tokens,
+                         phase=D.GAME_PHASE_4)
+    assert max_route_revenue(illegal_p4, KO) > max_route_revenue(legal_p4, KO)
+    assert route_hypotheticals_py(s3, KO)[1] == max_route_revenue(legal_p4, KO)
+
+    # 2. Phase 4 (limit 3) holding [4, 4], cheapest train is 5-train (starts Phase 5, limit 2):
+    #    post-discard fleet is [4, 5], strictly less than illegal [4, 4, 5].
+    s4 = network(*FOUR_ROUTE_NETWORK, trains=[D.TRAIN_4, D.TRAIN_4], tokens=tokens, phase=D.GAME_PHASE_4)
+    for t in (D.TRAIN_2, D.TRAIN_3, D.TRAIN_4):
+        TRAINS.set_depot(s4, t, 0)
+    assert TRAINS.cheapest_type(s4) == D.TRAIN_5
+    legal_p5 = network(*FOUR_ROUTE_NETWORK, trains=[D.TRAIN_4, D.TRAIN_5], tokens=tokens, phase=D.GAME_PHASE_5)
+    illegal_p5 = network(*FOUR_ROUTE_NETWORK, trains=[D.TRAIN_4, D.TRAIN_4, D.TRAIN_5], tokens=tokens,
+                         phase=D.GAME_PHASE_5)
+    assert max_route_revenue(illegal_p5, KO) > max_route_revenue(legal_p5, KO)
+    assert route_hypotheticals_py(s4, KO)[1] == max_route_revenue(legal_p5, KO)
+
+    # 3. Phase 4 (limit 3) holding [4, 4, 4], route_after_rust advances to Phase 6 (limit 2):
+    #    no 4-trains rust at Phase 6, so post-discard fleet is [4, 4], strictly less than [4, 4, 4].
+    s4_full = network(*FOUR_ROUTE_NETWORK, trains=[D.TRAIN_4, D.TRAIN_4, D.TRAIN_4], tokens=tokens,
+                      phase=D.GAME_PHASE_4)
+    legal_p6 = network(*FOUR_ROUTE_NETWORK, trains=[D.TRAIN_4, D.TRAIN_4], tokens=tokens, phase=D.GAME_PHASE_6)
+    illegal_p6 = network(*FOUR_ROUTE_NETWORK, trains=[D.TRAIN_4, D.TRAIN_4, D.TRAIN_4], tokens=tokens,
+                         phase=D.GAME_PHASE_6)
+    assert max_route_revenue(illegal_p6, KO) > max_route_revenue(legal_p6, KO)
+    assert route_hypotheticals_py(s4_full, KO)[0] == max_route_revenue(legal_p6, KO)

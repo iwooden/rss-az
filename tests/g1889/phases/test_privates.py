@@ -699,6 +699,37 @@ class TestDrExchange:
         apply_and_verify(state, K.BUY_PRIVATE_POST_DR)
         assert TURN.step(state) == K.STEP_BUY_PRIVATE_POST and PLAYERS[0].shares(state, IR) == 1
 
+    def test_post_strips_dr_when_same_president_flag_removes_all_privates(self):
+        """With ``private_sale_same_president=True``, BUY_PRIVATE_POST must not
+        expose DR when every buyable private belongs to an opponent (leaving
+        ``[DONE]`` to auto-chain); with the flag off, DR stays alongside the
+        opponent's private."""
+        state = at_pre(owners=[0])
+        for p in IN_PLAY_3:
+            if p not in (P_TR, P_DR):
+                PRIVATES[p].close(state)
+        PRIVATES[P_TR].set_owner(state, K.OWNER_PLAYER + 2)  # opponent owns TR (min ¥10)
+        PRIVATES[P_DR].set_owner(state, K.OWNER_PLAYER + 0)  # president owns DR (min ¥30)
+        set_cash(state, KO, 20)  # affords opponent's TR, cannot afford president's DR
+        TURN.set_step(state, K.STEP_BUY_PRIVATE_POST)
+        expected_legal = [K.BUY_PRIVATE_POST_DONE, K.BUY_PRIVATE_POST_PRIVATE + P_TR, K.BUY_PRIVATE_POST_DR]
+
+        state.private_sale_same_president = False
+        assert legal_ids(state) == expected_legal
+        assert policy_ids(state) == expected_legal
+        assert DRIVER.forced_action_py(state) == -1
+
+        state.private_sale_same_president = True
+        assert legal_ids(state) == expected_legal
+        assert policy_ids(state) == [K.BUY_PRIVATE_POST_DONE]
+        assert DRIVER.forced_action_py(state) == K.BUY_PRIVATE_POST_DONE
+
+        # Once the president's own DR is also affordable, a policy-legal private remains and DR stays.
+        set_cash(state, KO, 30)
+        assert policy_ids(state) == [K.BUY_PRIVATE_POST_DONE, K.BUY_PRIVATE_POST_PRIVATE + P_DR,
+                                     K.BUY_PRIVATE_POST_DR]
+        assert DRIVER.forced_action_py(state) == -1
+
     def test_the_exchange_stays_at_pre(self):
         state = at_pre(owners=[0])
         apply_and_verify(state, K.BUY_PRIVATE_PRE_DR)

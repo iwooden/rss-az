@@ -30,7 +30,7 @@ import pytest
 import g1889.actions as A
 import g1889.constants as K
 import g1889.data.tables as D
-from g1889.entities.bank import BANK
+from g1889.entities.bank import BANK, BANK_ACCOUNT
 from g1889.entities.corp import CORPS
 from g1889.entities.graph import GRAPH
 from g1889.entities.hexmap import MAP
@@ -786,3 +786,65 @@ def test_the_tile_table_is_the_tile_block_of_each_tile(samples):
             assert paths.tolist() == [float(D.TILE_MASK[tile][rotation] >> i & 1) for i in range(D.NUM_PAIRS)]
             assert table[tile + 1, rotation, 71] == np.float32(D.TILE_REVENUE[tile]) / np.float32(100)
     assert len(checked) > 150
+
+
+def test_fill_inputs_layout3_handles_six_player_capacity_state():
+    """Layout 3's internal scratch cache must accommodate states stored with
+    capacity ``MAX_PLAYERS == 6`` when extracting at ``max_players=5``."""
+    state6 = GameState(3, max_players=6)
+    state6.initialize_game(3, seed=7, max_players=6)
+    state5 = GameState(3, max_players=5)
+    state5.initialize_game(3, seed=7, max_players=5)
+    buf6 = np.full(get_input_size(5, layout_version=LAYOUT), np.nan, np.float32)
+    buf5 = np.full(get_input_size(5, layout_version=LAYOUT), np.nan, np.float32)
+    fill_inputs(state6, buf6, max_players=5, layout_version=LAYOUT)
+    fill_inputs(state5, buf5, max_players=5, layout_version=LAYOUT)
+    assert np.isfinite(buf6).all()
+    np.testing.assert_array_equal(buf6, buf5)
+
+
+def test_layout3_select_train_crowded_phase_transition_trims_to_limit():
+    """Layout 3's ``_fill_select3`` (S4, S5, and TN_GAIN) must compute post-discard
+    revenue when a depot purchase starts a phase with a lower train limit."""
+    from tests.g1889.test_routes import FOUR_ROUTE_NETWORK, KO, network
+
+    tokens = ((KO, 'K4'), (KO, 'I4'))
+    cases = [
+        # (phase, held, bought, next_phase, legal_after, illegal_after, empty_depot)
+        (D.GAME_PHASE_3, [D.TRAIN_3, D.TRAIN_3, D.TRAIN_3], D.TRAIN_4, D.GAME_PHASE_4,
+         [D.TRAIN_3, D.TRAIN_3, D.TRAIN_4], [D.TRAIN_3, D.TRAIN_3, D.TRAIN_3, D.TRAIN_4],
+         (D.TRAIN_2, D.TRAIN_3)),
+        (D.GAME_PHASE_4, [D.TRAIN_4, D.TRAIN_4], D.TRAIN_5, D.GAME_PHASE_5,
+         [D.TRAIN_4, D.TRAIN_5], [D.TRAIN_4, D.TRAIN_4, D.TRAIN_5],
+         (D.TRAIN_2, D.TRAIN_3, D.TRAIN_4)),
+    ]
+    for phase, held, bought, next_phase, legal_after, illegal_after, empty_depot in cases:
+        state = network(*FOUR_ROUTE_NETWORK, trains=held, tokens=tokens, phase=phase)
+        for t in empty_depot:
+            TRAINS.set_depot(state, t, 0)
+        CORPS[KO].set_floated(state, True)
+        CORPS[KO].set_par_index(state, 0)
+        CORPS[KO].set_president(state, 0)
+        BANK.transfer(state, BANK_ACCOUNT, K.OWNER_CORP + KO, D.TRAIN_PRICE[bought] - CORPS[KO].cash(state))
+        TURN.set_round(state, K.ROUND_OPERATING)
+        TURN.set_operating_corp(state, KO)
+        TURN.set_active_player(state, 0)
+        TURN.set_pending_train_source(state, K.TRAIN_SOURCE_DEPOT)
+        TURN.set_step(state, K.STEP_SELECT_TRAIN)
+
+        now = max_route_revenue(copy_of(state), KO)
+        legal_rev = max_route_revenue(
+            network(*FOUR_ROUTE_NETWORK, trains=legal_after, tokens=tokens, phase=next_phase), KO)
+        illegal_rev = max_route_revenue(
+            network(*FOUR_ROUTE_NETWORK, trains=illegal_after, tokens=tokens, phase=next_phase), KO)
+        assert illegal_rev > legal_rev
+
+        parts = split(inputs_of(state), state.max_players)
+        row = parts['CHOICES'][K.SELECT_TRAIN_TYPE + bought]
+        shared = row[3:10]
+        block = row[10:]
+        want_gain = np.float32(legal_rev - now) / np.float32(100)
+        assert shared[4] == pytest.approx(want_gain, abs=1e-6)  # SH_ROUTE (S4)
+        assert shared[5] == pytest.approx(0.0, abs=1e-6)        # SH_NEXT (S5): legal_rev == with_next
+        assert block[7] == pytest.approx(want_gain, abs=1e-6)   # TN_GAIN
+        assert shared[4] < np.float32(illegal_rev - now) / np.float32(100)

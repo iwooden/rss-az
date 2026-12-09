@@ -54,6 +54,8 @@ cdef int solve_routes_via(GameState state, int corp, int hex, int floor, int ext
                           int* with_extra) noexcept nogil
 cdef int route_max(GameState state, int corp) noexcept nogil
 cdef bint route_hex(GameState state, int corp, int hex) noexcept nogil
+cdef bint trim_trains_to_limit(GameState state, int corp) noexcept nogil
+cdef int route_max_within_limit(GameState state, int corp, int floor) noexcept nogil
 
 # A corp's route max with one more train of ``train_type``, or with a D for a
 # traded ``trade_in`` (-1 for none), and the phase the purchase starts: tried

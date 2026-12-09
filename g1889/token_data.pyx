@@ -65,7 +65,7 @@ from g1889.constants cimport (
 from g1889.data.tables cimport (
     CERT_LIMIT, CORP_HOME, DR_EXCHANGE_CORP, D_TRAIN, ENDPOINT_PAIRS, ER_HEX, FLOAT_PERCENT, HEX_BLOCKER,
     HEX_EXIT_MASK, HEX_HOME_CORP, HEX_NEIGHBOR, HEX_RC, LABEL_NONE, MARKET_PRICE, MAX_CITY_SLOTS, MAX_CORP_TOKENS,
-    MAX_LAY_CANDIDATES, NUM_CORPS, NUM_GAME_PHASES, NUM_HEXES, NUM_PAIRS, NUM_PAR_PRICES, NUM_PORT_LAYS, NUM_PRIVATES,
+    MAX_LAY_CANDIDATES, MAX_PLAYERS, NUM_CORPS, NUM_GAME_PHASES, NUM_HEXES, NUM_PAIRS, NUM_PAR_PRICES, NUM_PORT_LAYS, NUM_PRIVATES,
     NUM_RCS, NUM_SIDES, NUM_SUPPLY_TILES, NUM_TILES, NUM_TOKEN_HEXES, NUM_TRACK_HEXES, NUM_TRAIN_TYPES, PAR_PRICE,
     PHASE_ON_TRAIN, PHASE_ORS, PHASE_TILE_COLORS, PHASE_TRAIN_LIMIT, PORT_LAY_HEX, PORT_LAY_ROT, PORT_TILE, PRIVATE_DR,
     PRIVATE_MF, PRIVATE_VALUE, RC_HEX, RC_NONE, TERRAIN_MOUNTAIN, TERRAIN_WATER, TILE_BLOCKS_LAY, TILE_COLOR,
@@ -108,6 +108,7 @@ from g1889.entities.turn cimport (
 )
 from g1889.routes.solver cimport (
     MAX_ROUTES, route_hex, route_max, route_max_after_purchase, routes_refresh_hypotheticals, solve_routes_via,
+    trim_trains_to_limit,
 )
 from g1889.state cimport CORP_FIELDS, GLOBALS, LAYOUT, PLAYER_FIELDS, GameState, copy_row, view_row
 from g1889.driver cimport apply_alone
@@ -1015,6 +1016,7 @@ cdef void _lay_outcome(GameState state, GameState scratch, const _LayBase* b, in
     if b.starts:  # last: the purchase starts a phase on the scratch state
         trains_set_count(scratch, b.corp, b.next_type, corp_train_count(scratch, b.corp, b.next_type) + 1)
         phase_on_train_bought(scratch, b.next_type)
+        trim_trains_to_limit(scratch, b.corp)
         o.next_after = solve_routes_via(scratch, b.corp, b.hex, b.with_next, -1, 0, NULL)
 
 
@@ -1569,7 +1571,7 @@ cdef inline void _copy_slots(float* row, const float* source, const int* slots, 
 # Layout 3's two scratch states by capacity, made on first use: one for the
 # applied action and the lays, one for the solves on it. The fill holds the
 # GIL throughout, so nothing else uses them meanwhile.
-cdef list _SCRATCH3 = [None] * 6    # indexed by capacity, 3-5
+cdef list _SCRATCH3 = [None] * (<int>MAX_PLAYERS + 1)  # indexed by state.max_players, up to MAX_PLAYERS
 # Timing only (``_set_profile3``): parts of the choice table to skip.
 cdef int _PROFILE3 = 0
 
@@ -2241,6 +2243,7 @@ cdef int _fill_token3(GameState state, GameState a, GameState b, float* row, con
     if starts:  # last: the purchase changes ``a``
         trains_set_count(a, c, x.next_type, corp_train_count(a, c, x.next_type) + 1)
         phase_on_train_bought(a, x.next_type)
+        trim_trains_to_limit(a, c)
         next_after = solve_routes_via(a, c, h, with_next, -1, 0, NULL)
     shared[SH_ROUTE] = (route_after - route) / PRICE_DIV
     shared[SH_NEXT] = (next_after - with_next) / PRICE_DIV
@@ -2364,6 +2367,7 @@ cdef int _fill_select3(GameState state, GameState a, GameState b, float* row, co
     cdef _TrainOption o
     if source < <int>TRAIN_SOURCE_CORP:
         _applied3(state, a, row, x, k, c)
+        trim_trains_to_limit(a, c)
         route = route_max(a, c)
         gains[k] = route - _route_now(state, c)
         shared[SH_ROUTE] = gains[k] / PRICE_DIV

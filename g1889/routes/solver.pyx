@@ -780,11 +780,42 @@ cdef bint route_hex(GameState state, int corp, int hex) noexcept nogil:
     return <uint16_t>state._data[_corp_slot(corp, CORP_FIELDS.route_hexes) + (hex >> 4)] >> (hex & 15) & 1
 
 
+cdef bint trim_trains_to_limit(GameState state, int corp) noexcept nogil:
+    """Discard ``corp``'s smallest trains on ``state`` until it fits the
+    phase's train limit. Every larger train dominates every smaller one in
+    1889 (strictly longer reach, non-decreasing revenue), so keeping the
+    largest trains achieves the exact maximum revenue over all legal discards.
+    Returns whether any train was discarded."""
+    cdef int excess = corp_train_total(state, corp) - trains_limit(state)
+    cdef int t, count, drop
+    if excess <= 0:
+        return False
+    for t in range(<int>NUM_TRAIN_TYPES):
+        count = corp_train_count(state, corp, t)
+        if count <= 0:
+            continue
+        drop = count if count < excess else excess
+        trains_set_count(state, corp, t, count - drop)
+        excess -= drop
+        if excess == 0:
+            break
+    return True
+
+
+cdef int route_max_within_limit(GameState state, int corp, int floor) noexcept nogil:
+    """``corp``'s maximum revenue on ``state`` after discarding excess trains
+    down to the phase's train limit (mutating ``state`` if crowded)."""
+    if trim_trains_to_limit(state, corp):
+        floor = 0
+    return _solve_routes(state, corp, NULL, floor)
+
+
 cdef int route_max_after_purchase(GameState state, GameState scratch, int corp, int train_type,
                                   int trade_in) noexcept nogil:
     """See solver.pxd. The purchase is the engine's: the traded train goes to
     the pool first (``TRAINS.trade_in_for_d``), where a 4 rusts as phase D
-    begins, then ``phase_on_train_bought``. The caller keeps the corp within
+    begins, then ``phase_on_train_bought``, and any crowded excess is trimmed
+    to the new phase's train limit. The caller keeps the corp within
     ``MAX_ROUTES`` trains. One more train in the same phase earns no less
     than the corp's route max now, which is then the search's floor."""
     cdef bint started
@@ -794,7 +825,7 @@ cdef int route_max_after_purchase(GameState state, GameState scratch, int corp, 
         trains_set_pool(scratch, trade_in, pool_count(scratch, trade_in) + 1)
     trains_set_count(scratch, corp, train_type, corp_train_count(scratch, corp, train_type) + 1)
     started = phase_on_train_bought(scratch, train_type)
-    return _solve_routes(scratch, corp, NULL, 0 if started or trade_in >= 0 else route_max(state, corp))
+    return route_max_within_limit(scratch, corp, 0 if started or trade_in >= 0 else route_max(state, corp))
 
 
 cdef void routes_refresh_hypotheticals(GameState state, GameState scratch, int corp) noexcept nogil:
@@ -814,7 +845,7 @@ cdef void routes_refresh_hypotheticals(GameState state, GameState scratch, int c
         copy_row(scratch, state)
         while game_phase(scratch) < rust:
             phase_advance(scratch)
-        after_rust = solve_routes(scratch, corp, NULL)
+        after_rust = route_max_within_limit(scratch, corp, 0)
     if next_type >= 0 and held < trains_limit(state):
         with_next = route_max_after_purchase(state, scratch, corp, next_type, -1)
     state._data[_corp_slot(corp, CORP_FIELDS.route_after_rust)] = <int16_t>after_rust

@@ -1426,7 +1426,11 @@ cdef int enumerate_policy_actions(GameState state, uint16_t* action_ids) except 
     if phase == DPHASE_BUY_TRAIN:
         return _filter_buy_train(state, action_ids, count)
     if phase == DPHASE_BUY_PRIVATE_POST:
-        return _filter_private_buys(state, action_ids, count, BUY_PRIVATE_POST_PRIVATE)
+        count = _filter_private_buys(state, action_ids, count, BUY_PRIVATE_POST_PRIVATE)
+        # DR joins POST only when a private is buyable; strip it if the filter removed them all.
+        if count == 2 and action_ids[1] == BUY_PRIVATE_POST_DR:
+            return 1
+        return count
     return count  # no flag restricts the others
 
 

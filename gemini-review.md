@@ -175,7 +175,7 @@ However, Pass 2 surfaced **major map/value blindness, a severe choice-head bottl
     * `BID` (`+0..+75` in 16 ¥5 steps) has the **highest branching factor in 1889 (mean 16.34)** yet **truncates legal cash on 99.7% (662/664)** of human `BID` decisions (shortfall up to ¥310).
   * **Recommended fix:** Redesign `TRAIN_PRICE`/`PRIVATE_PRICE` with semantic target-aligned, ¥5/¥10-rounded, monotonically ordered slots (keeping `min` and `max` pinned to fixed endpoints); replace `BID`'s 16 linear ¥5 steps with ~9–10 non-uniform steps spanning up to `available`.
 
-- [ ] **P2-5 `[BUG]` `[1889]` Over-limit (crowded) fleet route overstatement on phase-advancing train buys**
+- [x] **P2-5 `[BUG]` `[1889]` Over-limit (crowded) fleet route overstatement on phase-advancing train buys**
   * **Where:** [`g1889/routes/solver.pyx:782-796`](g1889/routes/solver.pyx#L782-L796), [`g1889/token_data.pyx:1015-1018, 2241-2244, 2365-2371`](g1889/token_data.pyx#L2365-L2371)
   * **Issue:** When buying a train pushes Phase 3→4 (limit 4→3) or 4→5 (limit 3→2) and causes a forced discard, `route_max_after_purchase` and `_fill_select3` solve routes with the illegal over-limit fleet (4 trains in Phase 4 or 3 trains in Phase 5), inflating `CORP 59`, `S4`, `S5`, and `TN_GAIN` by up to +¥100–¥250 on phase-pushing decisions.
   * **Recommended fix:** When post-purchase `held > new_limit`, solve over the best legal subset of size `new_limit` (dropping the weakest train).
@@ -226,11 +226,11 @@ However, Pass 2 surfaced **major map/value blindness, a severe choice-head bottl
 
 ### Tier 3 — Smaller Correctness Bugs & Hygiene
 
-- [ ] **P2-11 `[BUG]` `[1889]` `BUY_PRIVATE_POST` `DR` policy-filter leak**
+- [x] **P2-11 `[BUG]` `[1889]` `BUY_PRIVATE_POST` `DR` policy-filter leak**
   * **Where:** [`g1889/actions.pyx:1296-1303, 1428-1429`](g1889/actions.pyx#L1296-L1303)
   * **Issue:** `_enumerate_buy_private_post` exposes `DR` whenever *any* engine-legal private is buyable, before `_filter_private_buys` strips opponent privates — so `DR` availability spuriously depends on whether an opponent owns a cheap private.
 
-- [ ] **P2-12 `[BUG]` `[1889]` Latent `IndexError` in `_SCRATCH3 = [None] * 6` for 6p-capacity states + 1-action `BID` `_forced_action` edge case**
+- [x] **P2-12 `[BUG]` `[1889]` Latent `IndexError` in `_SCRATCH3 = [None] * 6` for 6p-capacity states + 1-action `BID` `_forced_action` edge case** *(fixed `_SCRATCH3` size to `MAX_PLAYERS + 1`; verified `wide_amount_range` is spec-mandated for Ruby replay off-grid bids and unreachable in pure self-play)*
   * **Where:** [`g1889/token_data.pyx:1572-1583`](g1889/token_data.pyx#L1572-L1583), [`g1889/driver.pyx:68`](g1889/driver.pyx#L68), [`g1889/token_data.pyx:2011-2013`](g1889/token_data.pyx#L2011-L2013)
   * **Issue:** `_SCRATCH3` crashes if passed a state with `state.max_players == 6`; `_forced_action` leaves a 1-policy-action `BID` node unforced on off-grid human cash (burning a full MCTS search on a 1-action node); `S5 == S4` tautologically on `DISCARD`.
 
