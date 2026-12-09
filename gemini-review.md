@@ -30,7 +30,7 @@ This cleanly separates:
 
 ### Tier 1 — High-Impact ML/RL Bugs & Findings
 
-- [ ] **P1-1 `[BUG]` `[Both]` Asymmetric in-flight visit increments create a "virtual WIN" on negative-Q branches**
+- [x] **P1-1 `[BUG]` `[Both]` Asymmetric in-flight visit increments create a "virtual WIN" on negative-Q branches**
   * **Where:** [`mcts/search.py:681`](mcts/search.py#L681), [`mcts/mcts_core.pyx:168-174`](mcts/mcts_core.pyx#L168-L174)
   * **Issue:** `_increment_visits` increments `visit_counts` along all ancestor edges at selection time while leaving ancestor `value_sums` untouched (only the bottom leaf edge `path[-1]` is locked to `-inf`). While this reduces the exploration term $U \propto 1/(1 + N + k)$ as intended, it also evaluates $Q_{\text{in-flight}} = W / (N + k) = Q_{\text{true}} \cdot \frac{N}{N + k}$. For $Q_{\text{true}} < 0$ (~50%+ of all player-states in a zero-sum 3–5p game), dividing by $N + k$ pushes $Q$ **upward toward 0** (e.g., $Q = -0.60, N = 1 \to -0.30$ with 1 in-flight leaf), attracting subsequent batch leaves *into* losing branches instead of repelling them.
   * **Recommended fix:** Track `in_flight` counts separately (or apply symmetric virtual loss):

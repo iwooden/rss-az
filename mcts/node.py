@@ -19,6 +19,8 @@ class MCTSNode:
 
     Attributes:
         visit_count: Number of times this node has been visited (N).
+        in_flight_count: Number of leaves currently queued for batched eval
+            passing through this node. Zero outside an active eval batch.
         value_sum: Cumulative canonical values per player, shape (num_players,).
         active_player_id: Canonical id of the player who acts at this node.
             Indexes value_sums[:, active_player_id] during PUCT selection.
@@ -38,8 +40,12 @@ class MCTSNode:
         priors: NN policy priors for legal actions, shape (N,). Already
             softmax-normalized over the legal list.
         default_value: Parent's NN value used as FPU for unvisited actions.
-        visit_counts: Per-action visit counts, shape (N,). Zero-initialized;
-            unvisited actions use default_value via value_sums / max(1, vc).
+        visit_counts: Per-action completed visit counts, shape (N,).
+            Zero-initialized; unvisited actions use default_value via
+            value_sums / max(1, vc).
+        in_flight_counts: Per-action in-flight leaf counts, shape (N,) int32.
+            Zero-initialized on expansion; enters PUCT's exploration term
+            without distorting completed Q values. Zero outside an active batch.
         value_sums: Per-action cumulative values, shape (N, num_players).
             Initialized to default_value per row (FPU). On the first real
             visit, _backup replaces (not adds to) this FPU value.
@@ -56,6 +62,7 @@ class MCTSNode:
 
     __slots__ = (
         "visit_count",
+        "in_flight_count",
         "value_sum",
         "active_player_id",
         "children",
@@ -68,6 +75,7 @@ class MCTSNode:
         "priors",
         "default_value",
         "visit_counts",
+        "in_flight_counts",
         "value_sums",
         "saved_value_sums",
         "saved_mask",
@@ -81,6 +89,7 @@ class MCTSNode:
         is_terminal: bool = False,
     ) -> None:
         self.visit_count: int = 0
+        self.in_flight_count: int = 0
         self.value_sum: np.ndarray = np.zeros(num_players, dtype=np.float32)
         self.active_player_id: int = active_player_id
         self.children: dict[int, MCTSNode] = {}
@@ -93,6 +102,7 @@ class MCTSNode:
         self.priors: np.ndarray | None = None
         self.default_value: np.ndarray | None = None
         self.visit_counts: np.ndarray | None = None
+        self.in_flight_counts: np.ndarray | None = None
         self.value_sums: np.ndarray | None = None
         self.saved_value_sums: np.ndarray | None = None
         self.saved_mask: np.ndarray | None = None

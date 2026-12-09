@@ -38,10 +38,12 @@ from mcts.evaluator import NNEvaluator, compute_terminal_values
 from mcts.mcts_core import (
     DESCEND_NEED_NEW_CHILD,
     backup,
+    backup_in_flight,
     descend_path,
     expand_node_sparse,
     gather_masks,
     gather_states,
+    increment_in_flight,
     increment_visits,
     scatter_results,
     select_child,
@@ -223,12 +225,14 @@ def _make_expanded_node(
     priors: np.ndarray | None = None,
     default_value: np.ndarray | None = None,
     visit_counts: np.ndarray | None = None,
+    in_flight_counts: np.ndarray | None = None,
     value_sums: np.ndarray | None = None,
 ) -> MCTSNode:
     """Construct a synthetic MCTSNode mirroring the post-expand state.
 
     Post-expand contract (see ``expand_node_sparse``):
     - ``visit_counts`` is zeros ``(num_actions,)``
+    - ``in_flight_counts`` is zeros ``(num_actions,)``
     - ``value_sums[i]`` broadcasts from ``default_value`` (FPU)
     - Node's own ``visit_count = 1`` after its NN eval is backed up
 
@@ -250,6 +254,10 @@ def _make_expanded_node(
     if visit_counts is None:
         visit_counts = np.zeros(num_actions, dtype=np.int32)
     node.visit_counts = visit_counts.astype(np.int32)
+    if in_flight_counts is None:
+        in_flight_counts = np.zeros(num_actions, dtype=np.int32)
+    node.in_flight_counts = in_flight_counts.astype(np.int32)
+    node.in_flight_count = int(node.in_flight_counts.sum())
     if value_sums is None:
         value_sums = np.broadcast_to(
             default_value, (num_actions, num_players),
@@ -504,6 +512,7 @@ class TestExpandNodeSparse:
         assert node.legal_actions is not None
         assert node.priors is not None
         assert node.visit_counts is not None
+        assert node.in_flight_counts is not None
         assert node.value_sums is not None
         assert node.default_value is not None
         assert node.legal_actions.dtype == np.int32
@@ -511,6 +520,7 @@ class TestExpandNodeSparse:
         assert node.priors.dtype == np.float32
         np.testing.assert_array_almost_equal(node.priors, [0.1, 0.2, 0.3, 0.4])
         np.testing.assert_array_equal(node.visit_counts, np.zeros(4, dtype=np.int32))
+        np.testing.assert_array_equal(node.in_flight_counts, np.zeros(4, dtype=np.int32))
         assert node.value_sums.shape == (4, 3)
         # FPU: each row initialized to default_value
         for i in range(4):
@@ -701,6 +711,7 @@ class TestMCTSNode:
     def test_default_construction(self):
         node = MCTSNode()
         assert node.visit_count == 0
+        assert node.in_flight_count == 0
         assert node.active_player_id == 0
         assert not node.is_terminal
         assert not node.expanded()
@@ -710,6 +721,7 @@ class TestMCTSNode:
         assert node.priors is None
         assert node.default_value is None
         assert node.visit_counts is None
+        assert node.in_flight_counts is None
         assert node.value_sums is None
         assert node.saved_value_sums is None
         assert node.saved_mask is None
@@ -869,6 +881,96 @@ class TestPUCTSelection:
         )
         assert a0 == 0
         assert a1 == 1
+
+    def test_in_flight_does_not_distort_negative_q(self):
+        """In-flight leaves repel via U without shrinking negative Q toward 0.
+
+        Move A has Q = -0.60, N = 1 (higher prior so leaf 1 selects A).
+        Move B has Q = -0.40, N = 1.
+        With 1 leaf in flight under A:
+        - Old bug divided value_sums[A] by (1 + 1) = 2, boosting Q(A) to -0.30
+          and pulling leaf 2 onto A (UCB(A) = +0.133 > UCB(B) = -0.050).
+        - Pure visit-count repulsion keeps Q(A) = -0.60 and repels via U
+          (UCB(A) = -0.60 + 0.65*2/3 = -0.167 < UCB(B) = -0.40 + 0.35*2/2 = -0.050),
+          so leaf 2 selects Move B.
+        """
+        vs = np.array([
+            [-0.60, 0.30, 0.30],  # Move A: Q(p0) = -0.60 at N=1
+            [-0.40, 0.20, 0.20],  # Move B: Q(p0) = -0.40 at N=1
+        ], dtype=np.float32)
+        priors = np.array([0.65, 0.35], dtype=np.float32)
+        root = _make_expanded_node(
+            active_player=0, num_actions=2,
+            priors=priors,
+            visit_counts=np.array([1, 1], dtype=np.int32),
+            value_sums=vs,
+        )
+        # Leaf 1 picks Move A (UCB(A) = -0.037 > UCB(B) = -0.097).
+        assert select_child(root, c_puct=1.0)[0] == 0
+
+        # Queue leaf 1 under Move A via a 2-level path so root edge A stays unlocked.
+        child_a = _make_expanded_node(active_player=1, num_actions=2)
+        child_b = _make_expanded_node(active_player=1, num_actions=2)
+        root.children[0] = child_a
+        root.children[1] = child_b
+
+        path1: list = []
+        outcome, parent1, a1, arr1 = descend_path(root, 1.0, path1)
+        assert outcome == DESCEND_NEED_NEW_CHILD
+        assert parent1 is child_a
+        leaf1 = MCTSNode(active_player_id=2, num_players=3)
+        child_a.children[a1] = leaf1
+        increment_in_flight(path1, leaf1)
+        assert child_a.value_sums is not None
+        saved_a = child_a.value_sums[arr1].copy()
+        child_a.value_sums[arr1] = -np.inf
+
+        # Completed visits on root stayed [1, 1], in-flight is [1, 0].
+        assert root.visit_count == 3
+        assert root.in_flight_count == 1
+        assert root.visit_counts is not None and root.in_flight_counts is not None
+        np.testing.assert_array_equal(root.visit_counts, [1, 1])
+        np.testing.assert_array_equal(root.in_flight_counts, [1, 0])
+
+        # Leaf 2 must NOT pile onto Move A; it must select Move B.
+        assert select_child(root, c_puct=1.0)[0] == 1
+        path2: list = []
+        outcome2, parent2, a2, arr2 = descend_path(root, 1.0, path2)
+        assert outcome2 == DESCEND_NEED_NEW_CHILD
+        assert parent2 is child_b
+        leaf2 = MCTSNode(active_player_id=2, num_players=3)
+        child_b.children[a2] = leaf2
+        increment_in_flight(path2, leaf2)
+
+        # Complete both leaves and verify exact final visits and zero in-flight.
+        child_a.value_sums[arr1] = saved_a
+        v1 = np.array([-0.50, 0.25, 0.25], dtype=np.float32)
+        v2 = np.array([-0.20, 0.10, 0.10], dtype=np.float32)
+        backup_in_flight(path1, leaf1, v1)
+        backup_in_flight(path2, leaf2, v2)
+
+        assert root.in_flight_count == 0
+        assert child_a.in_flight_count == 0
+        assert child_b.in_flight_count == 0
+        assert leaf1.in_flight_count == 0
+        assert leaf2.in_flight_count == 0
+        np.testing.assert_array_equal(root.in_flight_counts, [0, 0])
+        assert root.visit_count == 5
+        np.testing.assert_array_equal(root.visit_counts, [2, 2])
+        assert root.value_sums is not None
+        np.testing.assert_allclose(root.value_sums[0], [-1.10, 0.55, 0.55], atol=1e-6)
+        np.testing.assert_allclose(root.value_sums[1], [-0.60, 0.30, 0.30], atol=1e-6)
+
+    def test_select_child_handles_none_in_flight_counts(self):
+        """Python wrapper select_child treats in_flight_counts=None as all zeros."""
+        root = _make_expanded_node(
+            active_player=0, num_actions=2,
+            priors=np.array([0.2, 0.8], dtype=np.float32),
+        )
+        root.in_flight_counts = None
+        action, idx = select_child(root, c_puct=2.5)
+        assert action == 1
+        assert idx == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1170,6 +1272,50 @@ class TestBackup:
         # value_sum accumulates identically
         np.testing.assert_array_almost_equal(root.value_sum, [0.8, 0.6, -1.4])
         assert child.visit_count == 2
+
+    def test_increment_and_backup_in_flight(self):
+        """increment_in_flight + backup_in_flight tracks visits and replaces FPU."""
+        default = np.array([0.1, 0.2, 0.3], dtype=np.float32)
+        root = _make_expanded_node(
+            active_player=0, num_actions=2, default_value=default,
+        )
+        child = MCTSNode(active_player_id=1, num_players=3)
+        root.children[1] = child
+        path = [(root, 1, 1)]
+
+        # First leaf queued: visits untouched, in-flight incremented.
+        increment_in_flight(path, child)
+        assert root.visit_count == 1
+        assert root.in_flight_count == 1
+        assert root.visit_counts is not None and root.in_flight_counts is not None
+        assert int(root.visit_counts[1]) == 0
+        assert int(root.in_flight_counts[1]) == 1
+        assert child.visit_count == 0
+        assert child.in_flight_count == 1
+
+        # First backup transfers in-flight -> visit and replaces FPU.
+        v1 = np.array([0.8, -0.3, -0.5], dtype=np.float32)
+        backup_in_flight(path, child, v1)
+        assert root.visit_count == 2
+        assert root.in_flight_count == 0
+        assert int(root.visit_counts[1]) == 1
+        assert int(root.in_flight_counts[1]) == 0
+        assert child.visit_count == 1
+        assert child.in_flight_count == 0
+        assert root.value_sums is not None
+        np.testing.assert_array_almost_equal(root.value_sums[1], v1)
+        np.testing.assert_array_almost_equal(root.value_sums[0], default)
+
+        # Second leaf queued & backed up accumulates.
+        increment_in_flight(path, child)
+        v2 = np.array([-0.2, 0.1, 0.1], dtype=np.float32)
+        backup_in_flight(path, child, v2)
+        assert root.visit_count == 3
+        assert root.in_flight_count == 0
+        assert int(root.visit_counts[1]) == 2
+        assert int(root.in_flight_counts[1]) == 0
+        assert child.visit_count == 2
+        np.testing.assert_array_almost_equal(root.value_sums[1], v1 + v2)
 
 
 class TestVirtualBackup:
@@ -2159,8 +2305,11 @@ class TestSubtreeReuse:
                 default,
             ], dtype=np.float32),
         )
-        # Simulate post-search visit totals
+        # Simulate post-search visit totals (and dirty in-flight state)
         node.visit_count = 1 + 5 + 2 + 0
+        node.in_flight_count = 2
+        assert node.in_flight_counts is not None
+        node.in_flight_counts[0] = 2
         node.value_sum = np.array([0.7, 0.1, -0.1], dtype=np.float32)
         # Add some bogus child entries to confirm they survive
         child_a = MCTSNode(num_players=3)
@@ -2170,8 +2319,11 @@ class TestSubtreeReuse:
         _reset_root_for_reuse(node)
 
         assert node.visit_count == 1
+        assert node.in_flight_count == 0
         assert node.visit_counts is not None
         assert (node.visit_counts == 0).all()
+        assert node.in_flight_counts is not None
+        assert (node.in_flight_counts == 0).all()
         assert node.value_sums is not None and node.default_value is not None
         assert node.legal_actions is not None
         # FPU broadcast
@@ -2443,3 +2595,46 @@ class TestSubtreeReuse:
 
         l1 = np.abs(dists[0] - dists[1]).sum()
         assert l1 > 0.05, f"Reuse should see different noise (L1={l1:.4f})"
+
+    def test_batched_reuse_clears_in_flight_and_conserves_visits(
+        self, game_state, evaluator,
+    ):
+        """Batched search (bs=8) with reuse leaves zero in-flight everywhere and conserves visits."""
+        total_size = get_layout(3).total_size
+        config = MCTSConfig(
+            num_simulations=64, search_batch_size=8, num_players=NUM_PLAYERS,
+        )
+        pool = StatePool(RSS_GAME, 2 * (config.num_simulations + 1), total_size)
+        rng = np.random.default_rng(7)
+        state = GameState.from_array(game_state._array, NUM_PLAYERS)
+        reuse_root = None
+
+        def check_tree(node: MCTSNode) -> None:
+            assert node.in_flight_count == 0
+            assert node.saved_count == 0
+            if node.expanded():
+                assert node.visit_counts is not None
+                assert node.in_flight_counts is not None
+                assert not node.in_flight_counts.any()
+                assert node.visit_count == 1 + int(node.visit_counts.sum())
+            for child in node.children.values():
+                check_tree(child)
+
+        for _ in range(3):
+            root = run_search(
+                RSS_GAME,
+                state if reuse_root is None else None,
+                evaluator, config, rng=rng,
+                state_pool=pool, reuse_root=reuse_root,
+            )
+            assert root.visit_count == 1 + config.num_simulations
+            check_tree(root)
+
+            assert root.visit_counts is not None and root.legal_actions is not None
+            action = int(root.legal_actions[int(np.argmax(root.visit_counts))])
+            status = DRIVER.apply_action(state, action)
+            if status == 2:  # STATUS_GAME_OVER
+                break
+            reuse_root = prepare_reuse_root(root, action, pool)
+            assert reuse_root is not None
+            check_tree(reuse_root)

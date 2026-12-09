@@ -29,6 +29,8 @@ from train.config import MCTSConfig
 from mcts.node import MCTSNode
 from mcts.mcts_core import (
     backup as _backup,
+    backup_in_flight as _backup_in_flight,
+    increment_in_flight as _increment_in_flight,
     increment_visits as _increment_visits,
     virtual_backup as _virtual_backup,
     all_col0_neg_inf as _all_col0_neg_inf,
@@ -328,10 +330,12 @@ def run_search(
     that node's parent edge, preventing wasted PUCT selections into
     fully-locked subtrees. If all root edges become locked, the batch is
     submitted immediately (no more useful search is possible).
-    Visit counts along the selection path are incremented at selection time
-    to gently nudge subsequent selections toward less-explored branches.
+    In-flight visit counts along the selection path are incremented at
+    selection time so PUCT's exploration term repels subsequent selections
+    away from in-flight branches without distorting completed Q values.
     After evaluation, leaf locks and any propagation locks are removed
-    (order-independent) and values are backed up.
+    (order-independent), in-flight counts are transferred to completed
+    visits, and values are backed up.
 
     Args:
         game: The game's adapter; ``state_pool`` must be built for it.
@@ -677,9 +681,6 @@ def run_search(
             if nid in pending_ids:
                 break
 
-            sim += 1
-            _increment_visits(path, node)
-
             # Lock parent edge and queue for batch eval. Row-memcpy into
             # the preallocated saved_values_buf — the slot index is the
             # current pending length (append happens below).
@@ -690,8 +691,10 @@ def run_search(
                     parent.value_sums[parent_aidx],
                     name="leaf_lock.parent_edge_before_lock",
                     debug_context=debug_context,
-                    extra=f"sim={sim}; {_path_summary(path)}",
+                    extra=f"sim={sim + 1}; {_path_summary(path)}",
                 )
+            sim += 1
+            _increment_in_flight(path, node)
             saved_values_buf[len(pending)] = parent.value_sums[parent_aidx]
             parent.value_sums[parent_aidx] = neg_inf_row
 
@@ -795,8 +798,11 @@ def run_search(
             node.pending_n = 0
             node.pending_phase = -1
 
-            # Backup values (visit counts already incremented at selection time)
-            _backup(path, node, values)
+            # Complete in-flight counts into visits and back up values
+            _backup_in_flight(path, node, values)
+
+        assert root.in_flight_count == 0
+        assert root.in_flight_counts is not None and not root.in_flight_counts.any()
 
         if profile is not None:
             profile.backup_secs += perf_counter() - _t2
@@ -815,6 +821,9 @@ def run_search(
                 name="search_root.value_sums.end",
                 debug_context=debug_context,
             )
+
+    assert root.in_flight_count == 0
+    assert root.in_flight_counts is None or not root.in_flight_counts.any()
 
     return root
 
@@ -1067,8 +1076,9 @@ def _reset_root_for_reuse(node: MCTSNode) -> None:
     """Reset root-level visit stats for zero-visit-root reuse.
 
     Preserves children, priors, legal_actions, and default_value.
-    Resets visit_counts, value_sums, visit_count, and value_sum
-    so that Dirichlet noise has full effect on PUCT selection.
+    Resets visit_counts, in_flight_counts, value_sums, visit_count,
+    in_flight_count, and value_sum so that Dirichlet noise has full
+    effect on PUCT selection.
 
     During subsequent search, actions whose children have existing
     visit counts trigger "virtual backups" — the child's mean Q is
@@ -1081,8 +1091,10 @@ def _reset_root_for_reuse(node: MCTSNode) -> None:
     n = len(node.legal_actions)
     num_players = node.value_sum.shape[0]
     node.visit_count = 1
+    node.in_flight_count = 0
     node.value_sum = node.default_value.copy()
     node.visit_counts = np.zeros(n, dtype=np.int32)
+    node.in_flight_counts = np.zeros(n, dtype=np.int32)
     node.value_sums = np.broadcast_to(
         node.default_value, (n, num_players)
     ).astype(np.float32).copy()

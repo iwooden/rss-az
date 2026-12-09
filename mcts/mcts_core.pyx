@@ -136,49 +136,54 @@ def server_peek_bitmap(
 
 cdef (int, int) _select_child_impl(
     const int[:] legal_actions, const float[:] priors,
-    const int[:] visit_counts, const float[:, :] value_sums,
-    int active_player_id, int parent_visit_count, float c_puct,
-    float forced_k,
+    const int[:] visit_counts, const int[:] in_flight_counts,
+    const float[:, :] value_sums,
+    int active_player_id, int parent_visit_count, int parent_in_flight,
+    float c_puct, float forced_k,
 ) noexcept nogil:
     """Select the child action with the highest PUCT value.
 
     Pure C loop — no Python objects, no numpy dispatch.
 
-    UCB(a) = Q(a) + c_puct * P(a) * sqrt(N_parent) / (1 + N(a))
+    UCB(a) = Q(a) + c_puct * P(a) * sqrt(N_parent + I_parent) / (1 + N(a) + I(a))
 
-    Q(a) = value_sums[a, active_player] / max(1, visit_counts[a])
-    Unvisited actions (vc=0) use the FPU default stored in value_sums.
+    Q(a) = value_sums[a, active_player] / visit_counts[a] when visit_counts[a] > 0,
+    else value_sums[a, active_player] (FPU default). Completed visits alone drive Q
+    so in-flight leaves never push negative Q toward 0; in-flight counts enter only
+    the exploration term (pure visit-count repulsion).
 
     With ``forced_k > 0`` (KataGo forced playouts), any action with
-    N(a) < sqrt(forced_k * P(a) * N_parent) is selected first, the highest
+    N_eff(a) < sqrt(forced_k * P(a) * N_eff_parent) is selected first, the highest
     UCB among them winning. Locked edges (Q = -inf) are never forced.
 
     Returns (action_index, array_index).
     """
     cdef int n = legal_actions.shape[0]
-    cdef float sqrt_parent = sqrtf(<float>parent_visit_count)
-    cdef float forced_scale = forced_k * <float>parent_visit_count
+    cdef int eff_parent = parent_visit_count + parent_in_flight
+    cdef float sqrt_parent = sqrtf(<float>eff_parent)
+    cdef float forced_scale = forced_k * <float>eff_parent
     cdef float best_ucb = -1e30
     cdef float forced_ucb = -1e30
     cdef int best_idx = 0
     cdef int forced_idx = -1
-    cdef int i, vc
+    cdef int i, vc, eff_vc
     cdef float q, ucb
 
     for i in range(n):
         vc = visit_counts[i]
+        eff_vc = vc + in_flight_counts[i]
         if vc > 0:
             q = value_sums[i, active_player_id] / <float>vc
         else:
             q = value_sums[i, active_player_id]
-        ucb = q + c_puct * priors[i] * sqrt_parent / (1.0 + <float>vc)
+        ucb = q + c_puct * priors[i] * sqrt_parent / (1.0 + <float>eff_vc)
         if ucb > best_ucb:
             best_ucb = ucb
             best_idx = i
-        # vc < sqrt(k P N) without the sqrt; vc >= 0 so squaring is safe.
+        # eff_vc < sqrt(k P N_eff) without the sqrt; eff_vc >= 0 so squaring is safe.
         if (
             forced_scale > 0.0
-            and <float>vc * <float>vc < forced_scale * priors[i]
+            and <float>eff_vc * <float>eff_vc < forced_scale * priors[i]
             and not isinf(q)
             and ucb > forced_ucb
         ):
@@ -203,18 +208,24 @@ def select_child(node, float c_puct, float forced_k=0.0):
         forced_k: Forced-playout coefficient; 0 disables.
 
     Returns:
-        Tuple of (action_index, array_index).
+        Tuple of (action_index, array_idx).
     """
     cdef const int[:] legal_actions = node.legal_actions
     cdef const float[:] priors = node.priors
     cdef const int[:] vc = node.visit_counts
+    ifc_obj = node.in_flight_counts
+    if ifc_obj is None:
+        ifc_obj = np.zeros(legal_actions.shape[0], dtype=np.int32)
+    cdef const int[:] ifc = ifc_obj
     cdef const float[:, :] vs = node.value_sums
     cdef int player = node.active_player_id
     cdef int parent_vc = node.visit_count
+    cdef int parent_if = node.in_flight_count
 
     cdef int action_idx, array_idx
     action_idx, array_idx = _select_child_impl(
-        legal_actions, priors, vc, vs, player, parent_vc, c_puct, forced_k,
+        legal_actions, priors, vc, ifc, vs,
+        player, parent_vc, parent_if, c_puct, forced_k,
     )
     return action_idx, array_idx
 
@@ -256,11 +267,12 @@ def descend_path(root, float c_puct, list path_out, float forced_k=0.0):
           -1. The leaf's parent is the last element of ``path_out``.
     """
     cdef int action_idx, array_idx
-    cdef int parent_vc, active_player_id, child_vc
+    cdef int parent_vc, parent_if, active_player_id, child_vc
     cdef bint is_root = True
     cdef const int[:] legal_actions_view
     cdef const float[:] priors_view
     cdef const int[:] vc_view
+    cdef const int[:] ifc_view
     cdef const float[:, :] vs_view
     cdef object child
 
@@ -269,13 +281,15 @@ def descend_path(root, float c_puct, list path_out, float forced_k=0.0):
         legal_actions_view = node.legal_actions
         priors_view = node.priors
         vc_view = node.visit_counts
+        ifc_view = node.in_flight_counts
         vs_view = node.value_sums
         active_player_id = node.active_player_id
         parent_vc = node.visit_count
+        parent_if = node.in_flight_count
 
         action_idx, array_idx = _select_child_impl(
-            legal_actions_view, priors_view, vc_view, vs_view,
-            active_player_id, parent_vc, c_puct,
+            legal_actions_view, priors_view, vc_view, ifc_view, vs_view,
+            active_player_id, parent_vc, parent_if, c_puct,
             forced_k if is_root else 0.0,
         )
         path_out.append((node, action_idx, array_idx))
@@ -287,7 +301,7 @@ def descend_path(root, float c_puct, list path_out, float forced_k=0.0):
         if is_root:
             child_vc = child.visit_count
             # Virtual backup: reuse-root hasn't caught up to child's real visits
-            if child_vc > 0 and vc_view[array_idx] < child_vc:
+            if child_vc > 0 and vc_view[array_idx] + ifc_view[array_idx] < child_vc:
                 return (DESCEND_VIRTUAL_BACKUP, node, action_idx, array_idx)
             is_root = False
 
@@ -542,6 +556,76 @@ def increment_visits(list path, leaf):
         vc[array_idx] = vc[array_idx] + 1
 
 
+def increment_in_flight(list path, leaf):
+    """Increment in-flight counts along a selection path and on the leaf.
+
+    Called when a non-terminal leaf is queued for batched evaluation.
+    Completed visit counts remain untouched until backup so Q is never
+    distorted while PUCT's exploration term repels parallel selections.
+
+    Args:
+        path: List of (parent_node, action, array_idx) tuples.
+        leaf: The queued leaf MCTSNode.
+    """
+    leaf.in_flight_count += 1
+    cdef int array_idx
+    cdef int[:] ifc
+    cdef int i
+    for i in range(len(path)):
+        node = path[i][0]
+        array_idx = path[i][2]
+        node.in_flight_count += 1
+        ifc = node.in_flight_counts
+        ifc[array_idx] = ifc[array_idx] + 1
+
+
+def backup_in_flight(list path, leaf, values_np):
+    """Complete a queued leaf: transfer in-flight -> visits and back up values.
+
+    Atomically decrements ``in_flight_count`` / ``in_flight_counts``,
+    increments completed ``visit_count`` / ``visit_counts``, and updates
+    ``value_sum`` / ``value_sums`` (replacing FPU on first real visit).
+
+    Args:
+        path: List of (parent_node, action, array_idx) tuples.
+        leaf: The leaf MCTSNode that finished evaluation.
+        values_np: Canonical per-player values, shape (num_players,).
+    """
+    cdef float[:] values = values_np
+    cdef int num_players = values.shape[0]
+    cdef int array_idx
+    cdef float[:] value_sum
+    cdef float[:, :] value_sums
+    cdef int[:] visit_counts
+    cdef int[:] in_flight_counts
+
+    assert leaf.in_flight_count > 0, "backup_in_flight: leaf in_flight_count underflow"
+    leaf.in_flight_count -= 1
+    leaf.visit_count += 1
+    cdef float[:] leaf_vs = leaf.value_sum
+    cdef int p
+    for p in range(num_players):
+        leaf_vs[p] = leaf_vs[p] + values[p]
+
+    cdef int i
+    for i in range(len(path) - 1, -1, -1):
+        node = path[i][0]
+        array_idx = path[i][2]
+        assert node.in_flight_count > 0, "backup_in_flight: node in_flight_count underflow"
+        node.in_flight_count -= 1
+        node.visit_count += 1
+        value_sum = node.value_sum
+        value_sums = node.value_sums
+        visit_counts = node.visit_counts
+        in_flight_counts = node.in_flight_counts
+        assert in_flight_counts[array_idx] > 0, (
+            "backup_in_flight: edge in_flight_counts underflow"
+        )
+        in_flight_counts[array_idx] = in_flight_counts[array_idx] - 1
+        visit_counts[array_idx] = visit_counts[array_idx] + 1
+        _backup_node(value_sum, value_sums, visit_counts, array_idx, values, num_players)
+
+
 # ---------------------------------------------------------------------------
 # Eval-server shared-memory gather/scatter helpers
 # ---------------------------------------------------------------------------
@@ -778,6 +862,7 @@ def expand_node_sparse(
     actions = np.empty(n, dtype=np.int32)
     priors = np.empty(n, dtype=np.float32)
     visit_counts = np.zeros(n, dtype=np.int32)
+    in_flight_counts = np.zeros(n, dtype=np.int32)
     value_sums = np.empty((n, num_players), dtype=np.float32)
     dv = np.empty(num_players, dtype=np.float32)
 
@@ -805,4 +890,5 @@ def expand_node_sparse(
     node.priors = priors
     node.default_value = dv
     node.visit_counts = visit_counts
+    node.in_flight_counts = in_flight_counts
     node.value_sums = value_sums

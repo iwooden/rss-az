@@ -33,9 +33,12 @@ Notes below name RSS's implementations where they matter
 - **Leaf-locked batching.** `run_search` queues up to `search_batch_size`
   leaves per evaluator call. Each queued leaf's parent-edge Q becomes `-inf`.
   `propagate_lock` locks an ancestor edge once all its child edges are locked.
-  Visits are counted at selection and values at backup, so in-flight ancestor
-  Q shrinks toward 0. A batch ends early if all root edges are locked or a
-  pending leaf is re-selected. Terminal leaves back up without an NN call.
+  Separate in-flight counts are incremented along the path at selection and
+  transferred to completed visits at backup: Q divides by completed visits
+  alone (no distortion on positive or negative Q), while U and forced-playout
+  thresholds use `N + in_flight` for pure visit-count repulsion. A batch ends
+  early if all root edges are locked or a pending leaf is re-selected. Terminal
+  leaves back up without an NN call.
 - **Subtree reuse, lazy catch-up.** `prepare_reuse_root` compacts `StatePool`
   in place to the chosen child's subtree. `_reset_root_for_reuse` zeroes only
   the new root's edge counts, so fresh Dirichlet noise matters; deeper nodes
