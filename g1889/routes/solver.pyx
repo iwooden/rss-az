@@ -444,7 +444,7 @@ cdef int _visit(_Solver* s, _Search* q, int k, const uint64_t* used, int after, 
     here = later[0]
     if i > after and node.own >> k & 1:
         if not (later.exact and not _overlaps(s.segments[node.segment].edges, later.edges)
-                and not (0 <= later.picks[k + 1] <= next_after)):
+                and not (next_after >= 0 and 0 <= later.picks[k + 1] <= next_after)):
             _union(taken, used, edges)
             floor = best - cap
             here.value = _solve(s, q, k + 1, taken, next_after, floor, here.picks)
@@ -680,6 +680,7 @@ cdef int _solve_routes(GameState state, int corp, RouteSet* out, int floor) noex
     cdef int train[4]               # MAX_ROUTES
     cdef int picks[4]
     cdef int k, best
+    assert out == NULL or floor == 0
     if out != NULL:
         out.revenue = 0
         out.num_routes = 0

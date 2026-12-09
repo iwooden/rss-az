@@ -248,7 +248,7 @@ However, Pass 3 uncovered **1 C undefined-behavior bug in the route solver, seve
 
 ### Tier 1 — Correctness, UB & Evaluation Integrity Findings
 
-- [ ] **P3-1 `[BUG]` `[1889]` C Undefined Behavior: out-of-bounds & uninitialized stack read of `later.picks[k + 1]` in route solver**
+- [x] **P3-1 `[BUG]` `[1889]` C Undefined Behavior: out-of-bounds & uninitialized stack read of `later.picks[k + 1]` in route solver**
   * **Where:** [`g1889/routes/solver.pyx:379-384, 446-447, 482-484`](g1889/routes/solver.pyx#L446-L447) (verified in `solver.c:6562`)
   * **Issue:** `later.picks[k + 1]` is evaluated unconditionally before checking `<= next_after` on `int picks[4]`. When a corp owns 4 trains (`k = 3`), `_visit` reads `later->picks[4]` **out of bounds** on every non-root node visited by the 4th train; when `k == num_trains - 1`, it reads **uninitialized stack memory**. Currently masked only because `next_after == -1` makes `0 <= garbage <= -1` false, which is unsafe under `-O3` + LTO (`setup.py --release`).
   * **Recommended fix:** Short-circuit on `next_after >= 0` first (`not (next_after >= 0 and 0 <= later.picks[k + 1] <= next_after)`).
@@ -296,7 +296,7 @@ However, Pass 3 uncovered **1 C undefined-behavior bug in the route solver, seve
 
 - [ ] **P3-8 `[BUG]` `[1889]` Minor engine/tooling hygiene items**
   * **Where:** [`g1889/routes/solver.pyx:675-701`](g1889/routes/solver.pyx#L675-L701), [`g1889/phases/privates.pyx:73-81`](g1889/phases/privates.pyx#L73-L81), [`g1889/actions.pyx:1265-1282`](g1889/actions.pyx#L1265-L1282), [`utils_18xx/g1889_selfplay_log.py:192`](utils_18xx/g1889_selfplay_log.py#L192), [`utils_18xx/g1889_deviation.py:309`](utils_18xx/g1889_deviation.py#L309)
-  * **Items:** (a) `_solve_routes` writes `out.revenue = floor` with `num_routes = 0` if ever called with `out != NULL` and `floor > 0` (add `assert`); (b) replay-only `override_slot_legal` permits `MF` at non-Track OR steps and `apply_dr_out_of_turn` lacks `step != STEP_PORT` guard; (c) `g1889_selfplay_log.py` and `g1889_deviation.py` monkey-patch `train.self_play` with `unittest.mock.patch` (fragile; add an observer hook); (d) 3 engine flags and `_NUM_PLAYERS_OFFSET` are mirrored manually in 4 places (add `copy_flags_from` on `GameState`).
+  * **Items:** (a) ~~`_solve_routes` writes `out.revenue = floor` with `num_routes = 0` if ever called with `out != NULL` and `floor > 0` (add `assert`)~~ *(fixed with P3-1)*; (b) replay-only `override_slot_legal` permits `MF` at non-Track OR steps and `apply_dr_out_of_turn` lacks `step != STEP_PORT` guard; (c) `g1889_selfplay_log.py` and `g1889_deviation.py` monkey-patch `train.self_play` with `unittest.mock.patch` (fragile; add an observer hook); (d) 3 engine flags and `_NUM_PLAYERS_OFFSET` are mirrored manually in 4 places (add `copy_flags_from` on `GameState`).
 
 ---
 

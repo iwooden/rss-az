@@ -25,7 +25,7 @@ from g1889.routes.solver import (
 )
 from g1889.state import GameState, get_corp_fields, get_global_fields, get_layout
 
-from tests.g1889.route_brute import normal
+from tests.g1889.route_brute import best_revenue, normal
 
 AR, IR, SR, KO, TR, KU, UR = range(D.NUM_CORPS)
 HEX = {hex_id: h for h, hex_id in enumerate(D.HEX_IDS)}
@@ -257,3 +257,36 @@ def test_the_hypothetical_route_maxes_go_stale_with_the_routes_and_the_next_trai
         route_hypotheticals_py(state, c)
     TRAINS.set_pool(state, D.TRAIN_2, 1)                         # a discarded 2 is the cheapest again
     assert _hyp_dirty(state) == ALL_CORPS and route_hypotheticals_py(state, KO)[1] == with_two
+
+
+FOUR_ROUTE_NETWORK = (
+    ('J3', '9', 2), ('J3', '23', 5),    # K4-J3-I2 and K4-J3-J1
+    ('J5', '58', 2),                    # K4-J5-I4
+    ('I4', '438', 3),                   # J5-I4-I2
+    ('I2', '6', 4), ('I2', '12', 4),    # J1, J3, I4
+    ('K6', '9', 0), ('K6', '24', 3),    # K4-K8 and K4-L7
+    ('K8', '5', 3),                     # K6-L7
+)
+
+
+@pytest.mark.parametrize('trains, expected', [
+    ([D.TRAIN_2, D.TRAIN_2, D.TRAIN_2, D.TRAIN_2], 230),
+    ([D.TRAIN_3, D.TRAIN_3, D.TRAIN_3, D.TRAIN_3], 300),
+    ([D.TRAIN_4, D.TRAIN_4, D.TRAIN_4, D.TRAIN_4], 300),
+    ([D.TRAIN_4, D.TRAIN_3, D.TRAIN_2, D.TRAIN_2], 280),
+    ([D.TRAIN_4, D.TRAIN_3, D.TRAIN_3, D.TRAIN_2], 300),
+    ([D.TRAIN_5, D.TRAIN_4, D.TRAIN_3, D.TRAIN_2], 300),
+])
+def test_four_train_fleet_matches_brute_force(trains, expected):
+    """A 4-train corp (``MAX_ROUTES == 4``, exercising ``k == 3`` and repeated-train
+    symmetry in ``_visit``) matches the brute-force oracle on revenue and routes."""
+    state = network(*FOUR_ROUTE_NETWORK, trains=trains, tokens=((KO, 'K4'), (KO, 'I4')))
+    solved = best_routes_py(state, KO)
+    revenue = max_route_revenue(state, KO)
+    assert revenue == expected == best_revenue(state, KO)
+    assert len(solved) == MAX_ROUTES
+    assert sum(r['revenue'] for r in solved) == revenue
+    # 3 trains + next cheapest (2-train) also solves a 4-train fleet with floor > 0, out == NULL.
+    three = network(*FOUR_ROUTE_NETWORK, trains=trains[:3], tokens=((KO, 'K4'), (KO, 'I4')))
+    with_fourth = network(*FOUR_ROUTE_NETWORK, trains=[*trains[:3], D.TRAIN_2], tokens=((KO, 'K4'), (KO, 'I4')))
+    assert route_hypotheticals_py(three, KO)[1] == max_route_revenue(with_fourth, KO)
