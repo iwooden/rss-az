@@ -133,6 +133,7 @@ def get_compile_kwargs(
         "max_autotune": True,
         "coordinate_descent_tuning": True,
         "triton.autotune_at_compile_time": True,
+        "shape_padding": False,
     }
     if not for_training and eval_batch_shape_mode == "bucketed":
         options["triton.cudagraphs"] = True

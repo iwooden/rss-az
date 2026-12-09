@@ -7,11 +7,16 @@ Collection is automatic and does not require strategy traces or a config change.
 
 Each prefix contains `all`, `phase/<name>`, and `stage/<name>` groups. Phase names
 match the existing training loss names (`invest`, `bid`, `ipo`, etc.). Stages are
-relative to the **policy-target temperature schedule's decision index**:
-`pre_anneal` through its start, `anneal` strictly between start and end, and
-`post_anneal` at/after its end. If start and end coincide, the boundary belongs
-to `pre_anneal`, matching the temperature function. These are not game turns or
-equal thirds of a game. Each player count uses its own configured window.
+relative to the **policy-target temperature schedule's decision index** when
+`policy_target_temp_initial != policy_target_temp_final`, and otherwise relative
+to the **active action-sampling temperature schedule** (including
+`temp_anneal_*_pcts` epoch windows): `pre_anneal` through its start, `anneal`
+strictly between start and end, and `post_anneal` at/after its end. If start and
+end coincide, the boundary belongs to `pre_anneal`, matching the temperature
+function; likewise on an opening epoch with `temp_anneal_*_pcts` before any
+game-length window exists (when every move plays at `temp_initial`). These are
+not game turns or equal thirds of a game. Each player count uses its own
+configured window.
 
 ## Denominators and distributions
 

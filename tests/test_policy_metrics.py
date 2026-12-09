@@ -70,6 +70,19 @@ def test_temperature_effect_zero_probabilities_and_stage_boundaries():
     assert s["policy/stage/pre_anneal/search_unvisited_fraction_mean"] == pytest.approx(1 / 3)
 
 
+def test_none_anneal_window_buckets_all_moves_as_pre_anneal():
+    stats = PolicyMetrics()
+    for move in (0, 50, 500):
+        stats.observe(
+            np.array([.6, .4]), np.array([6, 4], dtype=np.int32), np.array([.6, .4]),
+            "invest", move, None,
+        )
+    s = stats.scalars()
+    assert s["policy/stage/pre_anneal/decision_count"] == 3
+    assert "policy/stage/anneal/decision_count" not in s
+    assert "policy/stage/post_anneal/decision_count" not in s
+
+
 def test_pruned_visit_fraction_is_decision_weighted():
     stats = PolicyMetrics()
     observe(stats, [.6, .4], [6, 4])

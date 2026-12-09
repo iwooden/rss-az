@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import multiprocessing as mp
-from time import perf_counter
+from time import perf_counter, sleep
 from types import SimpleNamespace
 from typing import Any
 
@@ -452,3 +452,40 @@ def test_materialize_relation_coords_fills_dense_planes_and_clears_padding() -> 
     assert int(dense[1, 0, 0, 0].item()) == 0
     assert int(dense[2].sum().item()) == 0
     assert int(dense.sum().item()) == 8
+
+
+@pytest.mark.parametrize("min_batch_size", [0, 2])
+def test_eval_server_record_idle_includes_idle_wait_sleep(min_batch_size: int) -> None:
+    """record_idle measures the full idle interval including _idle_wait() sleep."""
+    from train.profile_stats import IDLE
+
+    ctx = mp.get_context("spawn")
+    shared_bufs = SharedEvalBuffers(
+        RSS_GAME,
+        num_workers=1,
+        batch_size=1,
+        num_players=NUM_PLAYERS,
+        input_spec=V2_SPEC,
+    )
+    shared_bufs.init_bitmap([(0, 1)], ctx)
+    server = EvaluationServer(
+        SyncValueModel(),
+        torch.device("cpu"),
+        shared_bufs,
+        profile=True,
+        mp_context=ctx,
+        no_compile=True,
+        min_batch_size=min_batch_size,
+    )
+    try:
+        server.start()
+        assert server.wait_ready(timeout=15.0)
+        server.reset_profile_stats()
+        sleep(0.15)
+        snap = server.get_profile_stats()
+        assert snap is not None
+        assert snap.idle_polls >= 1
+        assert snap.idle_secs >= 0.08
+        assert snap.stage_secs[IDLE] >= 0.08
+    finally:
+        server.stop()

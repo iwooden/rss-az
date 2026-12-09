@@ -1255,6 +1255,8 @@ def section_train_steps(ctx: Context) -> dict[str, Any]:
         d_model, num_layers, num_heads = PROBE_SHAPES[name]
         if mode.d_model != 256:  # a small mode's shape, for the script's check
             d_model, num_layers = mode.d_model, mode.num_layers
+            if d_model % num_heads != 0:
+                num_heads = config.num_heads
         shape_config = replace(
             config, d_model=d_model, num_layers=num_layers, num_heads=num_heads, batch_size=mode.train_batch,
             min_buffer_size=max(config.min_buffer_size, mode.train_batch),

@@ -31,6 +31,7 @@ from train.policy_metrics import kl_to_prior
 from train.self_play import (
     _compute_policy_target_temperature,
     _compute_temperature,
+    _stage_anneal_window,
     build_epoch_player_count_schedule,
     play_game,
 )
@@ -570,3 +571,104 @@ def test_play_game_subtree_reuse_produces_sensible_q_after_move_1(evaluator):
         np.testing.assert_allclose(root_q, child_q, atol=0.02)
         matched += 1
     assert matched > 0, "no caught-up edges observed — virtual backup path idle"
+
+
+def test_stage_anneal_window_and_pct_stage_bucketing(evaluator):
+    """PolicyMetrics stage buckets follow the active temperature schedule."""
+    # Active policy-target annealing keeps using policy_target_temp_anneal_window.
+    annealing_target = TrainingConfig(
+        num_players=3,
+        temp_anneal_start=10, temp_anneal_end=20,
+        policy_target_temp_initial=1.0, policy_target_temp_final=0.5,
+        policy_target_temp_anneal_start=5, policy_target_temp_anneal_end=15,
+    )
+    assert _stage_anneal_window(annealing_target, 3) == (5, 15)
+
+    # Constant policy-target temp follows the active action-temp window,
+    # including temp_anneal_*_pcts epoch windows (and None before epoch 1).
+    pct_cfg = TrainingConfig(
+        num_players=3,
+        num_simulations=2,
+        search_batch_size=2,
+        dirichlet_epsilon=0.0,
+        temp_initial=1.0, temp_final=0.5,
+        temp_anneal_start=0, temp_anneal_end=0,
+        temp_anneal_starts=[100], temp_anneal_ends=[200],
+        temp_anneal_start_pcts=[0.3], temp_anneal_end_pcts=[0.6],
+        policy_target_temp_initial=1.0, policy_target_temp_final=1.0,
+        policy_target_temp_anneal_start=0, policy_target_temp_anneal_end=0,
+        policy_target_temp_anneal_starts=[100], policy_target_temp_anneal_ends=[200],
+    )
+    ep0 = pct_cfg.compute_epoch_config(0, game_lengths={})
+    ep1 = pct_cfg.compute_epoch_config(1, game_lengths={3: 10.0})
+    assert _stage_anneal_window(pct_cfg, 3, ep0) is None
+    assert _stage_anneal_window(pct_cfg, 3, ep1) == (3, 6)
+    assert _stage_anneal_window(pct_cfg, 3, None) == (100, 200)
+
+    # End-to-end: play_game with ep1 buckets around (3, 6), not stale (100, 200).
+    rec1 = play_game(
+        evaluator, pct_cfg, game_seed=5, rng=np.random.default_rng(5), epoch_config=ep1,
+    )
+    s1 = rec1.policy_metrics.scalars()
+    assert rec1.total_moves > 6
+    assert s1.get("policy/stage/pre_anneal/decision_count", 0) + s1.get("policy/stage/pre_anneal/forced_count", 0) == 4
+    assert s1.get("policy/stage/anneal/decision_count", 0) + s1.get("policy/stage/anneal/forced_count", 0) == 2
+    assert s1.get("policy/stage/post_anneal/decision_count", 0) + s1.get("policy/stage/post_anneal/forced_count", 0) == rec1.total_moves - 6
+
+    # On epoch 0 (no game-length window yet), all moves are pre_anneal.
+    rec0 = play_game(
+        evaluator, pct_cfg, game_seed=5, rng=np.random.default_rng(5), epoch_config=ep0,
+    )
+    s0 = rec0.policy_metrics.scalars()
+    assert s0.get("policy/stage/pre_anneal/decision_count", 0) + s0.get("policy/stage/pre_anneal/forced_count", 0) == rec0.total_moves
+    assert "policy/stage/anneal/decision_count" not in s0
+    assert "policy/stage/post_anneal/decision_count" not in s0
+
+
+def test_1889_self_play_saves_clean_cache_states():
+    """1889 self-play with subtree reuse stores replay states with clean caches."""
+    from g1889.state import get_global_fields as g1889_globals, get_layout as g1889_layout
+
+    torch.manual_seed(0)
+    config = TrainingConfig(
+        game="1889",
+        num_players=0,
+        min_players=3,
+        max_players=5,
+        model_path="nn/transformer-1889-v2.py",
+        d_model=32,
+        num_heads=4,
+        num_layers=1,
+        num_simulations=4,
+        search_batch_size=2,
+        dirichlet_epsilon=0.0,
+    )
+    game = get_game(config)
+    assert game.load_start_positions is not None
+    starts = game.load_start_positions("g1889/data/human_starts.npz")
+    # Pick a late 3p start so the game finishes quickly while exercising
+    # track/train/route cache invalidations across subtree reuse.
+    three_p = np.flatnonzero(starts.num_players == 3)
+    pick = int(three_p[np.argmax(starts.start_moves[three_p])])
+
+    model = create_model(config).eval()
+    evaluator = NNEvaluator(
+        game, model, torch.device("cpu"), num_players=config.effective_max_players,
+        input_spec=get_model_input_spec(config),
+    )
+    record = play_game(
+        evaluator,
+        config,
+        game_seed=1,
+        rng=np.random.default_rng(1),
+        num_players=3,
+        start_row=starts.rows[pick],
+        start_move=int(starts.start_moves[pick]),
+    )
+    assert record.num_examples > 5
+
+    g_off = g1889_layout(0).global_offset
+    gf = g1889_globals()
+    assert (record.states[:, g_off + gf.conn_dirty] == 0).all()
+    assert (record.states[:, g_off + gf.route_dirty] == 0).all()
+    assert (record.states[:, g_off + gf.hyp_dirty] == 0).all()

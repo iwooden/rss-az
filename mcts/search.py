@@ -431,9 +431,9 @@ def run_search(
             num_players=num_players,
             is_terminal=is_terminal,
         )
-        root.state_idx = state_pool.alloc(root_state._array)
 
         if is_terminal:
+            root.state_idx = state_pool.alloc(root_state._array)
             values = evaluator.evaluate_terminal(root_state)
             if check_nonfinite:
                 _raise_if_nonfinite(
@@ -446,11 +446,14 @@ def run_search(
             root.value_sum += values
             return root
 
-        # Evaluate root with NN. Sparse-priors contract:
+        # Evaluate root with NN before copying into the pool so the pooled
+        # root row (and every depth-1 child cloned from it) inherits the
+        # caches refreshed by input extraction. Sparse-priors contract:
         #   (sparse_priors, values, action_ids, n_legal, phase_id)
         priors, root_values, action_ids, n_legal, _ = evaluator.evaluate(
             root_state,
         )
+        root.state_idx = state_pool.alloc(root_state._array)
         if check_nonfinite:
             _raise_if_nonfinite(
                 priors,

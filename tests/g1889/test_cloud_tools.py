@@ -417,6 +417,24 @@ def test_a_cpu_smoke_run_writes_its_json_and_skips_cuda_parts_with_notes(
     assert train["epoch_steps"] == (1289 if trunk_ratio else 1300)
 
 
+def test_smoke_train_steps_handles_non_divisible_probe_heads(tmp_path) -> None:
+    """Smoke mode's d_model=32 must not crash on probe shapes whose num_heads (e.g. 6) don't divide it."""
+    mode = replace(
+        profile.CPU_MODE,
+        d_model=32, num_layers=1, pool_states=32, train_batch=4, train_steps=1,
+        probe_shapes=tuple(profile.PROBE_SHAPES),
+    )
+    config = profile._model_config(TrainingConfig.from_json(Path(profile.DEFAULT_CONFIG).read_text()), mode)
+    game = profile.get_game(config)
+    pool = profile.make_pool(game, config, mode.pool_states)
+    ctx = profile.Context(
+        mode, "v2", config, config, config, config, game, game, pool, {0: pool}, lambda: None,
+    )
+    result = profile.section_train_steps(ctx)
+    assert set(result["shapes"]) == set(profile.PROBE_SHAPES)
+    assert all(entry["steps_per_second"] > 0 for entry in result["shapes"].values())
+
+
 def test_a_profile_is_named_for_its_config_and_refuses_another_game(tmp_path, monkeypatch) -> None:
     def stop(*_: object, **__: object) -> None:
         raise KeyboardInterrupt

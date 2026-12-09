@@ -1264,12 +1264,12 @@ def _eval_server_serve(
 
             # Idle / doorbell handling.
             if _accum_n == 0:
-                if num_drained == 0:
-                    with _stats_lock:
-                        stats.record_idle(perf_counter() - _tp)
                 _check_stats_report()
                 _check_weight_sync()
                 _idle_wait()
+                if num_drained == 0:
+                    with _stats_lock:
+                        stats.record_idle(perf_counter() - _tp)
                 stats.charge(IDLE)
             else:
                 # Have partial work — brief wait for more arrivals, then
@@ -1304,11 +1304,11 @@ def _eval_server_serve(
             )
 
             if num_requests == 0:
-                with _stats_lock:
-                    stats.record_idle(perf_counter() - _tp)
                 _check_stats_report()
                 _check_weight_sync()
                 _idle_wait()
+                with _stats_lock:
+                    stats.record_idle(perf_counter() - _tp)
                 stats.charge(IDLE)
                 continue
 

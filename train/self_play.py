@@ -119,6 +119,18 @@ def _compute_linear_temperature(
     return initial + t * (final - initial)
 
 
+def _active_temp_anneal_window(
+    config: TrainingConfig,
+    num_players: int,
+    epoch_config: EpochConfig | None = None,
+) -> tuple[int, int] | None:
+    """Return the active action-sampling anneal window, or None if not yet set."""
+    windows = epoch_config.temp_anneal_windows if epoch_config is not None else None
+    if windows is None:
+        return config.temp_anneal_window(num_players)
+    return windows.get(num_players)
+
+
 def _compute_temperature(
     move_count: int,
     config: TrainingConfig,
@@ -131,13 +143,10 @@ def _compute_temperature(
     length) replace the config's move numbers; a player count they leave out
     has no length yet and plays at the initial temperature.
     """
-    windows = epoch_config.temp_anneal_windows if epoch_config is not None else None
-    if windows is None:
-        anneal_start, anneal_end = config.temp_anneal_window(num_players)
-    elif num_players in windows:
-        anneal_start, anneal_end = windows[num_players]
-    else:
+    window = _active_temp_anneal_window(config, num_players, epoch_config)
+    if window is None:
         return config.temp_initial
+    anneal_start, anneal_end = window
     return _compute_linear_temperature(
         move_count,
         config.temp_initial,
@@ -145,6 +154,23 @@ def _compute_temperature(
         anneal_end,
         config.temp_final,
     )
+
+
+def _stage_anneal_window(
+    config: TrainingConfig,
+    num_players: int,
+    epoch_config: EpochConfig | None = None,
+) -> tuple[int, int] | None:
+    """Return the anneal window used for PolicyMetrics stage bucketing.
+
+    Uses the policy-target temperature window when target temperature anneals;
+    otherwise follows the active action-sampling temperature window (including
+    ``temp_anneal_*_pcts`` epoch windows, returning None on an opening epoch
+    before any game-length window exists).
+    """
+    if config.policy_target_temp_initial != config.policy_target_temp_final:
+        return config.policy_target_temp_anneal_window(num_players)
+    return _active_temp_anneal_window(config, num_players, epoch_config)
 
 
 def _compute_policy_target_temperature(
@@ -400,7 +426,7 @@ def play_game(
     stats = game.new_selfplay_stats(num_players)
     policy_metrics = PolicyMetrics()
     root_priors: list[np.ndarray] = []
-    target_anneal_window = config.policy_target_temp_anneal_window(num_players)
+    stage_anneal_window = _stage_anneal_window(config, num_players, epoch_config)
     reuse_root: Any = None
 
     # Scratch buffer for enumerating legal actions at each decision point.
@@ -473,7 +499,7 @@ def play_game(
         )
         policy_metrics.observe(
             root_priors[0], counts, policy_target_sparse,
-            policy.phase_names[phase_id], move_number, target_anneal_window,
+            policy.phase_names[phase_id], move_number, stage_anneal_window,
             target_counts=target_counts,
         )
 
@@ -509,9 +535,17 @@ def play_game(
         dense_policy_target = np.zeros(u_dim, dtype=np.float32)
         dense_policy_target[slots] = policy_target_sparse
 
+        # Save the pooled root row when available: its derived caches were
+        # refreshed when the root was evaluated (fresh or expanded for reuse),
+        # whereas ``state._array`` is left dirty across reused moves.
+        saved_state = (
+            state_pool.row(root.state_idx).copy()
+            if root.state_idx >= 0
+            else state._array.copy()
+        )
         examples.append(
             SelfPlayExample(
-                state=state._array.copy(),
+                state=saved_state,
                 phase_id=phase_id,
                 legal_mask=dense_legal_mask,
                 policy_target=dense_policy_target,

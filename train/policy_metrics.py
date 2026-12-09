@@ -53,7 +53,8 @@ def kl_to_prior(dist: np.ndarray, priors: np.ndarray) -> float:
 class PolicyMetrics:
     """Small additive payload for worker IPC and epoch aggregation.
 
-    Stages refer to the configured target-temperature window, not game turns.
+    Stages refer to the active temperature-annealing window (target temperature
+    when it anneals, else action-sampling temperature), not game turns.
     Priors are normalized over the actions allowed by the search policy (including
     the acquisition-price restriction), captured before root Dirichlet noise.
     """
@@ -67,14 +68,17 @@ class PolicyMetrics:
         target: np.ndarray,
         phase: str,
         move_count: int,
-        anneal_window: tuple[int, int],
+        anneal_window: tuple[int, int] | None,
         target_counts: np.ndarray | None = None,
     ) -> None:
-        start, end = anneal_window
-        stage = (
-            "pre_anneal" if move_count <= start
-            else "post_anneal" if move_count >= end else "anneal"
-        )
+        if anneal_window is None:
+            stage = "pre_anneal"
+        else:
+            start, end = anneal_window
+            stage = (
+                "pre_anneal" if move_count <= start
+                else "post_anneal" if move_count >= end else "anneal"
+            )
         row = np.zeros(len(_KEYS), dtype=np.float64)
         if len(priors) < 2:
             row[_INDEX["forced_count"]] = 1

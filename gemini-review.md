@@ -118,15 +118,15 @@ This cleanly separates:
 
 ### Tier 3 — Smaller Bugs & Telemetry Drift
 
-- [ ] **P1-17 `[BUG]` `[Both]` `stats.record_idle()` omits `_idle_wait()` sleep time**
+- [x] **P1-17 `[BUG]` `[Both]` `stats.record_idle()` omits `_idle_wait()` sleep time**
   * **Where:** [`train/eval_server.py:1268-1272, 1307-1311`](train/eval_server.py#L1268-L1272)
   * **Issue:** `record_idle` is called *before* `_idle_wait()`, so `profile/server_idle_pct` always reports ~0% (whereas `eval_server/idle_share` is accurate).
 
-- [ ] **P1-18 `[BUG]` `[Both]` NVIDIA compile config omits `"shape_padding": False`**
+- [x] **P1-18 `[BUG]` `[Both]` NVIDIA compile config omits `"shape_padding": False`**
   * **Where:** [`train/gpu/nvidia.py:110-118, 132-141`](train/gpu/nvidia.py#L132-L141)
   * **Issue:** Docstring states `shape_padding` is disabled to avoid `pad_mm` recompiles, but `options` omits it.
 
-- [ ] **P1-19 `[BUG]` `[1889]` `policy/stage/*` TensorBoard buckets use stale fixed move windows**
+- [x] **P1-19 `[BUG]` `[1889]` `policy/stage/*` TensorBoard buckets use stale fixed move windows**
   * **Where:** [`train/self_play.py:403, 470-474`](train/self_play.py#L403-L474)
   * **Issue:** Buckets against unused `policy_target_temp` move windows `[100..200]` instead of active `temp_anneal_*_pcts` (`0.3–0.6`).
 
@@ -276,7 +276,7 @@ However, Pass 3 uncovered **1 C undefined-behavior bug in the route solver, seve
 
 ### Tier 2 — High-Impact CPU Throughput Wins (Measured on 2,000 Real Human States)
 
-- [ ] **P3-6 `[PERF]` `[1889]` Production dirty-cache replay tax in `train/self_play.py` (+17% Layout 3 / +33% Layout 2 training extraction cost) + misleading `profile_1889.py`**
+- [x] **P3-6 `[PERF]` `[1889]` Production dirty-cache replay tax in `train/self_play.py` (+17% Layout 3 / +33% Layout 2 training extraction cost) + misleading `profile_1889.py`**
   * **Where:** [`train/self_play.py:445-510`](train/self_play.py#L445-L510), [`cloud/profile_1889.py:234-253, 1218-1290`](cloud/profile_1889.py#L234-L253)
   * **Issue:** On every move after move 0 (`reuse_root is not None`), `play_game` stores `state._array.copy()` (which has **dirty caches** left by `apply_action`) instead of `state_pool.row(root.state_idx).copy()` (whose caches were already refreshed at leaf expansion). Because `Trainer.train_step` reads into temporary scratch, training recomputes graph + route + hypothetical caches on every sampled row (+17% Layout 3, +33% Layout 2). Meanwhile `profile_1889.py` pre-cleans caches AND uses sparse random boards (hiding that real Phase D Layout 3 extraction is **40.8 ms/batch = 159 µs/row**, **22× slower than Phase 2**); `profile_1889.py --smoke` also crashes on CUDA (`32 % 6 != 0`) and overrides `--config` `d_model`/`num_layers`.
   * **Recommended fix:** Store `state_pool.row(root.state_idx).copy()` in `self_play.py:510` when `reuse_root is not None` (3-line fix!).
