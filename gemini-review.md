@@ -214,7 +214,7 @@ However, Pass 2 surfaced **major map/value blindness, a severe choice-head bottl
     4. **Add missing `route_hex` guard in `_token_losses3:2265`** (also fixes code-vs-`token-data-1889.md:1384` discrepancy) and skip `apply_alone` on guaranteed-zero pass/done rows.
     5. **Release the GIL** across `_fill_parts3`, `_fill_track3`, `_fill_lays3`, `_train_price_routes3`, `_token_losses3` (~80%+ of extraction is already `nogil` once module-global `_SCRATCH3` is replaced with per-batch scratch states).
 
-- [ ] **P2-10 `[PERF]` `[1889]` Four zero-behavior-change GPU forward speedups in `nn/transformer-1889-v2.py`**
+- [x] **P2-10 `[PERF]` `[1889]` Four zero-behavior-change GPU forward speedups in `nn/transformer-1889-v2.py`** *(verified `0.000e+00` fp32/bf16 parity against ep 57 checkpoint; `1.28–1.50×` eager eval, `1.58×` eager train fwd+bwd, `1.13–1.24×` compiled eval, 0 graph breaks)*
   * **Where:** [`nn/transformer-1889-v2.py:518, 551-575, 596, 624-630`](nn/transformer-1889-v2.py#L551-L575)
   * **Concrete wins:**
     1. Cast `_bias_channels` from `fp32 → bf16` **once** instead of **15×** inside `_attention_bias` (`:571`).

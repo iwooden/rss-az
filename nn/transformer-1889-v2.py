@@ -314,6 +314,8 @@ class G1889TransformerNet(nn.Module):
     _choice_slot_index: torch.Tensor
     _choice_slot_valid: torch.Tensor
     _named_static: torch.Tensor
+    _named_static_index: torch.Tensor
+    _named_static_valid: torch.Tensor
     _named_topmost: torch.Tensor
     _slot_phase: torch.Tensor
     _slot_row: torch.Tensor
@@ -333,6 +335,18 @@ class G1889TransformerNet(nn.Module):
                    if not (name == "CENTER" and s in (_CENTER_TILE, _CENTER_ROTATION))]
             for name in layout.row_types
         }
+        # Contiguous slice views matching _own_slots without fancy-indexing copies.
+        self._own_slices: dict[str, tuple[slice, ...]] = {}
+        for name, slots in self._own_slots.items():
+            runs: list[slice] = []
+            start = prev = slots[0]
+            for s in slots[1:]:
+                if s != prev + 1:
+                    runs.append(slice(start, prev + 1))
+                    start = s
+                prev = s
+            runs.append(slice(start, prev + 1))
+            self._own_slices[name] = tuple(runs)
         num_seats = _PLAYER_SEATS.stop - _PLAYER_SEATS.start
         self._row_pairs: dict[str, list[_PairSlice]] = {name: [] for name in layout.row_types}
         widths = {name: len(slots) for name, slots in self._own_slots.items()}
@@ -422,6 +436,8 @@ class G1889TransformerNet(nn.Module):
             F.one_hot(named.clamp_min(0), layout.num_trunk_rows).float() * (named >= 0).float().unsqueeze(-1),
             persistent=False,
         )
+        self.register_buffer("_named_static_index", named.clamp_min(0), persistent=False)
+        self.register_buffer("_named_static_valid", (named >= 0).float().unsqueeze(-1), persistent=False)
         self.register_buffer("_named_topmost", (named == int(NamedRow3.NAMED3_TOPMOST)).float(), persistent=False)
         # Each unified slot's phase and choice row, for laying the scores out.
         phase_of, row_of = valid.nonzero(as_tuple=True)
@@ -479,35 +495,61 @@ class G1889TransformerNet(nn.Module):
             for name, part in self._layout.parts.items()
         }
 
-    def _row_features(self, parts: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def _row_features(
+        self,
+        parts: dict[str, torch.Tensor],
+        *,
+        dtype: torch.dtype | None = None,
+    ) -> dict[str, torch.Tensor]:
         """``(B, rows, width)`` features per row type: its own slots, then its
         pair slices in part order, each flattened [other row][channel]. A
         slice over players is in seats after the actor."""
         seats = parts[_PLAYER][..., _PLAYER_SEATS]  # (B, P, seats): player p is seat s after the actor
+        if dtype is not None and seats.dtype != dtype:
+            seats = seats.to(dtype)
         features = {}
         for name in self._layout.row_types:
-            pieces = [parts[name][..., self._own_slots[name]]]
+            row = parts[name]
+            pieces = [
+                row[..., sl] if dtype is None or row.dtype == dtype else row[..., sl].to(dtype)
+                for sl in self._own_slices[name]
+            ]
             for block, axis, other in self._row_pairs[name]:
                 values = parts[block] if axis == 0 else parts[block].transpose(1, 2)
+                if dtype is not None and values.dtype != dtype:
+                    values = values.to(dtype)
                 if other == _PLAYER:
                     values = torch.einsum("bopc,bps->bosc", values, seats)
                 pieces.append(values.flatten(2))
-            features[name] = torch.cat(pieces, dim=-1)
+            features[name] = pieces[0] if len(pieces) == 1 else torch.cat(pieces, dim=-1)
         return features
 
-    def _tiles(self, code: torch.Tensor, rotation: torch.Tensor) -> torch.Tensor:
+    def _tiles(
+        self,
+        code: torch.Tensor,
+        rotation: torch.Tensor,
+        *,
+        tile_embeds: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """The projected tile block of each (tile code, rotation); zero for code 0."""
         index = (
             code.round().long().clamp(0, self._num_tile_codes - 1) * self._num_rotations
             + rotation.round().long().clamp(0, self._num_rotations - 1)
         )
-        return F.embedding(index, self.tile_proj(self._tile_table))
+        table = self.tile_proj(self._tile_table) if tile_embeds is None else tile_embeds
+        return F.embedding(index, table)
 
-    def _embed_rows(self, parts: dict[str, torch.Tensor]) -> torch.Tensor:
+    def _embed_rows(
+        self,
+        parts: dict[str, torch.Tensor],
+        *,
+        tile_embeds: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """``(B, T, d)``: the trunk's rows, projected, with identity and type
         embeddings. Hidden rows project to their biases and embeddings; they
         are masked as keys, and no legal choice reads them."""
-        features = self._row_features(parts)
+        resolved_tiles: torch.Tensor = self.tile_proj(self._tile_table) if tile_embeds is None else tile_embeds
+        features = self._row_features(parts, dtype=resolved_tiles.dtype)
         rows = []
         for name in self._layout.row_types:
             row = self.row_proj[name](features[name])
@@ -515,7 +557,10 @@ class G1889TransformerNet(nn.Module):
                 row = row + _match(cast(nn.Embedding, self.row_id_embed[name]).weight, row)
             if name == "CENTER":
                 center = parts[name]
-                row = row + _match(self._tiles(center[..., _CENTER_TILE], center[..., _CENTER_ROTATION]), row)
+                row = row + _match(
+                    self._tiles(center[..., _CENTER_TILE], center[..., _CENTER_ROTATION], tile_embeds=resolved_tiles),
+                    row,
+                )
             rows.append(row)
         tokens = torch.cat(rows, dim=1)
         return tokens + _match(self.type_embeds(self._type_ids), tokens)
@@ -541,7 +586,12 @@ class G1889TransformerNet(nn.Module):
     # Pair-block bias
     # ------------------------------------------------------------------
 
-    def _bias_channels(self, parts: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    def _bias_channels(
+        self,
+        parts: dict[str, torch.Tensor],
+        *,
+        dtype: torch.dtype | None = None,
+    ) -> dict[str, torch.Tensor]:
         """Each pair block's ``(B, rows, rows, channels)`` bias inputs, once for
         all layers: its channels, with build distance's as distance buckets."""
         channels = {}
@@ -549,10 +599,10 @@ class G1889TransformerNet(nn.Module):
             values = parts[block]
             bd = _BUILD_DISTANCE_CHANNELS.get(block)
             if bd is not None:
-                values = torch.cat(
-                    [values[..., :bd], values[..., bd + 1:], distance_buckets(values[..., bd])], dim=-1,
-                )
-            channels[block] = values
+                buckets = distance_buckets(values[..., bd])
+                # _layout asserts build distance is the block's last channel.
+                values = buckets if bd == 0 else torch.cat([values[..., :bd], buckets], dim=-1)
+            channels[block] = values if dtype is None or values.dtype == dtype else values.to(dtype)
         return channels
 
     def _attention_bias(
@@ -569,19 +619,63 @@ class G1889TransformerNet(nn.Module):
         bias = ref.new_zeros(ref.shape[0], self.cfg.num_heads, T, T)
         for block, (a0, an), (b0, bn), forward, reverse in self._bias_specs:
             values = _match(channels[block], ref)
-            bias[:, :, a0:a0 + an, b0:b0 + bn] = torch.einsum("bijc,hc->bhij", values, mult[:, forward])
+            bias[:, :, a0:a0 + an, b0:b0 + bn] = F.linear(values, mult[:, forward]).permute(0, 3, 1, 2)
             if reverse is not None:
-                bias[:, :, b0:b0 + bn, a0:a0 + an] = torch.einsum("bijc,hc->bhji", values, mult[:, reverse])
+                bias[:, :, b0:b0 + bn, a0:a0 + an] = F.linear(values, mult[:, reverse]).permute(0, 3, 2, 1)
         return bias.masked_fill_(hidden_keys, torch.finfo(bias.dtype).min)
 
-    def _encode(self, raw: torch.Tensor) -> torch.Tensor:
+    def _all_attention_biases(
+        self,
+        channels: dict[str, torch.Tensor],
+        hidden_keys: torch.Tensor,
+        ref: torch.Tensor,
+    ) -> torch.Tensor:
+        """All layers' finished SDPA masks, ``(B, L, H, T, T)``, computed in
+        one batched projection per pair block instead of per-layer launches.
+        Batch dim ``B`` stays outermost so ``mark_unbacked`` symbolic shapes
+        never appear in inner strides."""
+        L, H = self.cfg.num_layers, self.cfg.num_heads
+        B, T = ref.shape[0], self._layout.num_trunk_rows
+        mult = _match(self.relation_bias_mult, ref)  # (L, H, columns)
+        biases = ref.new_zeros(B, L, H, T, T)
+        for block, (a0, an), (b0, bn), forward, reverse in self._bias_specs:
+            values = _match(channels[block], ref)
+            if reverse is not None:
+                # Stack forward and reverse weights across all layers: (L * 2 * H, C).
+                weight = torch.stack([mult[:, :, forward], mult[:, :, reverse]], dim=1).reshape(L * 2 * H, -1)
+                proj = F.linear(values, weight).unflatten(-1, (L, 2, H))  # (B, I, J, L, 2, H)
+                biases[:, :, :, a0:a0 + an, b0:b0 + bn] = proj[..., 0, :].permute(0, 3, 4, 1, 2)
+                biases[:, :, :, b0:b0 + bn, a0:a0 + an] = proj[..., 1, :].permute(0, 3, 4, 2, 1)
+            else:
+                weight = mult[:, :, forward].reshape(L * H, -1)
+                proj = F.linear(values, weight).unflatten(-1, (L, H))  # (B, I, J, L, H)
+                biases[:, :, :, a0:a0 + an, b0:b0 + bn] = proj.permute(0, 3, 4, 1, 2)
+        return biases.masked_fill_(hidden_keys.unsqueeze(1), torch.finfo(biases.dtype).min)
+
+    def _encode(
+        self,
+        raw: torch.Tensor,
+        *,
+        parts: dict[str, torch.Tensor] | None = None,
+        tile_embeds: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """The trunk: projections, the pair-biased blocks, and the final norm."""
-        parts = self._parts(raw)
-        tokens = self._embed_rows(parts)
+        if parts is None:
+            parts = self._parts(raw)
+        tokens = self._embed_rows(parts, tile_embeds=tile_embeds)
         hidden_keys = self._hidden_keys(parts)
-        channels = self._bias_channels(parts)
-        for layer_idx, block in enumerate(self.blocks):
-            tokens = block(tokens, self._attention_bias(channels, hidden_keys, layer_idx, tokens))
+        channels = self._bias_channels(parts, dtype=tokens.dtype)
+        # Honor instance/subclass overrides of _attention_bias (e.g. unit tests).
+        if (
+            type(self)._attention_bias is G1889TransformerNet._attention_bias
+            and "_attention_bias" not in self.__dict__
+        ):
+            biases = self._all_attention_biases(channels, hidden_keys, tokens)
+            for layer_idx, block in enumerate(self.blocks):
+                tokens = block(tokens, biases[:, layer_idx])
+        else:
+            for layer_idx, block in enumerate(self.blocks):
+                tokens = block(tokens, self._attention_bias(channels, hidden_keys, layer_idx, tokens))
         return self.final_norm(tokens)
 
     # ------------------------------------------------------------------
@@ -592,45 +686,89 @@ class G1889TransformerNet(nn.Module):
         """``(B, rows, T)``: each choice row's named trunk row as a one-hot,
         zero for none; AUCTION's buy takes the topmost selector's row."""
         topmost = self._selector(parts, {"PRIVATE": (_PRIVATE_TOPMOST,)})
+        phase_max, phase_idx = phase.max(dim=1)
+        scale = _match(phase_max, self._named_static)
         return (
-            torch.einsum("bp,pkt->bkt", phase, self._named_static)
-            + torch.einsum("bp,pk->bk", phase, self._named_topmost).unsqueeze(-1) * topmost.unsqueeze(1)
-        )
+            self._named_static[phase_idx]
+            + self._named_topmost[phase_idx].unsqueeze(-1) * topmost.unsqueeze(1)
+        ) * scale[:, None, None]
 
-    def _choice_logits(self, tokens: torch.Tensor, raw: torch.Tensor) -> torch.Tensor:
+    def _choice_logits(
+        self,
+        tokens: torch.Tensor,
+        raw: torch.Tensor,
+        *,
+        parts: dict[str, torch.Tensor] | None = None,
+        tile_embeds: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """``(B, unified_dim)`` fp32 logits, before the legal mask.
 
         Every row of the choice table is scored alone, whatever the phase; a
         slot of another phase than the state's gets 0, and the legal mask
         removes it.
         """
-        parts = self._parts(raw)
+        if parts is None:
+            parts = self._parts(raw)
         phase = parts["GLOBAL"][:, 0, _GLOBAL_PHASE:_GLOBAL_PHASE + self._num_phases]  # (B, phases), one-hot
+        phase_max, phase_idx = phase.max(dim=1)  # (B,) in {0, 1}, (B,) in [0, phases - 1]
+        phase_scale = _match(phase_max, tokens)[:, None, None]  # (B, 1, 1): 0 on padded/zero rows
         choices = parts[_CHOICES]
-        phase_t = _match(phase, tokens)
 
-        def select(selector: torch.Tensor) -> torch.Tensor:
-            return torch.bmm(_match(selector, tokens).unsqueeze(1), tokens).squeeze(1)
+        # Context: [GLOBAL, actor, decision corp, subject], gathered in one batched matmul.
+        B, T = tokens.shape[0], self._layout.num_trunk_rows
+        selectors = tokens.new_zeros(B, 3, T)
+        p0, pn = self._layout.rows[_PLAYER]
+        selectors[:, 0, p0:p0 + pn] = _match(parts[_PLAYER][..., _PLAYER_ACTOR], tokens)
+        c0, cn = self._layout.rows["CORP"]
+        selectors[:, 1, c0:c0 + cn] = _match(parts["CORP"][..., _CORP_DECISION], tokens)
+        for name, slots in _SUBJECT.items():
+            r0, rn = self._layout.rows[name]
+            sel = parts[name][..., slots[0]]
+            for s in slots[1:]:
+                sel = sel + parts[name][..., s]
+            selectors[:, 2, r0:r0 + rn] = _match(sel, tokens)
+        picked = torch.bmm(selectors, tokens)  # (B, 3, d)
+        context = torch.cat([tokens[:, self._layout.rows["GLOBAL"][0]], picked.flatten(1)], dim=-1)
 
-        global_row = self._layout.rows["GLOBAL"][0]
-        context = torch.cat([
-            tokens[:, global_row],
-            select(self._selector(parts, {_PLAYER: (_PLAYER_ACTOR,)})),
-            select(self._selector(parts, {"CORP": (_CORP_DECISION,)})),
-            select(self._selector(parts, _SUBJECT)),
-        ], dim=-1)
+        # Phase-indexed choice terms (all masked by phase_scale so padded zero rows stay 0).
+        slot_term = (
+            F.embedding(self._choice_slot_index[phase_idx], _match(self.slot_embed.weight, tokens))
+            * _match(self._choice_slot_valid[phase_idx], tokens)
+        )
+        weight = F.embedding(
+            phase_idx, _match(self.choice_phase_weight.flatten(1), tokens),
+        ).unflatten(1, (self._num_features, -1))
+        feat_term = torch.bmm(_match(choices[..., int(ChoiceTable3.CHOICE3_SHARED):], tokens), weight)
 
-        slots = self.slot_embed.weight[self._choice_slot_index] * self._choice_slot_valid  # (phases, rows, d)
-        weight = (phase_t @ _match(self.choice_phase_weight.flatten(1), tokens)).unflatten(1, (self._num_features, -1))
-        named = torch.bmm(_match(self._named_selector(parts, phase), tokens), self.named_proj(tokens))
+        named_tokens = self.named_proj(tokens)
+        named_idx = self._named_static_index[phase_idx]  # (B, rows)
+        static_named = (
+            named_tokens.gather(1, named_idx.unsqueeze(-1).expand(-1, -1, named_tokens.shape[-1]))
+            * _match(self._named_static_valid[phase_idx], tokens)
+        )
+        pr0, prn = self._layout.rows["PRIVATE"]
+        topmost_vec = torch.bmm(
+            _match(parts["PRIVATE"][..., _PRIVATE_TOPMOST], tokens).unsqueeze(1),
+            named_tokens[:, pr0:pr0 + prn],
+        )
+        named = static_named + topmost_vec * _match(self._named_topmost[phase_idx], tokens).unsqueeze(-1)
+
         h = (
-            torch.einsum("bp,pkd->bkd", phase_t, _match(slots, tokens))
-            + torch.bmm(_match(choices[..., int(ChoiceTable3.CHOICE3_SHARED):], tokens), weight)
-            + named
-            + _match(self._tiles(choices[..., int(ChoiceTable3.CHOICE3_TILE)],
-                                 choices[..., int(ChoiceTable3.CHOICE3_ROTATION)]), tokens)
-            + _match(self.hex_embed(choices[..., int(ChoiceTable3.CHOICE3_HEX)].round().long()
-                                    .clamp(0, self.hex_embed.num_embeddings - 1)), tokens)
+            (slot_term + feat_term + named) * phase_scale
+            + _match(
+                self._tiles(
+                    choices[..., int(ChoiceTable3.CHOICE3_TILE)],
+                    choices[..., int(ChoiceTable3.CHOICE3_ROTATION)],
+                    tile_embeds=tile_embeds,
+                ),
+                tokens,
+            )
+            + F.embedding(
+                choices[..., int(ChoiceTable3.CHOICE3_HEX)].round().long()
+                .clamp(0, self.hex_embed.num_embeddings - 1),
+                _match(self.hex_embed.weight, tokens),
+                padding_idx=0,
+            )
         )
         # The MLP's first layer on [context, h_k], the context's part once a state.
         split = context.shape[-1]
@@ -674,8 +812,10 @@ class G1889TransformerNet(nn.Module):
         )
         if torch.compiler.is_compiling():
             # Eval marks each input batch dimension independently with
-            # mark_unbacked. Establish their equality before Python shape
-            # comparisons; otherwise Dynamo cannot decide u0 == u1.
+            # mark_unbacked. Establish their equality and non-emptiness before
+            # Python shape checks and Inductor uniform-value folding; otherwise
+            # Dynamo/Inductor cannot decide u0 == u1 or Eq(K * u0, 0).
+            torch._check(inputs.shape[0] >= 1)
             torch._check(legal_mask.shape[0] == inputs.shape[0])
         assert tuple(inputs.shape) == (inputs.shape[0], self.cfg.input_size), (
             f"inputs shape must be (batch, {self.cfg.input_size}); got {tuple(inputs.shape)}"
@@ -684,18 +824,22 @@ class G1889TransformerNet(nn.Module):
             f"legal_mask shape must be (batch, {POLICY_LAYOUT.unified_dim}); got {tuple(legal_mask.shape)}"
         )
         raw = inputs.float()
-        tokens = self._encode(raw)
+        parts = self._parts(raw)
+        tile_embeds = self.tile_proj(self._tile_table)
+        tokens = self._encode(raw, parts=parts, tile_embeds=tile_embeds)
 
         # Cast to fp32 before the sentinel: under autocast the logits are in
         # the autocast dtype (bf16/fp16), but downstream softmax / log_softmax
         # wants stable fp32 ``-1e9`` sentinels.
-        policy_logits = self._choice_logits(tokens, raw).masked_fill(~legal_mask, -1e9)
+        policy_logits = self._choice_logits(
+            tokens, raw, parts=parts, tile_embeds=tile_embeds,
+        ).masked_fill(~legal_mask, -1e9)
 
         first, count = self._layout.rows[_PLAYER]
         values = self.value_head(tokens[:, first:first + count]).squeeze(-1)
         if self.cfg.zero_sum_values:
             # Padded player rows are all-zero, including the key mask.
-            present = (self._parts(raw)[_PLAYER][..., _KEY_MASK] > 0.5).to(values.dtype)
+            present = (parts[_PLAYER][..., _KEY_MASK] > 0.5).to(values.dtype)
             count_present = present.sum(dim=1, keepdim=True).clamp_min(1.0)
             mean = (values * present).sum(dim=1, keepdim=True) / count_present
             values = (values - mean) * present
