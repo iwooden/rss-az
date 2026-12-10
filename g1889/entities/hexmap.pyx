@@ -5,10 +5,10 @@ from libc.string cimport memset
 
 from g1889.constants cimport OWNER_CORP
 from g1889.data.tables cimport (
-    HEX_EXIT_MASK, HEX_HOME_CORP, HEX_NEIGHBOR, HEX_RC, MAX_TILE_PATHS, NODE, NUM_CORPS, NUM_HEXES, NUM_SIDES,
-    NUM_SUPPLY_TILES, NUM_TILES, PAIR_A, PAIR_B, PRIVATE_SMR, RC_CITY, RC_D_REVENUE, RC_OFFBOARD, RC_REVENUE, SMR_DISCOUNT,
-    TERRAIN_MOUNTAIN, TILE_CANON_ROT, TILE_COST, TILE_MASK, TILE_PATH_COUNT, TILE_PATHS, TILE_RC, TILE_REVENUE,
-    TILE_SLOTS, TILE_TERRAIN, UPG_ROT, UPG_START, UPG_TILE,
+    HEX_EXIT_MASK, HEX_HOME_CORP, HEX_NEIGHBOR, HEX_RC, MAX_TILE_PATHS, NODE, NUM_CORPS, NUM_HEXES, NUM_RCS, NUM_SIDES,
+    NUM_SUPPLY_TILES, NUM_TILES, NUM_TOKEN_HEXES, PAIR_A, PAIR_B, PRIVATE_SMR, RC_CITY, RC_D_REVENUE, RC_HEX,
+    RC_OFFBOARD, RC_REVENUE, SMR_DISCOUNT, TERRAIN_MOUNTAIN, TILE_CANON_ROT, TILE_COST, TILE_MASK, TILE_PATH_COUNT,
+    TILE_PATHS, TILE_RC, TILE_REVENUE, TILE_SLOTS, TILE_TERRAIN, TOKEN_HEXES, UPG_ROT, UPG_START, UPG_TILE,
 )
 from g1889.entities.bank cimport BANK_ACCOUNT, Bank
 from g1889.entities.corp cimport corp_token_price, corp_tokens_left, invalidate_all_routes, invalidate_routes
@@ -116,14 +116,15 @@ cdef void _search_track(GameState state, uint8_t[6]* taken, uint8_t* touched) no
     """The search above, for every corp at once: the corps that take each
     path, ``taken[hex][path slot]``, and that touch each hex."""
     cdef uint8_t queued[52][6]      # [NUM_HEXES][MAX_TILE_PATHS]
-    cdef int16_t queue[312]         # paths to follow, a ring: each is in it once at most
-    cdef int head = 0, count = 0
-    cdef int h, k, k2, tile, rotation, pair, end, side, across, facing, tile_across, rotation_across, pair_across
+    cdef int16_t queue[512]         # power-of-2 ring (> 52 * 6 = 312), packing (hex << 3) | slot
+    cdef int head = 0, tail = 0
+    cdef int i, h, k, k2, tile, rotation, pair, end, side, across, facing, tile_across, rotation_across, pair_across
     cdef int corps, onward, entry
     memset(taken, 0, 52 * 6)
     memset(touched, 0, 52)
     memset(queued, 0, sizeof(queued))
-    for h in range(<int>NUM_HEXES):
+    for i in range(<int>NUM_TOKEN_HEXES):
+        h = TOKEN_HEXES[i]
         corps = hex_tokens(state, h)
         if not corps:
             continue
@@ -134,14 +135,13 @@ cdef void _search_track(GameState state, uint8_t[6]* taken, uint8_t* touched) no
             if PAIR_B[TILE_PATHS[tile][rotation][k]] == <int>NODE:
                 taken[h][k] = <uint8_t>corps
                 queued[h][k] = 1
-                queue[(head + count) % 312] = <int16_t>(h * <int>MAX_TILE_PATHS + k)
-                count += 1
-    while count:
+                queue[tail] = <int16_t>((h << 3) | k)
+                tail = (tail + 1) & 511
+    while head != tail:
         entry = queue[head]
-        head = (head + 1) % 312
-        count -= 1
-        h = entry // <int>MAX_TILE_PATHS
-        k = entry % <int>MAX_TILE_PATHS
+        head = (head + 1) & 511
+        h = entry >> 3
+        k = entry & 7
         queued[h][k] = 0
         corps = taken[h][k]
         tile = hex_tile(state, h)
@@ -152,7 +152,9 @@ cdef void _search_track(GameState state, uint8_t[6]* taken, uint8_t* touched) no
             if side == <int>NODE:
                 across, facing, onward = h, <int>NODE, corps & ~_blocked_corps(state, h, tile)
             elif HEX_EXIT_MASK[h] >> side & 1:
-                across, facing, onward = HEX_NEIGHBOR[h][side], (side + 3) % <int>NUM_SIDES, corps
+                across = HEX_NEIGHBOR[h][side]
+                facing = side + 3 if side < 3 else side - 3
+                onward = corps
                 touched[across] |= <uint8_t>corps
             else:
                 continue
@@ -166,15 +168,21 @@ cdef void _search_track(GameState state, uint8_t[6]* taken, uint8_t* touched) no
                     touched[across] |= <uint8_t>onward
                     if not queued[across][k2]:
                         queued[across][k2] = 1
-                        queue[(head + count) % 312] = <int16_t>(across * <int>MAX_TILE_PATHS + k2)
-                        count += 1
+                        queue[tail] = <int16_t>((across << 3) | k2)
+                        tail = (tail + 1) & 511
+
+
+cdef void map_touch_masks(GameState state, uint8_t* out) noexcept nogil:
+    """For every hex (NUM_HEXES), the corps whose connectivity or routes may
+    depend on it (``map_touch_mask`` for all hexes in one search)."""
+    cdef uint8_t taken[52][6]       # [NUM_HEXES][MAX_TILE_PATHS]
+    _search_track(state, taken, out)
 
 
 cdef int map_touch_mask(GameState state, int hex) noexcept nogil:
     """The corps whose connectivity or routes may depend on ``hex`` (above)."""
-    cdef uint8_t taken[52][6]       # [NUM_HEXES][MAX_TILE_PATHS]
     cdef uint8_t touched[52]
-    _search_track(state, taken, touched)
+    map_touch_masks(state, touched)
     return touched[hex]
 
 
@@ -187,11 +195,12 @@ cdef void map_center_bounds(GameState state, int* counts) noexcept nogil:
     after a lay than GRAPH's count before it has gained no center."""
     cdef uint8_t taken[52][6]       # [NUM_HEXES][MAX_TILE_PATHS]
     cdef uint8_t touched[52]
-    cdef int h, k, c, tile, rotation, corps
+    cdef int i, h, k, c, tile, rotation, corps
     _search_track(state, taken, touched)
     for c in range(<int>NUM_CORPS):
         counts[c] = 0
-    for h in range(<int>NUM_HEXES):
+    for i in range(<int>NUM_RCS):
+        h = RC_HEX[i]
         corps = hex_tokens(state, h)
         tile = hex_tile(state, h)
         rotation = hex_rotation(state, h)
@@ -429,7 +438,10 @@ assert all(not (TILE_MASK[k // <int>NUM_SIDES][k % <int>NUM_SIDES] & ~TILE_MASK[
            and TILE_REVENUE[UPG_TILE[i]] >= TILE_REVENUE[k // <int>NUM_SIDES]
            and TILE_RC[UPG_TILE[i]] == TILE_RC[k // <int>NUM_SIDES]
            for k in range(<int>NUM_TILES * <int>NUM_SIDES) for i in range(UPG_START[k], UPG_START[k + 1]))
-# map_touch_mask's arrays are sized with literals, and its corp masks are 8 bits.
+# map_touch_mask's arrays are sized with literals, its ring buffer fits every
+# (hex, path) pair, packed (hex << 3) | slot fits MAX_TILE_PATHS <= 8, and its
+# corp masks are 8 bits.
 assert <int>NUM_HEXES == 52 and <int>MAX_TILE_PATHS == 6 and <int>NUM_CORPS <= 8
+assert <int>NUM_HEXES * <int>MAX_TILE_PATHS < 512
 
 MAP = HexMap()

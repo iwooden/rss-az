@@ -53,13 +53,16 @@ tried once at least.
 
 from libc.stdint cimport int8_t, int16_t, int32_t, uint16_t, uint32_t, uint64_t
 from libc.stdio cimport fprintf, stderr
-from libc.stdlib cimport abort, free, malloc, realloc
+from libc.stdlib cimport abort, realloc
 from libc.string cimport memcpy, memset
 
 from g1889.data.tables cimport (
-    D_TRAIN, HEX_EXIT_MASK, HEX_NEIGHBOR, HEX_RC, MAX_ROUTE_HEXES, NODE, NUM_CORPS, NUM_HEXES, NUM_RCS, NUM_SIDES,
-    NUM_TRAIN_TYPES, PAIR_A, PAIR_B, RC_HEX, RC_OFFBOARD, TILE_PATH_COUNT, TILE_PATHS, TILE_RC, TRAIN_DISTANCE,
+    CORP_TOKENS, D_TRAIN, GAME_PHASE_5, HEX_EXIT_MASK, HEX_NEIGHBOR, HEX_RC, MAX_ROUTE_HEXES, NODE, NUM_CORPS,
+    NUM_GAME_PHASES, NUM_HEXES, NUM_RCS, NUM_SIDES, NUM_TRAIN_TYPES, PAIR_A, PAIR_B, PHASE_ON_TRAIN,
+    PHASE_TRAIN_LIMIT, RC_HEX, RC_OFFBOARD, RC_REVENUE, TILE_PATH_COUNT, TILE_PATHS, TILE_RC, TRAIN_DISTANCE,
+    TRAIN_RUSTS_ON,
 )
+from g1889.entities.corp cimport corp_tokens_left
 from g1889.entities.hexmap cimport hex_rotation, hex_tile, hex_tokens, map_blocked_for, map_revenue
 from g1889.entities.phase cimport game_phase, next_rust_phase, phase_advance, phase_on_train_bought
 from g1889.entities.trains cimport (
@@ -102,18 +105,47 @@ cdef struct _Node:                  # a route, and the root of the routes that e
     int16_t best[4]                 # MAX_ROUTES: the most train k earns on a route in the subtree, or -1
 
 
+cdef extern from *:
+    """
+    typedef struct {
+        void* segments;
+        int segment_cap;
+        void* hexes;
+        int hex_cap;
+        void* adjacency;
+        int adjacency_cap;
+        void* nodes;
+        int node_cap;
+    } _SolverBuf;
+    static __thread _SolverBuf _tls_solver_buf = {0};
+    static inline _SolverBuf* _get_solver_buf(void) { return &_tls_solver_buf; }
+    """
+    ctypedef struct _SolverBuf:
+        void* segments
+        int segment_cap
+        void* hexes
+        int hex_cap
+        void* adjacency
+        int adjacency_cap
+        void* nodes
+        int node_cap
+    _SolverBuf* _get_solver_buf() noexcept nogil
+
+
 cdef struct _Solver:
     uint32_t tokens                 # centers with the corp's token
     uint32_t blocks                 # centers a route may end at but not pass
     int value[2][25]                # NUM_RCS: each center's pay to other trains and to D trains
     int max_stops                   # the longest train's distance, at most NUM_RCS
     int via                         # the hex a restricted search asks routes to pass, or -1
+    bint has_via                    # whether any segment crosses or ends on ``via``
     _Segment* segments
     int num_segments, segment_cap
     int8_t* hexes
     int num_hexes, hex_cap
     int adjacency_start[26]         # NUM_RCS + 1: the segments at each center, CSR
     int* adjacency
+    int adjacency_cap
     _Node* nodes
     int num_nodes, node_cap
     # The route being extended
@@ -181,8 +213,12 @@ cdef void _add_segment(_Solver* s, int a, int b, const uint64_t* used, const int
     segment.a = a
     segment.b = b
     segment.via = False
-    for i in range(length):
-        segment.via = segment.via or trail[i] == s.via
+    if s.via >= 0:
+        for i in range(length):
+            if trail[i] == s.via:
+                segment.via = True
+                s.has_via = True
+                break
     segment.first_hex = s.num_hexes
     segment.num_hexes = length
     memcpy(&s.hexes[s.num_hexes], trail, length)
@@ -200,7 +236,7 @@ cdef void _follow(GameState state, _Solver* s, int origin, int hex, int side, ui
     if not (HEX_EXIT_MASK[hex] >> side & 1):
         return
     across = HEX_NEIGHBOR[hex][side]
-    entry = (side + 3) % <int>NUM_SIDES
+    entry = side + 3 if side < 3 else side - 3
     if _has(used, across * <int>NUM_SIDES + entry):
         return
     if length == <int>MAX_ROUTE_HEXES:
@@ -247,6 +283,8 @@ cdef void _find_segments(GameState state, _Solver* s) noexcept nogil:
             _toggle(used, hex * <int>NUM_SIDES + side)
             _follow(state, s, v, hex, side, used, trail, 1)
             _toggle(used, hex * <int>NUM_SIDES + side)
+    if s.via >= 0 and not s.has_via:
+        return
     memset(s.adjacency_start, 0, sizeof(s.adjacency_start))
     for i in range(s.num_segments):
         s.adjacency_start[s.segments[i].a + 1] += 1
@@ -254,10 +292,7 @@ cdef void _find_segments(GameState state, _Solver* s) noexcept nogil:
     for v in range(<int>NUM_RCS):
         s.adjacency_start[v + 1] += s.adjacency_start[v]
         cursor[v] = s.adjacency_start[v]
-    s.adjacency = <int*>malloc(max(2 * s.num_segments, 1) * sizeof(int))
-    if s.adjacency == NULL:
-        fprintf(stderr, b"solve_routes: out of memory\n")
-        abort()
+    s.adjacency = <int*>_reserve(s.adjacency, &s.adjacency_cap, max(2 * s.num_segments, 1), sizeof(int))
     for i in range(s.num_segments):
         segment = &s.segments[i]
         s.adjacency[cursor[segment.a]] = i
@@ -356,6 +391,83 @@ cdef void _extend_right(_Solver* s, int center, int parent) noexcept nogil:
                 _extend_right(s, end, node)
         s.nodes[node].subtree_end = s.num_nodes
         _leave(s, segment, end)
+
+
+cdef inline void _enter_1(_Solver* s, int segment, int end) noexcept nogil:
+    cdef const uint64_t* edges = s.segments[segment].edges
+    cdef int i
+    for i in range(<int>EDGE_WORDS):
+        s.used[i] |= edges[i]
+    s.visited |= (<uint32_t>1) << end
+    s.stops += 1
+
+
+cdef inline void _leave_1(_Solver* s, int segment, int end) noexcept nogil:
+    cdef const uint64_t* edges = s.segments[segment].edges
+    cdef int i
+    for i in range(<int>EDGE_WORDS):
+        s.used[i] &= ~edges[i]
+    s.visited &= ~((<uint32_t>1) << end)
+    s.stops -= 1
+
+
+cdef void _extend_left_1(_Solver* s, int center, bint first, int kind, int rev, bint via_seen,
+                         bint need_via, int* best) noexcept nogil:
+    cdef int i, segment, end, next_rev
+    cdef bint next_via
+    for i in range(s.adjacency_start[center], s.adjacency_start[center + 1]):
+        segment = s.adjacency[i]
+        if first and segment <= s.right_first:
+            continue
+        end = _other(s, segment, center)
+        if not _open(s, segment, end):
+            continue
+        next_rev = rev + s.value[kind][end]
+        next_via = via_seen or s.segments[segment].via
+        if (not need_via or next_via) and next_rev > best[0]:
+            best[0] = next_rev
+        if s.stops + 1 < s.max_stops and not (s.blocks >> end & 1):
+            _enter_1(s, segment, end)
+            _extend_left_1(s, end, False, kind, next_rev, next_via, need_via, best)
+            _leave_1(s, segment, end)
+
+
+cdef void _extend_right_1(_Solver* s, int center, bint at_anchor, int kind, int rev, bint via_seen,
+                          bint need_via, int* best) noexcept nogil:
+    cdef int i, segment, end, next_rev
+    cdef bint next_via
+    for i in range(s.adjacency_start[center], s.adjacency_start[center + 1]):
+        segment = s.adjacency[i]
+        end = _other(s, segment, center)
+        if not _open(s, segment, end):
+            continue
+        next_rev = rev + s.value[kind][end]
+        next_via = via_seen or s.segments[segment].via
+        if (not need_via or next_via) and next_rev > best[0]:
+            best[0] = next_rev
+        if s.stops + 1 < s.max_stops:
+            if at_anchor:
+                s.right_first = segment
+            _enter_1(s, segment, end)
+            _extend_left_1(s, s.anchor, True, kind, next_rev, next_via, need_via, best)
+            if not (s.blocks >> end & 1):
+                _extend_right_1(s, end, False, kind, next_rev, next_via, need_via, best)
+            _leave_1(s, segment, end)
+
+
+cdef int _find_best_1(_Solver* s, int kind, bint need_via, int floor) noexcept nogil:
+    """Single-train DFS without materializing the ``_Node`` forest."""
+    cdef int best = max(floor, 0)
+    cdef int anchor
+    for anchor in range(<int>NUM_RCS):
+        if not (s.tokens >> anchor & 1):
+            continue
+        s.anchor = anchor
+        s.visited = (s.tokens & (((<uint32_t>1) << anchor) - 1)) | ((<uint32_t>1) << anchor)
+        memset(s.used, 0, sizeof(s.used))
+        s.stops = 1
+        _extend_right_1(s, anchor, True, kind, s.value[kind][anchor], False, need_via, &best)
+    return best
 
 
 cdef void _find_routes(_Solver* s) noexcept nogil:
@@ -482,18 +594,26 @@ cdef int _solve(_Solver* s, _Search* q, int k, const uint64_t* used, int after, 
     for j in range(k, q.num_trains):
         picks[j] = -1
         later.picks[j] = -1
-    k2 = q.next_type[k]
-    later.value = _solve(s, q, k2, used, NO_NODE, best, later.picks)
-    later.exact = later.value > best and k2 == k + 1
+    if q.bound[k] <= best:
+        return best
     memset(later.edges, 0, sizeof(later.edges))
-    if later.value > best:
-        best = later.value
-        for j in range(k2, q.num_trains):
-            picks[j] = later.picks[j]
-            if later.picks[j] >= 0:
-                _route_edges(s, later.picks[j], later.edges)
-    if k2 != k + 1:                 # the trains of k's type ran nothing: bound what they earn
-        later.value = q.bound[k + 1]
+    if k + 1 == q.num_trains:
+        later.value = 0
+        later.exact = True
+    else:
+        k2 = q.next_type[k]
+        later.value = _solve(s, q, k2, used, NO_NODE, best, later.picks)
+        later.exact = later.value > best and k2 == k + 1
+        if later.value > best:
+            best = later.value
+            for j in range(k2, q.num_trains):
+                picks[j] = later.picks[j]
+                if later.picks[j] >= 0:
+                    _route_edges(s, later.picks[j], later.edges)
+        if k2 != k + 1:                 # the trains of k's type ran nothing: bound what they earn
+            later.value = q.bound[k + 1]
+        elif not later.exact and q.bound[k + 1] < later.value:
+            later.value = q.bound[k + 1]
     memset(empty, 0, sizeof(empty))
     return _walk(s, q, k, used, after, NO_NODE, 0, s.num_nodes, empty, &later, best, picks)
 
@@ -505,6 +625,7 @@ cdef void _set_bests(_Solver* s, _Search* q) noexcept nogil:
     routes."""
     cdef int i, k, parent
     cdef _Node* node
+    memset(q.bound, 0, sizeof(q.bound))
     for i in range(s.num_nodes):
         node = &s.nodes[i]
         node.own = 0
@@ -591,11 +712,35 @@ cdef inline int _longest(const _Search* q) noexcept nogil:
     return q.distance[0] if q.num_trains else 0
 
 
-cdef bint _build(GameState state, int corp, int max_stops, int via, _Solver* s) noexcept nogil:
+cdef inline void _attach_buf(_Solver* s) noexcept nogil:
+    cdef _SolverBuf* buf = _get_solver_buf()
+    s.segments = <_Segment*>buf.segments
+    s.segment_cap = buf.segment_cap
+    s.hexes = <int8_t*>buf.hexes
+    s.hex_cap = buf.hex_cap
+    s.adjacency = <int*>buf.adjacency
+    s.adjacency_cap = buf.adjacency_cap
+    s.nodes = <_Node*>buf.nodes
+    s.node_cap = buf.node_cap
+
+
+cdef inline void _release(_Solver* s) noexcept nogil:
+    cdef _SolverBuf* buf = _get_solver_buf()
+    buf.segments = s.segments
+    buf.segment_cap = s.segment_cap
+    buf.hexes = s.hexes
+    buf.hex_cap = s.hex_cap
+    buf.adjacency = s.adjacency
+    buf.adjacency_cap = s.adjacency_cap
+    buf.nodes = s.nodes
+    buf.node_cap = s.node_cap
+
+
+cdef bint _build_segments(GameState state, int corp, int max_stops, int via, _Solver* s) noexcept nogil:
     """Load the corp's centers and, if it has a token and a train that can
-    run, the map's segments and its routes of up to ``max_stops`` stops, each
-    marked if it passes hex ``via`` (-1 for none). Returns whether there is
-    anything to search; if so, ``_release`` after."""
+    run, the map's segments (each marked if it passes hex ``via``, -1 for
+    none). Returns whether there is anything to search; if so, ``_release``
+    after."""
     cdef int phase = game_phase(state)
     cdef int v, hex, k
     memset(s, 0, sizeof(_Solver))
@@ -611,16 +756,20 @@ cdef bint _build(GameState state, int corp, int max_stops, int via, _Solver* s) 
             s.value[k][v] = map_revenue(state, hex, phase, k)
     if s.tokens == 0 or max_stops < 2:
         return False
+    _attach_buf(s)
     _find_segments(state, s)
-    _find_routes(s)
+    if via >= 0 and not s.has_via:
+        _release(s)
+        return False
     return True
 
 
-cdef void _release(_Solver* s) noexcept nogil:
-    free(s.segments)
-    free(s.hexes)
-    free(s.adjacency)
-    free(s.nodes)
+cdef bint _build(GameState state, int corp, int max_stops, int via, _Solver* s) noexcept nogil:
+    """``_build_segments`` plus the full route forest ``_find_routes``."""
+    if not _build_segments(state, corp, max_stops, via, s):
+        return False
+    _find_routes(s)
+    return True
 
 
 cdef int _search(_Solver* s, _Search* q, int floor, int* picks) noexcept nogil:
@@ -656,12 +805,15 @@ cdef int _search_via(_Solver* s, const _Search* q, int floor, int* picks) noexce
         if q.repeats[j]:
             continue
         f = q[0]
-        memset(f.bound, 0, sizeof(f.bound))
         for k in range(q.num_trains):
             f.only[k] = OFF_ROUTE if k < j else (VIA_ROUTE if k == j else ANY_ROUTE)
-            f.repeats[k] = False
-            f.next_type[k] = k + 1
+            f.repeats[k] = q.repeats[k] and f.only[k] == f.only[k - 1]
+        f.repeats[q.num_trains] = False
+        for k in range(q.num_trains - 1, -1, -1):
+            f.next_type[k] = f.next_type[k + 1] if k + 1 < q.num_trains and f.repeats[k + 1] else k + 1
         _set_bests(s, &f)
+        if f.bound[j] == f.bound[j + 1] or f.bound[0] <= best:
+            continue
         best = _solve(s, &f, 0, empty, NO_NODE, best, picks)
     return best
 
@@ -686,7 +838,15 @@ cdef int _solve_routes(GameState state, int corp, RouteSet* out, int floor) noex
         out.num_routes = 0
     _held(state, corp, counts)
     _list_trains(counts, &q, train)
-    if q.num_trains == 0 or not _build(state, corp, _longest(&q), -1, &s):
+    if q.num_trains == 0:
+        return 0
+    if out == NULL and q.num_trains == 1:
+        if not _build_segments(state, corp, q.distance[0], -1, &s):
+            return 0
+        best = _find_best_1(&s, q.kind[0], False, floor)
+        _release(&s)
+        return best
+    if not _build(state, corp, _longest(&q), -1, &s):
         return 0
     best = _search(&s, &q, floor, picks)
     if out != NULL and best > 0:
@@ -731,6 +891,18 @@ cdef int solve_routes_via(GameState state, int corp, int hex, int floor, int ext
     if extra_type >= 0:
         with_extra[0] = extra_floor
         longest = max(longest, min(<int>TRAIN_DISTANCE[extra_type], <int>NUM_RCS))
+    if q.num_trains == 1 and extra_type < 0:
+        if not _build_segments(state, corp, longest, hex, &s):
+            return floor
+        best = _find_best_1(&s, q.kind[0], True, floor)
+        _release(&s)
+        return best
+    if q.num_trains == 0 and extra_type >= 0:
+        if not _build_segments(state, corp, longest, hex, &s):
+            return floor
+        with_extra[0] = _find_best_1(&s, extra_type == <int>D_TRAIN, True, extra_floor)
+        _release(&s)
+        return floor
     if not _build(state, corp, longest, hex, &s):
         return floor
     if q.num_trains:
@@ -834,18 +1006,35 @@ cdef void routes_refresh_hypotheticals(GameState state, GameState scratch, int c
     of ``state``'s capacity. Refreshes the route cache first."""
     cdef int dirty_slot = LAYOUT.global_offset + GLOBALS.hyp_dirty
     cdef int dirty = state._data[dirty_slot]
-    cdef int now = route_max(state, corp)
-    cdef int rust = next_rust_phase(game_phase(state))
-    cdef int next_type = trains_cheapest_type(state)
-    cdef int held = corp_train_total(state, corp)
-    cdef int after_rust = now, with_next = now
+    cdef int now, phase, rust, next_type, held, after_rust, with_next, rusted, t
     if not (dirty >> corp & 1):
         return
+    now = route_max(state, corp)
+    if corp_tokens_left(state, corp) == CORP_TOKENS[corp]:
+        state._data[_corp_slot(corp, CORP_FIELDS.route_after_rust)] = 0
+        state._data[_corp_slot(corp, CORP_FIELDS.route_with_next)] = 0
+        state._data[dirty_slot] = <int16_t>(dirty & ~(1 << corp))
+        return
+    phase = game_phase(state)
+    rust = next_rust_phase(phase)
+    next_type = trains_cheapest_type(state)
+    held = corp_train_total(state, corp)
+    after_rust = now
+    with_next = now
     if rust >= 0 and held:
-        copy_row(scratch, state)
-        while game_phase(scratch) < rust:
-            phase_advance(scratch)
-        after_rust = route_max_within_limit(scratch, corp, 0)
+        rusted = 0
+        for t in range(<int>NUM_TRAIN_TYPES):
+            if TRAIN_RUSTS_ON[t] == PHASE_ON_TRAIN[rust]:
+                rusted += corp_train_count(state, corp, t)
+        if rusted == held:
+            after_rust = 0
+        elif rusted > 0 or held > PHASE_TRAIN_LIMIT[rust] or (phase < <int>GAME_PHASE_5 <= rust):
+            copy_row(scratch, state)
+            while game_phase(scratch) < rust:
+                phase_advance(scratch)
+            after_rust = route_max_within_limit(
+                scratch, corp, now if rusted == 0 and held <= PHASE_TRAIN_LIMIT[rust] else 0,
+            )
     if next_type >= 0 and held < trains_limit(state):
         with_next = route_max_after_purchase(state, scratch, corp, next_type, -1)
     state._data[_corp_slot(corp, CORP_FIELDS.route_after_rust)] = <int16_t>after_rust
@@ -903,6 +1092,13 @@ cpdef tuple route_hypotheticals_py(GameState state, int corp):
 assert <int>NUM_RCS == 25 and <int>MAX_ROUTE_HEXES == 104
 assert 64 * <int>EDGE_WORDS >= <int>NUM_HEXES * <int>NUM_SIDES
 assert <int>ROUTE_HEX_WORDS == 4  # route_max's buffer
+# routes_refresh_hypotheticals relies on offboard revenues changing only on entering phase 5 (and never dropping).
+assert all(
+    RC_REVENUE[v][p] == RC_REVENUE[v][0] for v in range(<int>NUM_RCS) for p in range(<int>GAME_PHASE_5)
+) and all(
+    RC_REVENUE[v][p] == RC_REVENUE[v][<int>GAME_PHASE_5] and RC_REVENUE[v][p] >= RC_REVENUE[v][0]
+    for v in range(<int>NUM_RCS) for p in range(<int>GAME_PHASE_5, <int>NUM_GAME_PHASES)
+)
 
 # Python mirrors: a bare assignment would be shadowed by the cdef names.
 for _name, _member in RouteLimits.__members__.items():

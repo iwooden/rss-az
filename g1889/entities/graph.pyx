@@ -27,14 +27,18 @@ open sides and its node. ``route_available`` holds if one token's walk meets
 paths, not met before, that touch two or more revenue centers.
 """
 
-from libc.stdint cimport int16_t, uint8_t, uint16_t, uint32_t, uint64_t
+from libc.stdint cimport int8_t, int16_t, uint8_t, uint16_t, uint32_t, uint64_t
+from libc.string cimport memset
 
 from g1889.data.tables cimport (
-    ENDPOINT_PAIRS, HEX_EXIT_MASK, HEX_NEIGHBOR, HEX_WALK_ORDER, NODE, NUM_CORPS, NUM_HEXES, NUM_SIDES, PAIR_A,
-    PAIR_B, RC_OFFBOARD, TILE_MASK, TILE_PATH_COUNT, TILE_PATHS, TILE_RC,
+    ENDPOINT_PAIRS, HEX_EXIT_MASK, HEX_NEIGHBOR, HEX_TOKEN_SLOT, HEX_WALK_ORDER, NODE, NUM_CORPS, NUM_HEXES,
+    NUM_SIDES, NUM_TOKEN_HEXES, PAIR_A, PAIR_B, RC_OFFBOARD, TILE_MASK, TILE_PATH_COUNT, TILE_PATHS, TILE_RC,
 )
 from g1889.entities.hexmap cimport hex_paths, hex_rotation, hex_tile, hex_tokens, tile_blocks
 from g1889.state cimport CORP_FIELDS, GLOBALS, LAYOUT, GameState
+
+
+cdef int8_t _TOKEN_WALK_ORDER[15]   # NUM_TOKEN_HEXES in HEX_WALK_ORDER
 
 
 cdef struct _Walk:
@@ -144,7 +148,7 @@ cdef void _walk_path(GameState state, _Walk* w, int hex, int slot, int entry, bi
             continue
         w.in_use[hex] |= <uint8_t>(1 << side)
         across = HEX_NEIGHBOR[hex][side]
-        side_across = (side + 3) % <int>NUM_SIDES
+        side_across = side + 3 if side < 3 else side - 3
         tile_across = _tile(state, w, across)
         rotation_across = _rotation(state, w, across)
         onward = converging or _shared(paths_here & ENDPOINT_PAIRS[side])
@@ -161,21 +165,25 @@ cdef bint _walk_tokens(GameState state, _Walk* w) noexcept nogil:
     """Every token's walk, in Ruby's hex order; whether one recorded two or
     more revenue centers first."""
     cdef uint64_t tokens = 0
+    cdef int tok_hexes[15]          # NUM_TOKEN_HEXES
+    cdef int num_tok = 0
     cdef bint route = False
-    cdef int i, h, k
-    for h in range(<int>NUM_HEXES):
-        w.cache[h] = 0
-        w.recorded[h] = 0
+    cdef int i, h
+    if w.lay_hex < 0:
+        memset(w.cache, 0, sizeof(w.cache))
+        memset(w.recorded, 0, sizeof(w.recorded))
+    for i in range(<int>NUM_TOKEN_HEXES):
+        h = _TOKEN_WALK_ORDER[i]
         if hex_tokens(state, h) >> w.corp & 1:
             tokens |= (<uint64_t>1) << h
-            w.cache[h] = <uint16_t>(HEX_EXIT_MASK[h] | <int>GRAPH_NODE)
-    for i in range(<int>NUM_HEXES):
-        h = HEX_WALK_ORDER[i]
-        if not (tokens >> h & 1):
-            continue
-        for k in range(<int>NUM_HEXES):
-            w.visited[k] = 0
-            w.in_use[k] = 0
+            tok_hexes[num_tok] = h
+            num_tok += 1
+            if w.lay_hex < 0:
+                w.cache[h] = <uint16_t>(HEX_EXIT_MASK[h] | <int>GRAPH_NODE)
+    for i in range(num_tok):
+        h = tok_hexes[i]
+        memset(w.visited, 0, sizeof(w.visited))
+        memset(w.in_use, 0, sizeof(w.in_use))
         w.visited_nodes = tokens & ~((<uint64_t>1) << h)
         w.token_nodes = 0
         w.token_node_count = 0
@@ -275,7 +283,14 @@ cdef class Graph:
 
 
 # _Walk's arrays are sized with literals, and its node masks are 64 bits.
-assert <int>NUM_HEXES == 52
+assert <int>NUM_HEXES == 52 and <int>NUM_TOKEN_HEXES == 15
+
+cdef int _tw_i, _tw_n = 0
+for _tw_i in range(<int>NUM_HEXES):
+    if HEX_TOKEN_SLOT[HEX_WALK_ORDER[_tw_i]] >= 0:
+        _TOKEN_WALK_ORDER[_tw_n] = HEX_WALK_ORDER[_tw_i]
+        _tw_n += 1
+assert _tw_n == <int>NUM_TOKEN_HEXES
 
 GRAPH = Graph()
 

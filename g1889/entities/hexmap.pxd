@@ -10,7 +10,7 @@ do (``part/city.rb``: ``get_slot``, ``tokenable?``). A reservation keeps the
 slot from other corps' tokens but never blocks a route (``City#blocks?``).
 """
 
-from libc.stdint cimport uint32_t
+from libc.stdint cimport uint8_t, uint32_t
 
 from g1889.data.tables cimport RC_CITY, TILE_RC, TILE_SLOTS
 from g1889.state cimport GameState
@@ -24,6 +24,8 @@ cdef void invalidate_connectivity(GameState state) noexcept nogil
 
 # The corps whose connectivity or routes may depend on the hex, as a corp mask.
 cdef int map_touch_mask(GameState state, int hex) noexcept nogil
+# The same for every hex (NUM_HEXES) in one search, written into ``out``.
+cdef void map_touch_masks(GameState state, uint8_t* out) noexcept nogil
 # For each corp, an upper bound on the revenue centers GRAPH reaches, from the same search.
 cdef void map_center_bounds(GameState state, int* counts) noexcept nogil
 
