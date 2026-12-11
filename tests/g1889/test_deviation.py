@@ -30,6 +30,7 @@ from train.config import TrainingConfig
 from utils_18xx.g1889_deviation import (
     BRANCHES,
     HUMAN_GAMES,
+    Position,
     _apply_choice,
     branch_state,
     continuation_config,
@@ -38,6 +39,7 @@ from utils_18xx.g1889_deviation import (
     finance,
     finance_target,
     human_positions,
+    load_buffer,
     main,
     paired,
     position_state,
@@ -212,3 +214,82 @@ def test_play_resumes_and_the_report_pairs_branches_by_position(tmp_path, positi
     assert low <= mean <= high and mean == pytest.approx(np.mean([r["d_value"] for r in rows]))
     main(["report", "--positions", str(positions_path), "--results", str(results), "--json", str(tmp_path / "s.json")])
     assert json.loads((tmp_path / "s.json").read_text())["summary"]["groups"]["all"]["positions"] == 2
+
+
+def test_find_positions_splits_by_game_ids_preserving_human_started_games(tmp_path):
+    """Human-started games lack an auction opening; ``game_ids.npy`` keeps them separate
+    from the preceding opening game instead of merging their slices."""
+    opening = random_rows(*GAMES[0])  # 3p game with a finance position
+    first = next(
+        i for i, row in enumerate(opening)
+        if finance_target(GameState.from_array(row, GAMES[0][0], max_players=MAX_PLAYERS))
+    )
+    started = opening[first:]  # mid-game start (no auction opening row)
+    states = np.stack(opening + started)
+    counts = np.full(len(states), GAMES[0][0], dtype=np.int8)
+    game_ids = np.array([0] * len(opening) + [1] * len(started), dtype=np.int32)
+
+    # Save as a real buffer directory and reload via load_buffer.
+    buf_dir = tmp_path / "buf"
+    buf_dir.mkdir()
+    (buf_dir / "metadata.json").write_text(json.dumps({
+        "game": "1889", "size": len(states), "index": len(states),
+        "capacity": len(states) + 10, "max_players": MAX_PLAYERS,
+    }))
+    np.save(buf_dir / "states.npy", states)
+    np.save(buf_dir / "player_counts.npy", counts)
+    np.save(buf_dir / "game_ids.npy", game_ids)
+
+    loaded_states, loaded_counts, max_p, loaded_ids = load_buffer(buf_dir)
+    assert loaded_ids is not None and np.array_equal(loaded_ids, game_ids)
+    found = find_positions(
+        GAME, loaded_states, loaded_counts, max_p, per_cell=10,
+        rng=np.random.default_rng(0), game_ids=loaded_ids,
+    )
+    assert len(found) == 2  # one position from the opening game, one from the started game
+    assert found[0].buffer_row < len(opening)
+    assert found[0].decisions_left == len(opening) - found[0].buffer_row
+    assert found[1].buffer_row >= len(opening)
+    assert found[1].decisions_left == len(states) - found[1].buffer_row
+
+    # Legacy buffer without game_ids.npy (or all -1) falls back cleanly to game_start_rows.
+    (buf_dir / "game_ids.npy").unlink()
+    _, _, _, missing_ids = load_buffer(buf_dir)
+    assert missing_ids is None
+    np.save(buf_dir / "game_ids.npy", np.full(len(states), -1, dtype=np.int32))
+    _, _, _, unknown_ids = load_buffer(buf_dir)
+    assert unknown_ids is None
+
+
+def test_paired_deduplicates_results_and_awards_fractional_win_share_on_ties():
+    pos = Position(
+        id=0, num_players=3, phase="4", corp=0, president=0, cash=0, revenue=100,
+        train=2, price=300, decisions_left=10, buffer_row=42, row=[],
+    )
+
+    def rec(kind: str, k: int, nw: list[int], val: float) -> dict[str, object]:
+        return {
+            "position": 0, "buffer_row": 42, "kind": kind, "k": k,
+            "net_worths": nw, "values": [val, 0.0, 0.0],
+            "ors_left": 2, "last_phase": "5", "trains_after": {"6": 0, "D": 0},
+            "first_action": None,
+        }
+
+    # Duplicate (0, "model", 0) should be overwritten by the later entry (last-write-wins),
+    # and ties for 1st award 1/tie_count (0.5 for 2-way tie, 1/3 for 3-way tie).
+    results = [
+        rec("model", 0, [500, 100, 100], 0.9),   # stale duplicate (outright win, val=0.9)
+        rec("model", 0, [300, 300, 100], 0.2),   # latest (2-way tie -> win=0.5, val=0.2)
+        rec("model", 1, [200, 200, 200], 0.0),   # 3-way tie -> win=1/3
+        rec("finance", 0, [400, 300, 100], 0.8),  # outright win -> win=1.0
+        rec("finance", 1, [100, 400, 200], -0.4),  # loss -> win=0.0
+    ]
+    rows = paired([pos], results)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["continuations"] == 2
+    assert row["model_value"] == pytest.approx((0.2 + 0.0) / 2)
+    assert row["finance_value"] == pytest.approx((0.8 - 0.4) / 2)
+    assert row["model_win"] == pytest.approx((0.5 + 1.0 / 3.0) / 2)
+    assert row["finance_win"] == pytest.approx((1.0 + 0.0) / 2)
+    assert row["d_win"] == pytest.approx(row["finance_win"] - row["model_win"])

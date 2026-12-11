@@ -253,12 +253,12 @@ However, Pass 3 uncovered **1 C undefined-behavior bug in the route solver, seve
   * **Issue:** `later.picks[k + 1]` is evaluated unconditionally before checking `<= next_after` on `int picks[4]`. When a corp owns 4 trains (`k = 3`), `_visit` reads `later->picks[4]` **out of bounds** on every non-root node visited by the 4th train; when `k == num_trains - 1`, it reads **uninitialized stack memory**. Currently masked only because `next_after == -1` makes `0 <= garbage <= -1` false, which is unsafe under `-O3` + LTO (`setup.py --release`).
   * **Recommended fix:** Short-circuit on `next_after >= 0` first (`not (next_after >= 0 and 0 <= later.picks[k + 1] <= next_after)`).
 
-- [ ] **P3-2 `[BUG]` `[RL]` `[1889]` Train/holdout trajectory leakage in `capacity_probe.py` (via `human_starts.npz`) + broken TensorBoard cross-check**
+- [x] **P3-2 `[BUG]` `[RL]` `[1889]` Train/holdout trajectory leakage in `capacity_probe.py` (via `human_starts.npz`) + broken TensorBoard cross-check**
   * **Where:** [`train/capacity_probe.py:66, 155-210, 614-640, 663-673`](train/capacity_probe.py#L155-L210)
   * **Issue:** (a) Unlike `train/main.py` (which separates `heldout/*_opening` vs `*_started`), `capacity_probe.py` lumps `FLAG_FROM_POSITION` rows into `holdout["all"]` and `decide_verdict`. Because `human_starts.npz` has only **7 5p games** (~42 started 5p games/epoch), each 5p human game appears ~250× in train and ~84× in holdout from identical or adjacent states, biasing capacity verdicts toward larger models that memorize those trajectories. (b) `SAMPLES_TAG = "self_play_aggregate/total_examples"` excludes `self_play_started/*`, so `agrees_with_tensorboard` is **always `False`** on v1/v2 runs. (c) Also: 2-seed unfloored `within_gap` instability, warm-start step-0 LR glitch on `replay_ratio == 0`, unguarded `holdout_rows == 0` division, and omitted fields in `signature`.
   * **Recommended fix:** Exclude `FLAG_FROM_POSITION` rows from primary verdict metrics (report `opening` and `started` separately) and fix `SAMPLES_TAG` to include started rows.
 
-- [ ] **P3-3 `[BUG]` `[1889]` `g1889_deviation.py:find_positions` silently merges human-started games on v1/v2 buffers**
+- [x] **P3-3 `[BUG]` `[1889]` `g1889_deviation.py:find_positions` silently merges human-started games on v1/v2 buffers**
   * **Where:** [`utils_18xx/g1889_deviation.py:140-194, 310-365, 515-564`](utils_18xx/g1889_deviation.py#L140-L194)
   * **Issue:** Splits buffer games solely via `game.game_start_rows` (matching auction openings) instead of `game_ids.npy`, merging every human-started game into the preceding opening game's slice (corrupting `decisions_left` and breaking "at most one position per game"). Also `readout()` uses `forced_playouts_k = 0, eps = 0` while `continue_game()` uses `k = 2.0, eps = 0.15, T = 0.5`; `paired()` doesn't deduplicate `results.jsonl` and scores ties as `1.0`.
   * **Recommended fix:** Use `game_ids.npy` when present to split games cleanly.
@@ -268,7 +268,7 @@ However, Pass 3 uncovered **1 C undefined-behavior bug in the route solver, seve
   * **Issue:** Verified live: during emergency train buying, selling **1 share** of a multi-share corp sets `ebuy_sold_mask` (`MUST_SELL_IN_BLOCKS`), locking its remaining shares out of BOTH `can_go_bankrupt` and `_bankrupt`'s forced liquidation. A president ahead on net worth can voluntarily end the game immediately while shielding remaining shares from liquidation! *(Matches Ruby 18xx.games `step/train.rb` + `step/bankrupt.rb`; same Ruby parity quirk allows bypassing SR `>60%` mandatory sell-down via a 1-share sale in `g1889/actions.pyx:549-569`.)*
   * **Recommended fix:** Keep as-is only if strict 18xx.games bug-for-bug parity is required; otherwise consider disallowing partial emergency sales that create artificial bankruptcy so MCTS doesn't exploit it in self-play.
 
-- [ ] **P3-5 `[BUG]` `[Both, worse in 1889]` Evaluation & tournament integrity traps in `train/tournament.py`**
+- [x] **P3-5 `[BUG]` `[Both, worse in 1889]` Evaluation & tournament integrity traps in `train/tournament.py`**
   * **Where:** [`train/tournament.py:104-110, 232-262, 317-327, 408-436, 536-628, 786-825`](train/tournament.py#L232-L262)
   * **Issue:** (a) In deterministic 1889, running `--no-dirichlet-noise` with default `--sample-moves 0` replays **identical games** across rounds (invalidating reported SE without warning). (b) Defaults run **fp32 eager**, `search_batch_size = 1`, **per-checkpoint Dirichlet noise** (handicapping noisier checkpoints), and have no `--terminal-rank-tau` override. (c) `--workers K` keeps `K + 1` full model sets in VRAM (parent never frees its evaluators). (d) `Better` (`min(ranks)`) distorts multi-seat 2v2 comparisons (rely on `Pairwise scores`).
 

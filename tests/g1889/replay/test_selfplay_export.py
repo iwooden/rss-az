@@ -166,7 +166,16 @@ def test_recording_a_game_leaves_it_as_play_game_plays_it(tmp_path, monkeypatch)
                        epoch_config=CONFIG.compute_epoch_config(0), num_players=3)
     events, terminal = redrive(played)
     assert played.net_worths == record.net_worths and len(played.actions) == record.total_moves
-    assert np.array_equal(np.stack([e.row for e in events if e.searched is not None]), record.states)
+    redriven = np.stack([e.row for e in events if e.searched is not None])
+    # ``play_game`` stores cache-clean root rows from the MCTS pool; refreshing
+    # derived caches via extraction makes the redriven rows bit-identical.
+    spec = get_model_input_spec(CONFIG)
+    tokens = np.empty((len(redriven), GAME.num_tokens(MAX_PLAYERS), GAME.token_dim(spec.layout_version)), dtype=np.float32)
+    GAME.fill_tokens_batch(
+        [redriven[i] for i in range(len(redriven))],
+        tokens, max_players=MAX_PLAYERS, layout_version=spec.layout_version,
+    )
+    assert np.array_equal(redriven, record.states)
 
     saved = tmp_path / "game.played.json"
     played.save(saved)

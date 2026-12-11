@@ -98,7 +98,7 @@ def test_two_models_play_every_even_arrangement_and_get_a_pairwise_score(
     assert 0 <= float(mean) <= 1 and float(se) > 0 and int(played) == len(seatings)
     per_seat = len(seatings) // 2
     for model in range(2):
-        counts = _groups(rf"\[{model}\] transformer-1889 epoch {model} +([\d ]+)\n", out)[0].split()
+        counts = _groups(rf"\[{model}\] transformer-1889 epoch {model + 1} +([\d ]+)\n", out)[0].split()
         assert counts == [str(per_seat)] * num_players
     seat_scores = _groups(r"Seat score \(0\.5 = even\) +([\d. ]+)\n", out)[0].split()
     assert len(seat_scores) == num_players
@@ -144,8 +144,8 @@ def test_v0_and_v1_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch,
         "--num-players", str(num_players), "--sample-moves", "10",
     )
     assert "All 2 games completed" in out
-    assert "[0] transformer-1889 epoch 0:" in out and "input layout 1" in out
-    assert "[1] transformer-1889-v1 epoch 3:" in out and "input layout 2" in out
+    assert "[0] transformer-1889 epoch 1:" in out and "input layout 1" in out
+    assert "[1] transformer-1889-v1 epoch 4:" in out and "input layout 2" in out
     mean, played = _groups(r"\[0\] vs \[1\]: (\d\.\d+) ± \d\.\d+  \((\d+) games\)", out)
     assert 0 <= float(mean) <= 1 and int(played) == 2
 
@@ -197,8 +197,8 @@ def test_v1_and_v2_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch,
         "--num-players", str(num_players), "--sample-moves", "10",
     )
     assert "All 2 games completed" in out
-    assert "[0] transformer-1889-v1 epoch 3:" in out and "input layout 2" in out
-    assert "[1] transformer-1889-v2 epoch 4:" in out and "input layout 3" in out
+    assert "[0] transformer-1889-v1 epoch 4:" in out and "input layout 2" in out
+    assert "[1] transformer-1889-v2 epoch 5:" in out and "input layout 3" in out
     mean, played = _groups(r"\[0\] vs \[1\]: (\d\.\d+) ± \d\.\d+  \((\d+) games\)", out)
     assert 0 <= float(mean) <= 1 and int(played) == 2
 

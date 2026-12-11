@@ -65,7 +65,7 @@ from games import STATUS_INVALID, Game, get_game
 from mcts.evaluator import NNEvaluator
 from mcts.search import StatePool, run_search
 from nn import get_model_input_spec
-from train.checkpoint import load_model_from_checkpoint
+from train.checkpoint import load_checkpoint, load_model_from_checkpoint
 from train.config import _ENGINE_OPTIONS, MCTSConfig, TrainingConfig
 
 
@@ -75,10 +75,10 @@ from train.config import _ENGINE_OPTIONS, MCTSConfig, TrainingConfig
 
 @dataclass
 class ModelEntry:
-    """A loaded checkpoint ready for tournament play."""
+    """A loaded checkpoint ready for tournament play (``model`` is None when workers load it)."""
     path: Path
     epoch: int
-    model: torch.nn.Module
+    model: torch.nn.Module | None
     config: TrainingConfig
     label: str  # short display name
     c_puct: float | None = None  # per-entry override of the checkpoint's c_puct
@@ -116,6 +116,14 @@ def _load_model(cp_path: Path, device: torch.device) -> tuple[torch.nn.Module, T
     model.eval()
     epoch = int(cp.get("epoch", -1))  # type: ignore[arg-type]
     return model, config, epoch
+
+
+def _load_checkpoint_metadata(cp_path: Path) -> tuple[TrainingConfig, int]:
+    """Read only config and epoch from a checkpoint on CPU (avoids parent GPU VRAM)."""
+    cp = load_checkpoint(cp_path, torch.device("cpu"))
+    config = TrainingConfig.from_json(cp["config_json"])
+    epoch = int(cp.get("epoch", -1))  # type: ignore[arg-type]
+    return config, epoch
 
 
 def _model_name(config: TrainingConfig) -> str:
@@ -530,13 +538,20 @@ def _build_players(
     game_rules: GameRules,
     mcts_configs: list[MCTSConfig],
     terminal_rank_weights: list[float],
+    terminal_rank_taus: list[float] | None = None,
 ) -> list[ModelPlayer]:
     """Build each checkpoint's evaluator, on its own model's input spec, and
     its search rules within the game's."""
+    taus = (
+        [e.config.terminal_rank_tau for e in entries]
+        if terminal_rank_taus is None
+        else terminal_rank_taus
+    )
     players: list[ModelPlayer] = []
-    for e, mcts_config, terminal_rank_weight in zip(
-        entries, mcts_configs, terminal_rank_weights, strict=True,
+    for e, mcts_config, terminal_rank_weight, terminal_rank_tau in zip(
+        entries, mcts_configs, terminal_rank_weights, taus, strict=True,
     ):
+        assert e.model is not None, f"ModelEntry for {e.path} has no loaded model"
         input_spec = get_model_input_spec(e.config)
         evaluator = NNEvaluator(
             game,
@@ -544,7 +559,7 @@ def _build_players(
             device,
             num_players=input_spec.num_players,
             terminal_rank_weight=terminal_rank_weight,
-            terminal_rank_tau=e.config.terminal_rank_tau,
+            terminal_rank_tau=terminal_rank_tau,
             input_spec=input_spec,
         )
         seat_evaluator, view, rules = game_rules.seat(
@@ -566,19 +581,14 @@ def run_tournament(
     game_rules: GameRules,
     sample_moves: int = 0,
     workers: int = 1,
+    terminal_rank_taus: list[float] | None = None,
 ) -> tuple[list[GameResult], float]:
     """Run the full tournament under ``game_rules`` (``_resolve_game_rules``).
     With ``workers`` > 1, games run in that many processes, each loading every
-    checkpoint. Returns (results in schedule order, elapsed_seconds)."""
+    checkpoint (the parent does not build evaluators or hold models on GPU).
+    Returns (results in schedule order, elapsed_seconds)."""
     # Each seat's rules travel on its search state.
     game = get_game(game_rules.game_config(entries[0].config))
-    players = _build_players(
-        game, entries, device, num_players, max_players, game_rules,
-        mcts_configs, terminal_rank_weights,
-    )
-
-    max_sims = max(c.num_simulations for c in mcts_configs)
-    state_pool = StatePool(game, 2 * (max_sims + 1), game.state_size(max_players))
     rng = np.random.default_rng(base_seed)
 
     # RSS keeps its original schedule, so its tournaments replay as before.
@@ -587,6 +597,16 @@ def run_tournament(
     ))
     total_games = len(schedule)
 
+    players: list[ModelPlayer] | None = None
+    state_pool: StatePool | None = None
+    if workers <= 1:
+        players = _build_players(
+            game, entries, device, num_players, max_players, game_rules,
+            mcts_configs, terminal_rank_weights, terminal_rank_taus,
+        )
+        max_sims = max(c.num_simulations for c in mcts_configs)
+        state_pool = StatePool(game, 2 * (max_sims + 1), game.state_size(max_players))
+
     print(f"Tournament: {len(entries)} models, {total_games} games scheduled")
     print(f"  Players/game: {num_players}")
     print(f"  Game rules: {game.name}, {game_rules.describe()}")
@@ -594,16 +614,35 @@ def run_tournament(
         print(f"  Moves sampled from search visits: each game's first {sample_moves}")
     if workers > 1:
         print(f"  Worker processes: {workers}")
-    for i, (e, player) in enumerate(zip(entries, players, strict=True)):
-        cfg = player.mcts_config
+    unique_seatings = len(set(schedule))
+    if (
+        game.name == "1889"
+        and sample_moves == 0
+        and all(c.dirichlet_epsilon == 0.0 for c in mcts_configs)
+        and total_games > unique_seatings
+    ):
+        print(
+            f"  WARNING: 1889 has no deck randomness; with dirichlet_epsilon=0 and "
+            f"--sample-moves 0, {total_games} games across {unique_seatings} unique seat "
+            f"arrangements will replay identical games and invalidate standard errors "
+            f"(pass --sample-moves N or enable Dirichlet noise)."
+        )
+    for i, (e, cfg) in enumerate(zip(entries, mcts_configs, strict=True)):
+        if players is not None:
+            layout_version = players[i].evaluator.layout_version
+            rules_desc = players[i].rules
+        else:
+            layout_version = get_model_input_spec(e.config).layout_version
+            rules_desc = game_rules.seat(e.config, None, num_players, max_players)[2]
         print(f"  [{i}] {e.label}: "
               f"{cfg.num_simulations} sims, batch {cfg.search_batch_size}, "
               f"c_puct {cfg.c_puct}, dirichlet eps {cfg.dirichlet_epsilon}, "
-              f"input layout {player.evaluator.layout_version}"
-              + (f"; {player.rules}" if player.rules else ""))
+              f"input layout {layout_version}"
+              + (f"; {rules_desc}" if rules_desc else ""))
     print()
 
     def play_here() -> Iterator[tuple[int, int, list[int], float]]:
+        assert players is not None and state_pool is not None
         for game_num, seating in enumerate(schedule, 1):
             game_seed = int(rng.integers(0, 2**31))
             t_game = time.perf_counter()
@@ -613,7 +652,6 @@ def run_tournament(
             )
             yield game_num, game_seed, scores, time.perf_counter() - t_game
 
-    outcomes = play_here()
     if workers > 1:
         # Each game gets its own search rng, so results follow the seed
         # whatever the number of workers, but differ from one process's.
@@ -623,8 +661,10 @@ def run_tournament(
         ]
         outcomes = _play_in_workers(workers, tasks, (
             [(e.path, e.c_puct) for e in entries], str(device), num_players, max_players,
-            mcts_configs, terminal_rank_weights, game_rules, sample_moves,
+            mcts_configs, terminal_rank_weights, game_rules, sample_moves, terminal_rank_taus,
         ))
+    else:
+        outcomes = play_here()
 
     results: list[tuple[int, GameResult]] = []
     t0 = time.perf_counter()
@@ -671,6 +711,7 @@ def _init_worker(
     terminal_rank_weights: list[float],
     game_rules: GameRules,
     sample_moves: int,
+    terminal_rank_taus: list[float] | None = None,
 ) -> None:
     """Load every checkpoint and build its player, as ``run_tournament`` does."""
     torch.set_num_threads(1)  # parallelism comes from the workers
@@ -681,7 +722,7 @@ def _init_worker(
     game = get_game(game_rules.game_config(entries[0].config))
     players = _build_players(
         game, entries, torch.device(device), num_players, max_players, game_rules,
-        mcts_configs, terminal_rank_weights,
+        mcts_configs, terminal_rank_weights, terminal_rank_taus,
     )
     max_sims = max(c.num_simulations for c in mcts_configs)
     _worker.update(
@@ -802,6 +843,11 @@ def main() -> None:
         help="Rank vs margin weight for terminal rewards "
              "(0=margin, 1=rank, default from each checkpoint)",
     )
+    parser.add_argument(
+        "--terminal-rank-tau", type=float, default=None,
+        help="Soft-rank tie-breaking temperature tau for terminal rewards "
+             "(0=hard rank, >0=soft rank, default from each checkpoint)",
+    )
     noise_group = parser.add_mutually_exclusive_group()
     noise_group.add_argument(
         "--no-dirichlet-noise", dest="dirichlet_epsilon",
@@ -846,17 +892,28 @@ def main() -> None:
             print(f"Error: checkpoint not found: {p}")
             sys.exit(1)
 
-    # Load all models
-    print(f"Loading {len(cp_paths)} checkpoints on {device}...")
+    if args.terminal_rank_tau is not None and args.terminal_rank_tau < 0:
+        print(f"Error: --terminal-rank-tau must be >= 0, got {args.terminal_rank_tau}")
+        sys.exit(1)
+
+    # Load models (or only metadata on CPU when workers load their own copies)
+    if args.workers > 1:
+        print(f"Loading {len(cp_paths)} checkpoint configs ({args.workers} workers will load on {device})...")
+    else:
+        print(f"Loading {len(cp_paths)} checkpoints on {device}...")
     entries: list[ModelEntry] = []
     ref_config: TrainingConfig | None = None
 
     for i, (cp_path, c_puct) in enumerate(specs):
-        model, config, epoch = _load_model(cp_path, device)
+        if args.workers > 1:
+            config, epoch = _load_checkpoint_metadata(cp_path)
+            model: torch.nn.Module | None = None
+        else:
+            model, config, epoch = _load_model(cp_path, device)
         if ref_config is None:
             ref_config = config
 
-        label = f"{_model_name(config)} " + (f"epoch {epoch}" if epoch >= 0 else f"model {i}")
+        label = f"{_model_name(config)} " + (f"epoch {epoch + 1}" if epoch >= 0 else f"model {i}")
         if c_puct is not None:
             label += f" c_puct {c_puct:g}"
         entries.append(ModelEntry(cp_path, epoch, model, config, label, c_puct))
@@ -882,6 +939,7 @@ def main() -> None:
     # Each checkpoint's own search settings, with tournament-wide CLI overrides
     mcts_configs: list[MCTSConfig] = []
     terminal_blends: list[float] = []
+    terminal_rank_taus: list[float] = []
     for entry in entries:
         overrides: dict[str, Any] = {
             "num_simulations": args.simulations,
@@ -896,12 +954,14 @@ def main() -> None:
         )
         terminal_blends.append(args.terminal_blend if args.terminal_blend is not None
                                else entry.config.terminal_blend)
+        terminal_rank_taus.append(args.terminal_rank_tau if args.terminal_rank_tau is not None
+                                  else entry.config.terminal_rank_tau)
 
     # Run tournament
     results, elapsed = run_tournament(
         entries, device, tournament_num_players, tournament_max_players, mcts_configs,
         args.games_per_pair, args.seed, terminal_blends, game_rules, args.sample_moves,
-        args.workers,
+        args.workers, terminal_rank_taus,
     )
 
     # Build report

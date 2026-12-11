@@ -25,7 +25,7 @@ from train import capacity_probe as probe
 from train import main as main_module
 from train.checkpoint import load_checkpoint, load_model_from_checkpoint, save_checkpoint
 from train.config import TrainingConfig
-from train.replay_buffer import ReplayBuffer
+from train.replay_buffer import FLAG_FROM_POSITION, ReplayBuffer
 from train.trainer import Trainer, policy_row_losses
 
 from tests.g1889.test_training_run import _smoke_config
@@ -533,3 +533,135 @@ def test_a_probe_says_what_is_missing(tmp_path, capsys):
         probe.main(_probe_args(checkpoint, tmp_path / "out", "--holdout-epochs", "9"))
     with pytest.raises(SystemExit, match="unknown --models"):
         probe.main(_probe_args(checkpoint, tmp_path / "out", "--models", "nope"))
+
+
+def test_opening_and_started_rows_are_scored_separately_and_verdict_uses_opening(tmp_path, capsys):
+    cross_entropy = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32)
+    entropy = np.array([0.5, 0.5, 1.0, 1.0], dtype=np.float32)
+    value_sqerr = np.array([3.0, 6.0, 10.0, 20.0], dtype=np.float32)
+    players = np.array([3, 5, 5, 5], dtype=np.uint8)
+    phase_names = tuple(GAME.policy.phase_names)
+    phases = np.array([phase_names.index(n) for n in ("track", "stock", "stock", "tile")], dtype=np.int8)
+    flags = np.array([0, 0, FLAG_FROM_POSITION, FLAG_FROM_POSITION], dtype=np.uint8)
+
+    scores = probe.summarize_scores(
+        cross_entropy, entropy, value_sqerr, players,
+        probe.group_rows(players, phases, phase_names, flags),
+    )
+    assert scores["all"]["rows"] == 4
+    assert scores["opening"]["rows"] == 2
+    assert scores["started"]["rows"] == 2
+    assert scores["opening"]["policy_kl"] == pytest.approx((0.5 + 1.5) / 2)
+    assert scores["started"]["policy_kl"] == pytest.approx((2.0 + 3.0) / 2)
+    # Per-player-count and phase slices follow opening rows, excluding started rows.
+    assert scores["5p"]["rows"] == 1
+    assert scores["5p"]["value_mse"] == pytest.approx(6.0 / 5)
+    assert scores["STOCK"]["rows"] == 1
+    assert "TILE" not in scores  # only in started rows
+    assert probe._primary_group(scores) == "opening"
+
+    # When only started rows exist, slices and primary group fall back to all.
+    all_started = np.full(4, FLAG_FROM_POSITION, dtype=np.uint8)
+    started_only = probe.summarize_scores(
+        cross_entropy, entropy, value_sqerr, players,
+        probe.group_rows(players, phases, phase_names, all_started),
+    )
+    assert "opening" not in started_only
+    assert started_only["started"]["rows"] == 4
+    assert started_only["5p"]["rows"] == 3
+    assert probe._primary_group(started_only) == "all"
+
+    # End-to-end probe on a buffer with both opening and started holdout games.
+    checkpoint = _saved_run(tmp_path)
+    buf_dir = checkpoint.parent / "replay_buffer"
+    games = [_play(seed, 3 + seed % 3, 25) for seed in range(24)]
+    buf = ReplayBuffer(
+        GAME, 24 * 25, GAME.state_size(MAX_PLAYERS), MAX_PLAYERS, min_players=3, max_players=MAX_PLAYERS,
+    )
+    for ep in range(8):
+        buf.begin_epoch(42 + ep)
+        for i in range(3):
+            g = games[3 * ep + i]
+            flag = FLAG_FROM_POSITION if i == 2 else 0
+            buf.add_stacked(
+                g["states"], g["phase_ids"], g["legal_masks"], g["policy_targets"], g["value_targets"],
+                player_counts=g["player_counts"], priorities=g["priorities"],
+                flags=np.full(len(g["states"]), flag, dtype=np.uint8),
+            )
+    buf.save(buf_dir)
+
+    out = tmp_path / "probe_started"
+    probe.main(_probe_args(checkpoint, out, "--models", "base_seed0"))
+    output = capsys.readouterr().out
+    assert "100 opening, 50 started" in output
+    assert "opening" in output and "started" in output
+    report = json.loads((out / "probe.json").read_text())
+    assert report["verdict_group"] == "opening"
+    holdout = report["results"]["base_seed0"]["holdout"]
+    assert holdout["opening"]["rows"] == 100
+    assert holdout["started"]["rows"] == 50
+    assert holdout["all"]["rows"] == 150
+    # Signature captures model/training hyperparameters.
+    for key in ("model_path", "value_loss_weight", "replay_priority_fraction", "weight_decay", "grad_clip"):
+        assert key in report["settings"]
+
+
+def test_tensorboard_rows_sums_opening_and_started_examples() -> None:
+    opening = [(1, 100.0), (2, 110.0), (3, 120.0)]
+    started = [(2, 30.0), (3, 40.0), (4, 50.0)]
+    assert probe.tensorboard_rows(opening, 3, 2, started) == 300
+    # Epoch 4 has only started rows (still counts).
+    assert probe.tensorboard_rows(opening, 4, 2, started) == 210
+    # Missing epoch 5 returns None.
+    assert probe.tensorboard_rows(opening, 5, 2, started) is None
+
+
+@pytest.mark.parametrize("optimizer", ["adamw", "muon"])
+def test_warm_start_trainer_state_syncs_lr_to_run_step(optimizer: str) -> None:
+    config = dataclasses.replace(
+        CONFIG, d_model=32, num_layers=1, optimizer=optimizer, replay_ratio=0.0,
+        training_steps_per_epoch=100, warmup_epochs=1.0, lr_decay_end_epoch=10,
+    )
+    run_step = 50
+    torch.manual_seed(0)
+    ref_trainer = Trainer(create_model(config), config, torch.device("cpu"))
+    for _ in range(run_step):
+        ref_trainer.optimizer.step()
+        ref_trainer.scheduler.step()
+        if ref_trainer._aux_optimizer is not None:
+            ref_trainer._aux_optimizer.step()
+        if ref_trainer._aux_scheduler is not None:
+            ref_trainer._aux_scheduler.step()
+
+    warm_state = probe._warm_start_trainer_state(create_model(config), config, torch.device("cpu"), run_step)
+    resumed = Trainer(create_model(config), config, torch.device("cpu"))
+    resumed.load_state_dict(warm_state)
+    assert resumed.lr == pytest.approx(ref_trainer.lr)
+    assert resumed.aux_lr == pytest.approx(ref_trainer.aux_lr)
+    assert resumed.scheduler.get_last_lr() == pytest.approx(ref_trainer.scheduler.get_last_lr())
+
+    # Next step advances identically to a continuous run.
+    ref_trainer.optimizer.step()
+    ref_trainer.scheduler.step()
+    resumed.optimizer.step()
+    resumed.scheduler.step()
+    assert resumed.lr == pytest.approx(ref_trainer.lr)
+
+
+def test_zero_holdout_rows_raises_probe_error(tmp_path) -> None:
+    checkpoint = _saved_run(tmp_path)
+    # Build a buffer whose epoch record puts epoch 50 (holdout_epochs=0 -> first_epoch=50)
+    # past all rows so holdout_rows == 0.
+    buf = ReplayBuffer(
+        GAME, 100, GAME.state_size(MAX_PLAYERS), MAX_PLAYERS, min_players=3, max_players=MAX_PLAYERS,
+    )
+    buf.begin_epoch(49)
+    g = _play(0, 3, 25)
+    buf.add_stacked(
+        g["states"], g["phase_ids"], g["legal_masks"], g["policy_targets"], g["value_targets"],
+        player_counts=g["player_counts"], priorities=g["priorities"],
+    )
+    buf.begin_epoch(50)  # empty epoch 50 -> 0 holdout rows when holdout_epochs=0
+    buf.save(checkpoint.parent / "replay_buffer")
+    with pytest.raises(SystemExit, match="0 rows are held out"):
+        probe.main(_probe_args(checkpoint, tmp_path / "out", "--holdout-epochs", "0"))

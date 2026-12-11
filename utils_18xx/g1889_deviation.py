@@ -137,15 +137,21 @@ def finance_target(state: GameState) -> tuple[int, int, int] | None:
     return (corp, train, price) if paid_out < price <= cash + revenue else None
 
 
-def load_buffer(directory: Path) -> tuple[np.ndarray, np.ndarray, int]:
-    """A saved buffer's states and player counts, oldest first, and its max players."""
+def load_buffer(directory: Path) -> tuple[np.ndarray, np.ndarray, int, np.ndarray | None]:
+    """A saved buffer's states, player counts, max players, and game ids (if present), oldest first."""
     meta = json.loads((directory / "metadata.json").read_text())
     if meta["game"] != "1889":
         raise SystemExit(f"{directory} holds a {meta['game']} buffer")
     order = _write_order(meta["size"], meta["index"], meta["capacity"])
     states = np.load(directory / "states.npy", mmap_mode="r")[order]
     counts = np.load(directory / "player_counts.npy")[order]
-    return states, counts, int(meta["max_players"])
+    game_ids_path = directory / "game_ids.npy"
+    game_ids: np.ndarray | None = None
+    if game_ids_path.exists():
+        raw_ids = np.load(game_ids_path)[order]
+        if np.any(raw_ids >= 0):
+            game_ids = raw_ids
+    return states, counts, int(meta["max_players"]), game_ids
 
 
 def _position(state: GameState, decisions_left: int, buffer_row: int, source: str = "") -> Position | None:
@@ -175,13 +181,45 @@ def _select(by_game: Iterable[list[Position]], per_cell: int, rng: np.random.Gen
     return [replace(p, id=i) for i, p in enumerate(chosen)]
 
 
+def _game_spans(
+    game: Game, states: np.ndarray, max_players: int, game_ids: np.ndarray | None,
+) -> list[tuple[int, int]]:
+    """Split write-order rows into ``[start, end)`` per-game spans.
+
+    Uses contiguous runs of ``game_ids`` when available (preserving human-started
+    games that do not begin at an auction opening); falls back to
+    ``game.game_start_rows`` for legacy buffers or unknown (``-1``) spans.
+    """
+    if len(states) == 0:
+        return []
+    if game_ids is None or not np.any(game_ids >= 0):
+        assert game.game_start_rows is not None
+        starts = np.asarray(game.game_start_rows(states, max_players))
+        ends = np.r_[starts[1:], len(states)]
+        return list(zip(starts.tolist(), ends.tolist()))
+    ids = np.asarray(game_ids)
+    assert len(ids) == len(states), f"game_ids length {len(ids)} != states length {len(states)}"
+    changes = np.flatnonzero(ids[1:] != ids[:-1]) + 1
+    boundaries = np.r_[0, changes, len(ids)]
+    spans: list[tuple[int, int]] = []
+    for s, e in zip(boundaries[:-1].tolist(), boundaries[1:].tolist()):
+        if ids[s] >= 0:
+            spans.append((s, e))
+        else:
+            assert game.game_start_rows is not None
+            sub_starts = np.asarray(game.game_start_rows(states[s:e], max_players))
+            sub_ends = np.r_[sub_starts[1:], e - s]
+            spans.extend((s + ss, s + se) for ss, se in zip(sub_starts.tolist(), sub_ends.tolist()))
+    return spans
+
+
 def find_positions(game: Game, states: np.ndarray, player_counts: np.ndarray, max_players: int,
-                   per_cell: int, rng: np.random.Generator) -> list[Position]:
-    """Positions from a buffer (``_select``). ``states`` are its rows in write order; rows
-    before its first game start are the end of a game the ring overwrote, and are skipped."""
-    assert game.game_start_rows is not None
-    starts = np.asarray(game.game_start_rows(states, max_players))
-    ends = np.r_[starts[1:], len(states)]
+                   per_cell: int, rng: np.random.Generator,
+                   game_ids: np.ndarray | None = None) -> list[Position]:
+    """Positions from a buffer (``_select``). ``states`` are its rows in write order; when
+    ``game_ids`` is absent, rows before the first game start are the end of a game the ring
+    overwrote, and are skipped."""
+    spans = _game_spans(game, states, max_players, game_ids)
 
     def game_positions(start: int, end: int) -> list[Position]:
         rows = states[start:end]
@@ -190,7 +228,7 @@ def find_positions(game: Game, states: np.ndarray, player_counts: np.ndarray, ma
                            end - i, i) for i in (np.flatnonzero(maybe) + start).tolist())
         return [p for p in found if p is not None]
 
-    return _select((game_positions(s, e) for s, e in zip(starts.tolist(), ends.tolist())), per_cell, rng)
+    return _select((game_positions(s, e) for s, e in spans), per_cell, rng)
 
 
 HUMAN_GAMES = Path("tests/g1889/games/data")
@@ -512,12 +550,23 @@ def _mean_ci(values: np.ndarray, rng: np.random.Generator, resamples: int) -> tu
     return float(values.mean()), float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))
 
 
+def _win_share(net_worths: list[int], player: int) -> float:
+    """Fractional win share: 1 / tie_count for 1st place (1.0 outright), else 0.0."""
+    best = max(net_worths)
+    if net_worths[player] != best:
+        return 0.0
+    return 1.0 / sum(1 for nw in net_worths if nw == best)
+
+
 def paired(positions: list[Position], results: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """For each position with a continuation in both branches: the branches' means over the
     seeds both have, the ``finance`` minus ``model`` differences, for the president and the
     others, and its readout's predicted differences."""
-    by_position: dict[int, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    deduped: dict[tuple[int, str, int], dict[str, Any]] = {}
     for r in results:
+        deduped[(r["position"], r["kind"], r["k"])] = r
+    by_position: dict[int, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    for r in deduped.values():
         by_position[r["position"]][r["kind"]].append(r)
     rows = []
     for p in positions:
@@ -537,7 +586,7 @@ def paired(positions: list[Position], results: Iterable[dict[str, Any]]) -> list
             "value": lambda r: r["values"][p.president],
             "worth": lambda r: r["net_worths"][p.president],
             "others_worth": lambda r: float(np.mean([r["net_worths"][i] for i in others])),
-            "win": lambda r: float(r["net_worths"][p.president] == max(r["net_worths"])),
+            "win": lambda r: _win_share(r["net_worths"], p.president),
             "ors_left": lambda r: r["ors_left"],
             "late": lambda r: float(r["last_phase"] in ("6", "D")),
             "sixes": lambda r: r["trains_after"]["6"],
@@ -659,8 +708,9 @@ def positions_command(args: argparse.Namespace) -> None:
         positions = human_positions(args.human, config.effective_max_players, args.per_cell, rng)
         source: dict[str, Any] = {"human": str(args.human)}
     else:
-        states, counts, max_players = load_buffer(args.buffer)
-        positions = find_positions(get_game(config), states, counts, max_players, args.per_cell, rng)
+        states, counts, max_players, game_ids = load_buffer(args.buffer)
+        positions = find_positions(get_game(config), states, counts, max_players, args.per_cell, rng,
+                                   game_ids=game_ids)
         source = {"buffer": str(args.buffer)}
     save_positions(args.out, positions, {**source, "per_cell": args.per_cell, "seed": args.seed})
     cells: dict[tuple[int, str], int] = defaultdict(int)

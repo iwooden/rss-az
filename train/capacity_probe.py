@@ -53,7 +53,7 @@ from nn import create_model
 from train.checkpoint import load_checkpoint, save_checkpoint
 from train.config import TrainingConfig
 from train.gpu import detect_gpu
-from train.replay_buffer import ReplayBuffer
+from train.replay_buffer import FLAG_FROM_POSITION, ReplayBuffer
 from train.trainer import Trainer, summarize_scores
 
 # The criterion's constants (§5.7).
@@ -64,6 +64,7 @@ SHRINK_EPOCH = 150
 MEASURES = ("value_mse", "policy_kl")
 PHASE_GROUPS = {"TRACK": "track", "TILE": "tile", "STOCK": "stock", "BUY_TRAIN": "train"}
 SAMPLES_TAG = "self_play_aggregate/total_examples"
+STARTED_SAMPLES_TAG = "self_play_started/total_examples"
 EXPECTED_GAME = "1889"
 
 
@@ -115,15 +116,25 @@ class HoldoutSplit:
 
 
 def tensorboard_rows(
-    examples: list[tuple[int, float]], last_epoch: int, holdout_epochs: int,
+    examples: list[tuple[int, float]],
+    last_epoch: int,
+    holdout_epochs: int,
+    started_examples: list[tuple[int, float]] | None = None,
 ) -> int | None:
     """The logged rows of the ``holdout_epochs`` epochs through ``last_epoch``
-    (1-indexed), or None unless all of them are logged."""
+    (1-indexed), or None unless all of them are logged.
+
+    Sums opening (``self_play_aggregate/total_examples``) and started
+    (``self_play_started/total_examples``) counts when started games are logged.
+    """
     by_epoch = dict(examples)
+    started_by_epoch = dict(started_examples) if started_examples else {}
     wanted = range(last_epoch - holdout_epochs + 1, last_epoch + 1)
-    if not all(epoch in by_epoch for epoch in wanted):
+    if not all(epoch in by_epoch or epoch in started_by_epoch for epoch in wanted):
         return None
-    return round(sum(by_epoch[epoch] for epoch in wanted))
+    return round(
+        sum(by_epoch.get(epoch, 0.0) + started_by_epoch.get(epoch, 0.0) for epoch in wanted)
+    )
 
 
 def choose_split(
@@ -187,15 +198,41 @@ def record_split(
 # ---------------------------------------------------------------------------
 
 def group_rows(
-    player_counts: np.ndarray, phase_ids: np.ndarray, phase_names: tuple[str, ...],
+    player_counts: np.ndarray,
+    phase_ids: np.ndarray,
+    phase_names: tuple[str, ...],
+    flags: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
-    """Each reporting group's rows, as boolean masks."""
-    groups = {"all": np.ones(len(player_counts), dtype=bool)}
+    """Each reporting group's rows, as boolean masks.
+
+    Opening rows (``(flags & FLAG_FROM_POSITION) == 0``) and started rows
+    (``FLAG_FROM_POSITION`` set) are scored separately so repeated human-start
+    trajectories do not leak into capacity verdicts. Per-player-count and
+    per-phase slices follow opening rows whenever any exist.
+    """
+    all_mask = np.ones(len(player_counts), dtype=bool)
+    started = (
+        np.zeros(len(player_counts), dtype=bool)
+        if flags is None
+        else (flags & FLAG_FROM_POSITION) != 0
+    )
+    opening = ~started
+    slice_base = opening if opening.any() else all_mask
+    groups: dict[str, np.ndarray] = {
+        "all": all_mask,
+        "opening": opening,
+        "started": started,
+    }
     for n in sorted(set(player_counts.tolist())):
-        groups[f"{n}p"] = player_counts == n
+        groups[f"{n}p"] = slice_base & (player_counts == n)
     for label, name in PHASE_GROUPS.items():
-        groups[label] = phase_ids == phase_names.index(name)
+        groups[label] = slice_base & (phase_ids == phase_names.index(name))
     return groups
+
+
+def _primary_group(scores: dict[str, dict[str, float]]) -> str:
+    """The group used for verdict and headline reporting: opening rows when present."""
+    return "opening" if "opening" in scores else "all"
 
 
 def evaluate_holdout(
@@ -206,7 +243,7 @@ def evaluate_holdout(
         {name: column[start:start + batch_size] for name, column in rows.items()}
         for start in range(0, len(rows["states"]), batch_size)
     )
-    groups = group_rows(rows["player_counts"], rows["phase_ids"], phase_names)
+    groups = group_rows(rows["player_counts"], rows["phase_ids"], phase_names, rows.get("flags"))
     return summarize_scores(*scores, rows["player_counts"], groups)
 
 
@@ -333,9 +370,16 @@ def _warm_start_trainer_state(
     """A fresh optimizer's state at the run's position on its own LR schedule,
     so ``--resume`` carries on at the run's rate rather than the probe's."""
     trainer = Trainer(model, config, device)
-    trainer.scheduler.last_epoch = run_step
-    if trainer._aux_scheduler is not None:
-        trainer._aux_scheduler.last_epoch = run_step
+    factor = trainer._lr_lambda(run_step) if not trainer._epoch_schedule else None
+    for scheduler in (trainer.scheduler, trainer._aux_scheduler):
+        if scheduler is None:
+            continue
+        scheduler.last_epoch = run_step
+        if factor is not None:
+            lrs = [base_lr * factor for base_lr in scheduler.base_lrs]
+            for group, lr in zip(scheduler.optimizer.param_groups, lrs, strict=True):
+                group["lr"] = lr
+            scheduler._last_lr = lrs  # type: ignore[attr-defined]
     trainer._global_step = run_step
     return trainer.state_dict()
 
@@ -426,7 +470,8 @@ def train_model(
             )
         if eval_every and step % eval_every == 0 and step != steps:
             scores = evaluate_holdout(trainer, holdout, eval_batch_size, phase_names)
-            history.append({"step": step, **{m: scores["all"][m] for m in MEASURES}})
+            primary = _primary_group(scores)
+            history.append({"step": step, **{m: scores[primary][m] for m in MEASURES}})
             print(f"    held out at {step:,}: {_overall_line(scores)}", flush=True)
         if save_every and step % save_every == 0 and step != steps:
             _save_atomic(save_progress, progress_path)
@@ -454,13 +499,14 @@ def train_model(
     resume_config = sized_config(run_config, model_spec)
     checkpoint_path = model_dir / f"checkpoint_epoch_{run_epoch:04d}.pt"
     trainer_state = _warm_start_trainer_state(model, resume_config, device, run_step)
+    primary = _primary_group(scores)
     _save_atomic(lambda path: save_checkpoint(
         path=path,
         epoch=run_epoch - 1,
         model=model,
         trainer_state=trainer_state,
         config=resume_config,
-        metrics={m: scores["all"][m] for m in MEASURES},
+        metrics={m: scores[primary][m] for m in MEASURES},
         buffer_stats={"size": len(train_buffer), "capacity": run_config.buffer_capacity},
         rng_state=run_rng_state,
         game_lengths=run_game_lengths,
@@ -476,7 +522,14 @@ def step_rate(steps: int, seconds: float) -> float:
 
 
 def _overall_line(scores: dict[str, dict[str, float]]) -> str:
-    return f"value MSE {scores['all']['value_mse']:.4f}, policy KL {scores['all']['policy_kl']:.4f}"
+    primary = _primary_group(scores)
+    line = f"value MSE {scores[primary]['value_mse']:.4f}, policy KL {scores[primary]['policy_kl']:.4f}"
+    if "started" in scores:
+        line += (
+            f" ({primary}; started: value MSE {scores['started']['value_mse']:.4f}, "
+            f"policy KL {scores['started']['policy_kl']:.4f})"
+        )
+    return line
 
 
 # ---------------------------------------------------------------------------
@@ -485,7 +538,9 @@ def _overall_line(scores: dict[str, dict[str, float]]) -> str:
 
 def format_tables(results: dict[str, dict[str, Any]]) -> str:
     """One table a measure: models by groups."""
-    groups = ["all", "3p", "4p", "5p", *PHASE_GROUPS]
+    has_started = any("started" in r["holdout"] for r in results.values())
+    lead = ["opening", "started", "all"] if has_started else ["all"]
+    groups = [*lead, "3p", "4p", "5p", *PHASE_GROUPS]
     lines = []
     for measure in MEASURES:
         lines.append(f"\n{measure}")
@@ -613,10 +668,13 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
 
     try:
         from train.tb_reader import read_tb_scalars
-        examples = read_tb_scalars(logdir).get(SAMPLES_TAG, [])
+        tb_scalars = read_tb_scalars(logdir)
+        examples = tb_scalars.get(SAMPLES_TAG, [])
+        started_examples = tb_scalars.get(STARTED_SAMPLES_TAG, [])
     except ImportError:
         examples = []
-    logged_rows = tensorboard_rows(examples, run_epoch, args.holdout_epochs)
+        started_examples = []
+    logged_rows = tensorboard_rows(examples, run_epoch, args.holdout_epochs, started_examples)
     split = record_split(
         rows["game_ids"], epochs,
         last_epoch=run_epoch, holdout_epochs=args.holdout_epochs, logged_rows=logged_rows,
@@ -631,6 +689,10 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
             holdout_epochs=args.holdout_epochs,
             logged_rows=logged_rows,
         )
+    if split.holdout_rows <= 0:
+        raise ProbeError(
+            f"0 rows are held out for {args.holdout_epochs} epochs; check the buffer or raise --holdout-epochs"
+        )
     if split.train_rows < args.batch_size:
         raise ProbeError(
             f"{split.train_rows} rows are left to train on, under a batch of {args.batch_size}"
@@ -641,9 +703,14 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
 
     passes = args.steps * args.batch_size / split.train_rows
     epochs_of_training_rows = split.train_rows * args.holdout_epochs / split.holdout_rows
+    started_holdout = int(np.count_nonzero((holdout["flags"] & FLAG_FROM_POSITION) != 0))
+    holdout_breakdown = (
+        f" ({split.holdout_rows - started_holdout:,} opening, {started_holdout:,} started)"
+        if started_holdout else ""
+    )
     print(
-        f"Run epoch {run_epoch}: {total:,} rows; held out the newest {split.holdout_rows:,} "
-        f"({split.games} games); training on {split.train_rows:,}, about "
+        f"Run epoch {run_epoch}: {total:,} rows; held out the newest {split.holdout_rows:,}"
+        f"{holdout_breakdown} ({split.games} games); training on {split.train_rows:,}, about "
         f"{epochs_of_training_rows:.1f} epochs' rows"
     )
     print(f"  {args.steps:,} steps at batch {args.batch_size} make {passes:.1f} passes over the training rows")
@@ -662,6 +729,7 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     signature = {
         "checkpoint_epoch": run_epoch,
+        "model_path": run_config.model_path,
         "steps": args.steps,
         "batch_size": args.batch_size,
         "warmup_steps": warmup_steps,
@@ -670,6 +738,10 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         "learning_rate": run_config.learning_rate,
         "lr_min": run_config.lr_min,
         "optimizer": run_config.optimizer,
+        "weight_decay": run_config.weight_decay,
+        "grad_clip": run_config.grad_clip,
+        "value_loss_weight": run_config.value_loss_weight,
+        "replay_priority_fraction": run_config.replay_priority_fraction,
     }
     results: dict[str, dict[str, Any]] = {}
     failures: dict[str, str] = {}
@@ -700,8 +772,11 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         if device.type == "cuda":
             torch.cuda.empty_cache()
 
+    verdict_group = (
+        "opening" if results and all("opening" in result["holdout"] for result in results.values()) else "all"
+    )
     verdict = decide_verdict(
-        {role: result["holdout"]["all"] for role, result in results.items()}, run_epoch,
+        {role: result["holdout"][verdict_group] for role, result in results.items()}, run_epoch,
     )
     report = {
         "run_epoch": run_epoch,
@@ -712,6 +787,7 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         "split": dataclasses.asdict(split),
         "passes_over_training_rows": passes,
         "settings": signature,
+        "verdict_group": verdict_group,
         "results": results,
         "failures": failures,
         "verdict": verdict,

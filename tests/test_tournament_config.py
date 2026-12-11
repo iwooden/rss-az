@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +20,7 @@ from games.rss_tournament import EngineRules, search_rules
 from mcts.search import StatePool
 from nn import create_model, get_model_input_spec
 from train import tournament
+from train.checkpoint import save_checkpoint
 from train.config import MCTSConfig, TrainingConfig
 from train.tournament import (
     ModelEntry,
@@ -253,3 +255,116 @@ def test_each_checkpoint_reads_its_own_layout_in_a_shared_game() -> None:
     assert len(scores) == 3
     assert filled == {(2, game.token_dim(2)), (3, game.token_dim(3))}
     assert game.token_dim(2) != game.token_dim(3)
+
+
+def test_deterministic_1889_repeated_rounds_prints_warning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg = TrainingConfig(
+        game="1889", model_path="nn/transformer-1889.py", num_players=0, min_players=3, max_players=5,
+        d_model=32, num_heads=4, num_layers=1, zero_sum_values=True,
+    )
+    entries = [ModelEntry(Path(f"{i}.pt"), i, create_model(cfg), cfg, f"m{i}") for i in range(2)]
+    rules = _resolve_game_rules(entries)
+    monkeypatch.setattr(tournament, "_play_game", lambda *args, **kwargs: [300, 200, 100])
+
+    # 2 models at 3p have 6 unique seatings; min_games_per_pair=12 repeats rounds (12 games > 6).
+    zero_noise = [MCTSConfig(num_simulations=1, num_players=3, dirichlet_epsilon=0.0)] * 2
+    tournament.run_tournament(
+        entries, torch.device("cpu"), 3, 5, zero_noise, 12, 42, [0.5, 0.5], rules, sample_moves=0,
+    )
+    assert "WARNING: 1889 has no deck randomness" in capsys.readouterr().out
+
+    # No warning when sample_moves > 0, when Dirichlet noise is active, or when no round repeats.
+    tournament.run_tournament(
+        entries, torch.device("cpu"), 3, 5, zero_noise, 12, 42, [0.5, 0.5], rules, sample_moves=4,
+    )
+    assert "WARNING: 1889 has no deck randomness" not in capsys.readouterr().out
+
+    noisy = [MCTSConfig(num_simulations=1, num_players=3, dirichlet_epsilon=0.15)] * 2
+    tournament.run_tournament(
+        entries, torch.device("cpu"), 3, 5, noisy, 12, 42, [0.5, 0.5], rules, sample_moves=0,
+    )
+    assert "WARNING: 1889 has no deck randomness" not in capsys.readouterr().out
+
+    tournament.run_tournament(
+        entries, torch.device("cpu"), 3, 5, zero_noise, 6, 42, [0.5, 0.5], rules, sample_moves=0,
+    )
+    assert "WARNING: 1889 has no deck randomness" not in capsys.readouterr().out
+
+
+def test_workers_gt_1_avoids_parent_model_load_and_prints_1_indexed_epoch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg = TrainingConfig(
+        game="1889", model_path="nn/transformer-1889.py", num_players=0, min_players=3, max_players=5,
+        d_model=32, num_heads=4, num_layers=1, zero_sum_values=True, terminal_rank_tau=0.05,
+    )
+    cp_a = tmp_path / "cp_a.pt"
+    cp_b = tmp_path / "cp_b.pt"
+    save_checkpoint(cp_a, 9, create_model(cfg), {}, cfg, {}, {})
+    save_checkpoint(cp_b, 19, create_model(cfg), {}, cfg, {}, {})
+
+    monkeypatch.setattr(
+        tournament, "_load_model", lambda *a, **kw: pytest.fail("parent must not load models when workers > 1"),
+    )
+    monkeypatch.setattr(
+        tournament, "_build_players", lambda *a, **kw: pytest.fail("parent must not build evaluators when workers > 1"),
+    )
+    captured_setup: list[tuple[object, ...]] = []
+
+    def fake_play_in_workers(workers: int, tasks: list[tuple[int, tuple[int, ...], int, int]], setup: tuple[object, ...]):
+        assert workers == 2
+        captured_setup.append(setup)
+        for game_num, _seating, game_seed, _base_seed in tasks:
+            yield game_num, game_seed, [300, 200, 100], 0.01
+
+    monkeypatch.setattr(tournament, "_play_in_workers", fake_play_in_workers)
+    monkeypatch.setattr(sys, "argv", [
+        "tournament", f"{cp_a},{cp_b}", "--device", "cpu", "--workers", "2",
+        "--games-per-pair", "1", "--simulations", "2", "--terminal-rank-tau", "0.12",
+    ])
+    tournament.main()
+    out = capsys.readouterr().out
+    # 0-indexed epochs 9 and 19 display as 1-indexed epochs 10 and 20.
+    assert "transformer-1889 epoch 10" in out
+    assert "transformer-1889 epoch 20" in out
+    # --terminal-rank-tau override is forwarded to workers.
+    assert captured_setup and captured_setup[0][-1] == [0.12, 0.12]
+
+
+def test_terminal_rank_tau_cli_override_reaches_evaluator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = TrainingConfig(
+        game="1889", model_path="nn/transformer-1889.py", num_players=0, min_players=3, max_players=5,
+        d_model=32, num_heads=4, num_layers=1, zero_sum_values=True, terminal_rank_tau=0.0,
+    )
+    cp_a = tmp_path / "a.pt"
+    cp_b = tmp_path / "b.pt"
+    save_checkpoint(cp_a, 0, create_model(cfg), {}, cfg, {}, {})
+    save_checkpoint(cp_b, 1, create_model(cfg), {}, cfg, {}, {})
+
+    seen_taus: list[float] = []
+    real_build = tournament._build_players
+
+    def spy_build(*args, **kwargs):
+        players = real_build(*args, **kwargs)
+        seen_taus.extend(p.evaluator.terminal_rank_tau for p in players)
+        return players
+
+    monkeypatch.setattr(tournament, "_build_players", spy_build)
+    monkeypatch.setattr(tournament, "_play_game", lambda *a, **kw: [300, 200, 100])
+    monkeypatch.setattr(sys, "argv", [
+        "tournament", f"{cp_a},{cp_b}", "--device", "cpu", "--games-per-pair", "1",
+        "--simulations", "1", "--terminal-rank-tau", "0.15",
+    ])
+    tournament.main()
+    assert seen_taus == [0.15, 0.15]
+
+    # Negative tau is rejected cleanly.
+    monkeypatch.setattr(sys, "argv", [
+        "tournament", f"{cp_a},{cp_b}", "--device", "cpu", "--terminal-rank-tau", "-0.1",
+    ])
+    with pytest.raises(SystemExit):
+        tournament.main()
