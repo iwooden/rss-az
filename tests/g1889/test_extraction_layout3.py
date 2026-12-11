@@ -22,6 +22,7 @@ playouts at every player count and capacity from 3 to 5):
 and ``tests/g1889/test_token_data_doc_layout3.py`` pins the slot tables.
 """
 
+import concurrent.futures
 import math
 
 import numpy as np
@@ -848,3 +849,46 @@ def test_layout3_select_train_crowded_phase_transition_trims_to_limit():
         assert shared[5] == pytest.approx(0.0, abs=1e-6)        # SH_NEXT (S5): legal_rev == with_next
         assert block[7] == pytest.approx(want_gain, abs=1e-6)   # TN_GAIN
         assert shared[4] < np.float32(illegal_rev - now) / np.float32(100)
+
+
+def test_layout3_concurrent_threads_match_single_thread(samples):
+    """Concurrent 4-thread ``fill_inputs_batch`` and ``fill_inputs`` calls
+    (with GIL released) produce bit-for-bit identical output to single-thread
+    extraction across mixed capacities and decision phases."""
+    max_players = 5
+    size = get_input_size(max_players, layout_version=LAYOUT)
+    rows = [copy_of(s.state, stale=True)._array for s in samples]
+    n = len(rows)
+    assert n >= 40
+
+    expected = np.full((n, size), np.nan, np.float32)
+    fill_inputs_batch([r.copy() for r in rows], expected, max_players, layout_version=LAYOUT)
+    assert np.isfinite(expected).all()
+
+    # 4-thread concurrent fill_inputs_batch over strided shards
+    n_threads = 4
+    shards = [list(range(t, n, n_threads)) for t in range(n_threads)]
+    shard_rows = [[rows[i].copy() for i in sh] for sh in shards]
+    shard_outs = [np.full((len(sh), size), np.nan, np.float32) for sh in shards]
+
+    def run_batch(idx):
+        fill_inputs_batch(shard_rows[idx], shard_outs[idx], max_players, layout_version=LAYOUT)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=n_threads) as pool:
+        list(pool.map(run_batch, range(n_threads)))
+
+    for idx, sh in enumerate(shards):
+        np.testing.assert_array_equal(shard_outs[idx], expected[sh])
+
+    # 4-thread concurrent single-state fill_inputs (exercises thread-local scratch pairs)
+    single_outs = [np.full((len(sh), size), np.nan, np.float32) for sh in shards]
+
+    def run_single(idx):
+        for j, state_idx in enumerate(shards[idx]):
+            fill_inputs(state_of(rows[state_idx].copy()), single_outs[idx][j], max_players, layout_version=LAYOUT)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=n_threads) as pool:
+        list(pool.map(run_single, range(n_threads)))
+
+    for idx, sh in enumerate(shards):
+        np.testing.assert_array_equal(single_outs[idx], expected[sh])

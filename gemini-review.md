@@ -205,7 +205,7 @@ However, Pass 2 surfaced **major map/value blindness, a severe choice-head bottl
 
 ### Tier 2 — High-Impact CPU Extraction & GPU Forward Compute Wins
 
-- [ ] **P2-9 `[PERF]` `[1889]` Cut Layout 3 CPU extraction ~2× (`43.7 µs → ~18–22 µs/leaf`) and release the GIL**
+- [x] **P2-9 `[PERF]` `[1889]` Cut Layout 3 CPU extraction ~2× (`43.7 µs → ~18–22 µs/leaf`) and release the GIL** *(bit-exact `0.000e+00` parity across L1/L2/L3 and all 19 phases; `1.64×–1.84×` faster single-threaded on top of `P3-7` = `~2.2×–2.6×` combined, and `3.31×` 4-thread GIL-released scaling = `5.73×` vs baseline 4t)*
   * **Where:** [`g1889/token_data.pyx:966-1018, 1596-1715, 1923, 2128-2168, 2250-2275`](g1889/token_data.pyx#L1596-L1715), [`g1889/routes/solver.pyx:139-148, 619-623`](g1889/routes/solver.pyx#L139-L148)
   * **Concrete wins:**
     1. **`TRACK` candidate loop (`41%–54%` of ALL extraction CPU):** Drop `TK_OTHERS` (`-6.2 µs/leaf`), guard `map_center_bounds` (`40.9%` fewer 7-corp BFS calls), hoist `map_touch_mask` once per TRACK/TOKEN leaf (`90%+` fewer `_search_track` calls), skip `solve_routes_via` on provable dead-end plain lays, reuse `_Solver` heap workspace, and pass already-computed `_Reach` structs instead of recomputing.

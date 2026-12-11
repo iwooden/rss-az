@@ -27,50 +27,56 @@ cash and train-scale money, ¥100 for prices, values, bids, and revenues,
 ¥7000 for the bank, and counts by their natural maximum.
 
 **Layout 3** (1889/v2-design.md; token-data-1889.md, "Layout 3") is one
-packed vector a state, filled by ``fill_inputs``: rows that reuse layout 2's
-fills through slot maps, dense pair blocks, and a choice table of what each
-of the decision's actions does, applied alone on a scratch state
-(``apply_alone``). Unlike layouts 1 and 2, its fill holds the GIL. See its
-sections below.
+packed vector a state, filled by ``fill_inputs``: rows that match layout 2's
+kept slots, dense pair blocks, and a choice table of what each of the
+decision's actions does. Its prologue, entity/pair fills, and choice table
+release the GIL across batches (falling back to the GIL only for the few
+choice phases that still apply actions through the driver: AUCTION, BID,
+depot/pool SELECT_TRAIN, and BUY_TRAIN bankruptcy). See its sections below.
 """
 
 from collections import namedtuple
+import threading
 
 import numpy as np
 
 from libc.math cimport log1p
-from libc.stdint cimport int16_t, uint16_t, uint32_t
+from libc.stdint cimport int16_t, uint8_t, uint16_t, uint32_t, uint64_t
+from libc.stdlib cimport free, malloc
 from libc.string cimport memset
 
 from g1889.actions cimport (
-    ACTION_BANKRUPT, ACTION_BUY_IPO, ACTION_BUY_PRIVATE, ACTION_BUY_TOPMOST, ACTION_DR_EXCHANGE, ACTION_MF_PORT,
-    ACTION_PAR, ACTION_PASS, ACTION_PAYOUT, ACTION_PRICE_POINT, ACTION_SELECT_BID, ACTION_SELECT_PAR,
-    ACTION_SELECT_SALE, ACTION_TRADE_IN, ACTION_TRAIN_TYPE, ActionInfo, LayCandidate, can_buy_private,
-    can_exchange_dr, can_token, decode_action, emergency_need, emergency_sale_limit, enumerate_lay_candidates,
-    enumerate_legal_actions, er_candidates, get_decision_phase, in_emergency, lay_candidates, must_buy_train,
-    price_amount, sale_limit,
+    ACTION_BANKRUPT, ACTION_BUY_CORP_TRAIN, ACTION_BUY_IPO, ACTION_BUY_POOL, ACTION_BUY_POOL_TRAIN, ACTION_BUY_PRIVATE,
+    ACTION_BUY_TOPMOST, ACTION_DR_EXCHANGE, ACTION_MF_PORT, ACTION_PAR, ACTION_PASS, ACTION_PAYOUT, ACTION_PRICE_POINT,
+    ACTION_SELECT_BID, ACTION_SELECT_PAR, ACTION_SELECT_SALE, ACTION_TRADE_IN, ACTION_TRAIN_TYPE, ActionInfo,
+    LayCandidate, can_buy_private, can_exchange_dr, can_token, decode_action, emergency_need, emergency_sale_limit,
+    enumerate_lay_candidates, enumerate_legal_actions, er_candidates, get_decision_phase, in_emergency, lay_candidates,
+    must_buy_train, price_amount, sale_limit,
 )
 from g1889.constants cimport (
     ACTION_SIZE_BID, ACTION_SIZE_PAR, ACTION_SIZE_PRIVATE_PRICE, ACTION_SIZE_TRAIN_PRICE, AUCTION_BID, AUCTION_BUY,
     BUY_PRIVATE_POST_DR, BUY_PRIVATE_POST_PRIVATE, BUY_PRIVATE_PRE_DR, BUY_PRIVATE_PRE_MF, BUY_PRIVATE_PRE_PRIVATE,
-    BUY_TRAIN_CORP, BUY_TRAIN_SELL, DPHASE_AUCTION, DPHASE_BID, DPHASE_BUY_PRIVATE_POST, DPHASE_BUY_PRIVATE_PRE,
-    DPHASE_BUY_TRAIN, DPHASE_DISCARD, DPHASE_DIVIDEND, DPHASE_EMERGENCY_SELL_AMOUNT, DPHASE_ER_BONUS, DPHASE_PAR,
-    DPHASE_PORT, DPHASE_PRIVATE_PRICE, DPHASE_SELECT_TRAIN, DPHASE_SELL_AMOUNT, DPHASE_STOCK, DPHASE_TILE,
-    DPHASE_TOKEN, DPHASE_TRACK, DPHASE_TRAIN_PRICE, ER_BONUS_CANDIDATE, MAX_ACTION_SIZE, MAX_SALE_SHARES,
-    NUM_DECISION_PHASES, OWNER_CLOSED, OWNER_CORP, OWNER_NOT_IN_PLAY, OWNER_PLAYER, OWNER_UNSOLD, PHASE_ACTION_SIZE,
-    PORT_LAY, ROUND_AUCTION, ROUND_GAME_OVER, ROUND_OPERATING, ROUND_STOCK, SHARES_PER_CORP, STEP_BUY_PRIVATE_POST,
-    STEP_BUY_PRIVATE_PRE, STOCK_DR, STOCK_IPO, STOCK_MF, STOCK_PAR, STOCK_POOL, STOCK_SELL, TOKEN_HEX, TRACK_HEX,
-    TRACK_PASS, TRAIN_SOURCE_CORP, UNIFIED_ACTION_DIM,
+    BUY_TRAIN_BANKRUPT, BUY_TRAIN_CORP, BUY_TRAIN_SELL, DPHASE_AUCTION, DPHASE_BID, DPHASE_BUY_PRIVATE_POST,
+    DPHASE_BUY_PRIVATE_PRE, DPHASE_BUY_TRAIN, DPHASE_DISCARD, DPHASE_DIVIDEND, DPHASE_EMERGENCY_SELL_AMOUNT,
+    DPHASE_ER_BONUS, DPHASE_PAR, DPHASE_PORT, DPHASE_PRIVATE_PRICE, DPHASE_SELECT_TRAIN, DPHASE_SELL_AMOUNT,
+    DPHASE_STOCK, DPHASE_TILE, DPHASE_TOKEN, DPHASE_TRACK, DPHASE_TRAIN_PRICE, ER_BONUS_CANDIDATE, MAX_ACTION_SIZE,
+    MAX_SALE_SHARES, NUM_DECISION_PHASES, OWNER_CLOSED, OWNER_CORP, OWNER_NOT_IN_PLAY, OWNER_PLAYER, OWNER_UNSOLD,
+    PHASE_ACTION_SIZE, PORT_LAY, ROUND_AUCTION, ROUND_GAME_OVER, ROUND_OPERATING, ROUND_STOCK, SHARES_PER_CORP,
+    STEP_BUY_PRIVATE_POST, STEP_BUY_PRIVATE_PRE, STEP_SELECT_TRAIN, STOCK_DR, STOCK_IPO, STOCK_MF, STOCK_PAR,
+    STOCK_POOL, STOCK_SELL, TOKEN_HEX, TRACK_HEX, TRACK_PASS, TRAIN_SOURCE_CORP, TRAIN_SOURCE_DEPOT, TRAIN_SOURCE_POOL,
+    UNIFIED_ACTION_DIM,
 )
 from g1889.data.tables cimport (
     CERT_LIMIT, CORP_HOME, DR_EXCHANGE_CORP, D_TRAIN, ENDPOINT_PAIRS, ER_HEX, FLOAT_PERCENT, HEX_BLOCKER,
-    HEX_EXIT_MASK, HEX_HOME_CORP, HEX_NEIGHBOR, HEX_RC, LABEL_NONE, MARKET_PRICE, MAX_CITY_SLOTS, MAX_CORP_TOKENS,
-    MAX_LAY_CANDIDATES, MAX_PLAYERS, NUM_CORPS, NUM_GAME_PHASES, NUM_HEXES, NUM_PAIRS, NUM_PAR_PRICES, NUM_PORT_LAYS, NUM_PRIVATES,
-    NUM_RCS, NUM_SIDES, NUM_SUPPLY_TILES, NUM_TILES, NUM_TOKEN_HEXES, NUM_TRACK_HEXES, NUM_TRAIN_TYPES, PAR_PRICE,
-    PHASE_ON_TRAIN, PHASE_ORS, PHASE_TILE_COLORS, PHASE_TRAIN_LIMIT, PORT_LAY_HEX, PORT_LAY_ROT, PORT_TILE, PRIVATE_DR,
-    PRIVATE_MF, PRIVATE_VALUE, RC_HEX, RC_NONE, TERRAIN_MOUNTAIN, TERRAIN_WATER, TILE_BLOCKS_LAY, TILE_COLOR,
-    TILE_COST, TILE_COUNT, TILE_EXITS, TILE_LABEL, TILE_MASK, TILE_RC, TILE_REVENUE, TILE_SLOTS, TILE_TERRAIN,
-    TOKEN_HEXES, TRACK_HEXES, TRAIN_PRICE, TRAIN_RUSTS_ON, UPG_ROT, UPG_START, UPG_TILE,
+    HEX_EXIT_MASK, HEX_HOME_CORP, HEX_NEIGHBOR, HEX_RC, HEX_TRACK_SLOT, LABEL_NONE, MARKET_NO_CERT_LIMIT,
+    MARKET_PRICE, MARKET_TYPE, MARKET_UNLIMITED, MAX_CITY_SLOTS, MAX_CORP_TOKENS, MAX_LAY_CANDIDATES, MAX_PLAYERS,
+    NUM_CORPS, NUM_GAME_PHASES, NUM_HEXES, NUM_PAIRS, NUM_PAR_PRICES, NUM_PORT_LAYS, NUM_PRIVATES, NUM_RCS, NUM_SIDES,
+    NUM_SUPPLY_TILES, NUM_TILES, NUM_TOKEN_HEXES, NUM_TRACK_HEXES, NUM_TRAIN_TYPES, PAIR_A, PAIR_B, PAR_COL, PAR_PRICE,
+    PAR_ROW, PHASE_ON_TRAIN, PHASE_ORS, PHASE_TILE_COLORS, PHASE_TRAIN_LIMIT, PORT_LAY_HEX, PORT_LAY_ROT, PORT_TILE,
+    PRIVATE_DR, PRIVATE_MF, PRIVATE_VALUE, RC_HEX, RC_NONE, TERRAIN_MOUNTAIN, TERRAIN_WATER, TILE_BLOCKS_LAY,
+    TILE_COLOR, TILE_COST, TILE_COUNT, TILE_EXITS, TILE_LABEL, TILE_MASK, TILE_PATH_COUNT, TILE_PATHS, TILE_RC,
+    TILE_REVENUE, TILE_SLOTS, TILE_TERRAIN, TOKEN_HEXES, TRACK_HEXES, TRAIN_PRICE, TRAIN_RUSTS_ON, UPG_ROT, UPG_START,
+    UPG_TILE,
 )
 from g1889.entities.bank cimport bank_broken, bank_cash
 from g1889.entities.corp cimport (
@@ -81,11 +87,11 @@ from g1889.entities.graph cimport GRAPH_NODE, GRAPH_SIDES, graph_refresh, graph_
 from g1889.entities.hexmap cimport (
     hex_paths, hex_rotation, hex_tile, hex_tokens, map_blocked_for, map_free_slots, map_has_slot_for,
     map_center_bounds, map_lay_cost, map_put_tile, map_put_token, map_revenue, map_token_count, map_touch_mask,
-    supply_count,
+    map_touch_masks, supply_count,
 )
 from g1889.entities.market cimport (
-    MOVE_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, market_col, market_moved, market_precedes, market_price, market_row,
-    market_sort_by_price, market_type,
+    MOVE_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, market_col, market_counts_for_limit, market_moved, market_precedes,
+    market_price, market_row, market_sort_by_price, market_type,
 )
 from g1889.entities.phase cimport game_phase, next_rust_phase, phase_on_train_bought
 from g1889.entities.player cimport (
@@ -801,7 +807,7 @@ cdef void _fill_corp(GameState state, float* row, int c, const _Context* x) noex
     row[C_PRIVATES] = owned / 3.0
 
 
-cdef void _fill_private(GameState state, float* row, int p, const _Context* x) noexcept nogil:
+cdef void _fill_private(GameState state, float* row, int p, const _Context* x, bint for_layout3=False) noexcept nogil:
     """Hidden while not in play; the price and the auction's slots only while unsold."""
     cdef int owner = private_owner(state, p)
     cdef int h
@@ -831,9 +837,10 @@ cdef void _fill_private(GameState state, float* row, int p, const _Context* x) n
         if HEX_BLOCKER[h] == p:
             row[P_BLOCKING] = private_blocks_hex(state, h)
     row[P_PORT_USED] = (private_flags(state, p) & <int>MF_PORT_USED) != 0
-    if x.corp >= 0:
-        row[P_BUYABLE] = can_buy_private(state, x.corp, p)
-    row[P_EXCHANGE] = p == <int>PRIVATE_DR and x.actor >= 0 and can_exchange_dr(state, x.actor)
+    if not for_layout3:
+        if x.corp >= 0:
+            row[P_BUYABLE] = can_buy_private(state, x.corp, p)
+        row[P_EXCHANGE] = p == <int>PRIVATE_DR and x.actor >= 0 and can_exchange_dr(state, x.actor)
 
 
 cdef int _rust_phase(int train_type) noexcept nogil:
@@ -877,17 +884,39 @@ cdef void _fill_tile_block(float* block, int tile, int rotation, int revenue) no
         block[TB_LABEL + TILE_LABEL[tile] - 1] = 1
 
 
+cdef inline void _fill_hex_dangling_and_upgrades(GameState state, float* dst, int h, int tile, int rotation,
+                                                 int game_phase) noexcept nogil:
+    """HEX 86-93 (dangling exits by side, and upgrade targets now / any phase) into dst[0..7]."""
+    cdef int k = tile * <int>NUM_SIDES + rotation
+    cdef int colors = PHASE_TILE_COLORS[game_phase]
+    cdef uint32_t paths = TILE_MASK[tile][rotation]
+    cdef int upgrades = 0, upgrades_any_phase = 0
+    cdef int s, i, target
+    # Track at an open side, and none facing back from the hex across.
+    for s in range(<int>NUM_SIDES):
+        dst[s] = ((paths & ENDPOINT_PAIRS[s]) != 0 and HEX_EXIT_MASK[h] >> s & 1
+                  and not (hex_paths(state, HEX_NEIGHBOR[h][s])
+                           & ENDPOINT_PAIRS[(s + 3) % <int>NUM_SIDES]))
+    # The upgrade table's targets in supply whose exits stay on open sides,
+    # as _lay_scan filters them before connectivity, cost, and the track rule.
+    for i in range(UPG_START[k], UPG_START[k + 1]):
+        target = UPG_TILE[i]
+        if (TILE_BLOCKS_LAY[target] or supply_count(state, target) <= 0
+                or TILE_EXITS[target][UPG_ROT[i]] & ~HEX_EXIT_MASK[h]):
+            continue
+        upgrades_any_phase += 1
+        upgrades += colors >> TILE_COLOR[target] & 1
+    dst[6] = upgrades / <float>MAX_LAY_CANDIDATES
+    dst[7] = upgrades_any_phase / <float>MAX_LAY_CANDIDATES
+
+
 cdef void _fill_hex(GameState state, float* row, int h, const _Context* x) noexcept nogil:
     cdef int tile = hex_tile(state, h)
     cdef int rotation = hex_rotation(state, h)
-    cdef int k = tile * <int>NUM_SIDES + rotation
     cdef int home = HEX_HOME_CORP[h]
     cdef int terrain = TILE_TERRAIN[<int>NUM_SUPPLY_TILES + h]
-    cdef int colors = PHASE_TILE_COLORS[x.game_phase]
-    cdef uint32_t paths = hex_paths(state, h)
     cdef LayCandidate candidates[15]  # MAX_LAY_CANDIDATES
-    cdef int upgrades = 0, upgrades_any_phase = 0
-    cdef int s, i, target, entry
+    cdef int s, entry
     row[0] = 1
     row[H_SELECTED] = (x.phase == DPHASE_TILE and turn_pending_hex(state) == h
                        or x.phase == DPHASE_ER_BONUS and h == <int>ER_HEX)
@@ -900,22 +929,7 @@ cdef void _fill_hex(GameState state, float* row, int h, const _Context* x) noexc
     row[H_RESERVED] = home >= 0 and not (hex_tokens(state, h) >> home & 1)
     row[H_COST] = TILE_COST[tile] / PRICE_DIV
     row[H_BLOCKED] = private_blocks_hex(state, h)
-    # Track at an open side, and none facing back from the hex across.
-    for s in range(<int>NUM_SIDES):
-        row[H_DANGLING + s] = ((paths & ENDPOINT_PAIRS[s]) != 0 and HEX_EXIT_MASK[h] >> s & 1
-                               and not (hex_paths(state, HEX_NEIGHBOR[h][s])
-                                        & ENDPOINT_PAIRS[(s + 3) % <int>NUM_SIDES]))
-    # The upgrade table's targets in supply whose exits stay on open sides,
-    # as _lay_scan filters them before connectivity, cost, and the track rule.
-    for i in range(UPG_START[k], UPG_START[k + 1]):
-        target = UPG_TILE[i]
-        if (TILE_BLOCKS_LAY[target] or supply_count(state, target) <= 0
-                or TILE_EXITS[target][UPG_ROT[i]] & ~HEX_EXIT_MASK[h]):
-            continue
-        upgrades_any_phase += 1
-        upgrades += colors >> TILE_COLOR[target] & 1
-    row[H_UPGRADES] = upgrades / <float>MAX_LAY_CANDIDATES
-    row[H_UPGRADES_ANY_PHASE] = upgrades_any_phase / <float>MAX_LAY_CANDIDATES
+    _fill_hex_dangling_and_upgrades(state, row + <int>H_DANGLING, h, tile, rotation, x.game_phase)
     if x.corp >= 0:
         entry = graph_entry(state, x.corp, h)
         for s in range(<int>NUM_SIDES):
@@ -934,7 +948,14 @@ cdef struct _LayBase:
     int corp                        # the decision corp, ER's buyer at ER_BONUS
     int game_phase
     int touch                       # map_touch_mask: one search serves every candidate's copy
+    int old_tile
+    int old_revenue
+    int tokens_count
+    uint8_t other_mask              # other corps whose walks enter the hex
+    uint8_t corp_sides              # b.corp's reached sides at hex
+    bint plain                      # HEX_RC[hex] < 0
     uint32_t old_paths
+    uint32_t live_pairs             # plain hex only: pairs whose both endpoints face track across
     int route                       # the corp's route max now,
     int with_next                   # and with the next train (its route max now without room)
     int next_type
@@ -956,24 +977,48 @@ cdef struct _LayOutcome:
 
 
 cdef void _lay_base(GameState state, const _Context* x, int hex, int corp, bint next_train, const _Reach* reaches,
-                    _LayBase* b) noexcept nogil:
+                    int touch, _LayBase* b) noexcept nogil:
     """Lays on ``hex`` by ``corp``, measured with the next train if
     ``next_train`` (layouts 2 and 3). ``reaches`` holds every corp's reach
-    now, or is NULL to compute those the lays need."""
-    cdef int c
+    now, or is NULL to compute those the lays need. ``touch`` is
+    ``map_touch_mask(state, hex)`` when already computed, or -1."""
+    cdef int c, s, across
+    cdef int facing_sides = 0
+    cdef uint32_t seen = 0, live = 0
     b.hex = hex
     b.corp = corp
     b.game_phase = x.game_phase
-    b.touch = map_touch_mask(state, hex)
+    b.touch = touch if touch >= 0 else map_touch_mask(state, hex)
+    b.old_tile = hex_tile(state, hex)
+    b.old_revenue = map_revenue(state, hex, x.game_phase, False)
+    b.tokens_count = map_token_count(state, hex)
     b.old_paths = hex_paths(state, hex)
+    b.plain = HEX_RC[hex] < 0
+    b.live_pairs = 0
+    if b.plain:
+        for s in range(<int>NUM_SIDES):
+            if HEX_EXIT_MASK[hex] >> s & 1:
+                across = HEX_NEIGHBOR[hex][s]
+                if hex_paths(state, across) & ENDPOINT_PAIRS[(s + 3) % <int>NUM_SIDES]:
+                    facing_sides |= 1 << s
+        for s in range(<int>NUM_SIDES):
+            if facing_sides >> s & 1:
+                live |= seen & ENDPOINT_PAIRS[s]
+                seen |= ENDPOINT_PAIRS[s]
+        b.live_pairs = live
+    b.corp_sides = <uint8_t>(graph_entry(state, corp, hex) & <int>GRAPH_SIDES)
     b.next_type = x.next_type
     b.room = next_train and x.next_type >= 0 and corp_train_total(state, corp) < x.limit
     b.starts = b.room and _starts_phase(x.game_phase, x.next_type)
     b.route = _corp_field(state, corp, CORP_FIELDS.route_cache)
     b.with_next = _corp_field(state, corp, CORP_FIELDS.route_with_next) if b.room else b.route
+    b.other_mask = 0
     for c in range(<int>NUM_CORPS):
-        if c == corp or graph_entry(state, c, hex):
+        if c == corp:
             b.before[c] = reaches[c] if reaches != NULL else _reach(state, c, x.game_phase)
+        elif graph_entry(state, c, hex):
+            b.before[c] = reaches[c] if reaches != NULL else _reach(state, c, x.game_phase)
+            b.other_mask |= <uint8_t>(1 << c)
 
 
 cdef void _lay_outcome(GameState state, GameState scratch, const _LayBase* b, int tile, int rotation, bint others,
@@ -987,32 +1032,84 @@ cdef void _lay_outcome(GameState state, GameState scratch, const _LayBase* b, in
     then tried last on the laid state."""
     cdef _Reach after
     cdef int bounds[7]              # NUM_CORPS
-    cdef int c
+    cdef uint32_t new_paths = TILE_MASK[tile][rotation]
+    cdef uint32_t added = new_paths & ~b.old_paths
+    cdef bint dead_end = b.plain and (added & b.live_pairs) == 0
+    cdef bint same_conn = (new_paths == b.old_paths
+                           and (TILE_SLOTS[tile] == TILE_SLOTS[b.old_tile]
+                                or b.tokens_count < TILE_SLOTS[b.old_tile]))
+    cdef int c, k, pair, sa, sb, s_out, across
+    cdef uint64_t new_hex_mask
+    # Fast path: empty plain hex with a dead-end lay (no path connects two
+    # neighbor sides with track). No walk can pass through the hex, so routes
+    # and reached centers are unchanged for every corp.
+    if dead_end and b.old_paths == 0:
+        o.revenue = 0
+        o.copies = supply_count(state, tile) - (tile != b.old_tile)
+        o.centers = 0
+        o.reach_revenue = 0
+        o.route_after = b.route
+        o.next_after = b.with_next
+        o.route_available = _corp_field(state, b.corp, CORP_FIELDS.route_available) != 0
+        o.grown = 0
+        o.gained = 0
+        o.hexes = 0
+        new_hex_mask = 0
+        for k in range(TILE_PATH_COUNT[tile]):
+            pair = TILE_PATHS[tile][rotation][k]
+            sa = PAIR_A[pair]
+            sb = PAIR_B[pair]
+            if b.corp_sides >> sa & 1:
+                s_out = sb
+            elif b.corp_sides >> sb & 1:
+                s_out = sa
+            else:
+                continue
+            if HEX_EXIT_MASK[b.hex] >> s_out & 1:
+                across = HEX_NEIGHBOR[b.hex][s_out]
+                if not (graph_entry(state, b.corp, across) & <int>GRAPH_SIDES) and not (new_hex_mask >> across & 1):
+                    new_hex_mask |= (<uint64_t>1) << across
+                    o.hexes += 1
+        return
     copy_row(scratch, state)
     map_put_tile(scratch, b.hex, tile, rotation, b.touch)
     o.revenue = map_revenue(scratch, b.hex, b.game_phase, False)
     o.copies = supply_count(scratch, tile)
     o.grown = o.gained = 0
-    if others:
-        map_center_bounds(scratch, bounds)
-    for c in range(<int>NUM_CORPS):
-        if c != b.corp and (not others or not graph_entry(state, c, b.hex) or bounds[c] <= b.before[c].centers):
-            continue
-        graph_refresh(scratch, c)
-        after = _reach(scratch, c, b.game_phase)
-        if c == b.corp:
-            o.hexes = after.hexes - b.before[c].hexes
-            o.centers = after.centers - b.before[c].centers
-            o.reach_revenue = after.revenue - b.before[c].revenue
-            # A lay only adds routes, and those pass its hex: search them alone.
-            if b.room and not b.starts:
-                o.route_after = solve_routes_via(scratch, c, b.hex, b.route, b.next_type, b.with_next, &o.next_after)
-            else:
-                o.route_after = o.next_after = solve_routes_via(scratch, c, b.hex, b.route, -1, 0, NULL)
-            o.route_available = graph_route_available(scratch, c)
-        elif after.centers > b.before[c].centers:
-            o.grown += 1
-            o.gained += after.centers - b.before[c].centers
+    if same_conn:
+        # Value-only upgrade with unchanged paths (and identical TILE_PATHS
+        # order, asserted below) and unchanged city blocking: connectivity
+        # is unchanged for every corp.
+        o.hexes = 0
+        o.centers = 0
+        o.reach_revenue = (o.revenue - b.old_revenue) if (graph_entry(state, b.corp, b.hex) & <int>GRAPH_NODE) else 0
+        o.route_available = _corp_field(state, b.corp, CORP_FIELDS.route_available) != 0
+    else:
+        graph_refresh(scratch, b.corp)
+        after = _reach(scratch, b.corp, b.game_phase)
+        o.hexes = after.hexes - b.before[b.corp].hexes
+        o.centers = after.centers - b.before[b.corp].centers
+        o.reach_revenue = after.revenue - b.before[b.corp].revenue
+        o.route_available = graph_route_available(scratch, b.corp)
+        if others and b.other_mask:
+            map_center_bounds(scratch, bounds)
+            for c in range(<int>NUM_CORPS):
+                if not (b.other_mask >> c & 1) or bounds[c] <= b.before[c].centers:
+                    continue
+                graph_refresh(scratch, c)
+                after = _reach(scratch, c, b.game_phase)
+                if after.centers > b.before[c].centers:
+                    o.grown += 1
+                    o.gained += after.centers - b.before[c].centers
+    if dead_end:
+        o.route_after = b.route
+        o.next_after = b.with_next
+        return
+    # A lay only adds routes, and those pass its hex: search them alone.
+    if b.room and not b.starts:
+        o.route_after = solve_routes_via(scratch, b.corp, b.hex, b.route, b.next_type, b.with_next, &o.next_after)
+    else:
+        o.route_after = o.next_after = solve_routes_via(scratch, b.corp, b.hex, b.route, -1, 0, NULL)
     if b.starts:  # last: the purchase starts a phase on the scratch state
         trains_set_count(scratch, b.corp, b.next_type, corp_train_count(scratch, b.corp, b.next_type) + 1)
         phase_on_train_bought(scratch, b.next_type)
@@ -1038,7 +1135,7 @@ cdef void _fill_candidates(GameState state, GameState scratch, float[:, ::1] buf
     cdef float* row
     if count == 0:
         return
-    _lay_base(state, x, hex, x.corp, layout == 2, NULL, &base)
+    _lay_base(state, x, hex, x.corp, layout == 2, NULL, -1, &base)
     cost = 0 if x.phase == DPHASE_ER_BONUS else map_lay_cost(state, hex, x.corp) / PRICE_DIV
     for k in range(count):
         tile = candidates[k].tile
@@ -1297,7 +1394,8 @@ cdef void _fill_dividend2(GameState state, float* row, const _Context* x) noexce
     row[DV2_AFTER_RUST] = _corp_field(state, c, CORP_FIELDS.route_after_rust) / PRICE_DIV
 
 
-cdef void _fill_corp2(GameState state, float* row, int c, const _Context* x) noexcept nogil:
+cdef void _fill_corp2(GameState state, float* row, int c, const _Context* x, bint for_layout3=False,
+                     _Reach* out_reach=NULL) noexcept nogil:
     """Slots 7-19, 58-60, and 74 only while parred. Slots 1-37 are layout 1's
     (``_fill_corp``), but the sale prices are filled at every decision."""
     cdef _Reach reach = _reach(state, c, x.game_phase)
@@ -1307,6 +1405,8 @@ cdef void _fill_corp2(GameState state, float* row, int c, const _Context* x) noe
     cdef int held = corp_train_total(state, c)
     cdef int owned = 0, rusting = 0, rusting_next = 0
     cdef int i, market_r, market_c, to_float, cost
+    if out_reach != NULL:
+        out_reach[0] = reach
     row[0] = 1
     row[C_SELECTED] = c == x.corp
     if x.phase == DPHASE_SELECT_TRAIN or x.phase == DPHASE_TRAIN_PRICE:
@@ -1322,10 +1422,11 @@ cdef void _fill_corp2(GameState state, float* row, int c, const _Context* x) noe
         row[C_ROW] = market_row(state, c) / 10.0
         row[C_COL] = market_col(state, c) / 14.0
         row[C_ZONE + market_type(state, c)] = 1
-        market_r, market_c = market_row(state, c), market_col(state, c)
-        for i in range(<int>MAX_SALE_SHARES):  # a row down per share sold; the bottom repeats
-            market_moved(market_r, market_c, MOVE_DOWN, 1, &market_r, &market_c)
-            row[C_SALE_PRICES + i] = MARKET_PRICE[market_r][market_c] / PRICE_DIV
+        if not for_layout3:
+            market_r, market_c = market_row(state, c), market_col(state, c)
+            for i in range(<int>MAX_SALE_SHARES):  # a row down per share sold; the bottom repeats
+                market_moved(market_r, market_c, MOVE_DOWN, 1, &market_r, &market_c)
+                row[C_SALE_PRICES + i] = MARKET_PRICE[market_r][market_c] / PRICE_DIV
         row[C2_PAYOUT_PRICE] = _moved_price(state, c, MOVE_RIGHT) / PRICE_DIV
         row[C2_WITHHOLD_PRICE] = _moved_price(state, c, MOVE_LEFT) / PRICE_DIV
         row[C2_SOLD_OUT_PRICE] = _moved_price(state, c, MOVE_UP) / PRICE_DIV
@@ -1356,10 +1457,11 @@ cdef void _fill_corp2(GameState state, float* row, int c, const _Context* x) noe
     row[C2_SLOTS] = reach.slots / 15.0
     if x.actor >= 0:
         row[C2_ACTOR_SOLD] = player_sold_mask(state, x.actor) >> c & 1
-        if x.game_round == ROUND_STOCK:
+        if not for_layout3 and x.game_round == ROUND_STOCK:
             row[C2_SALE_LIMIT] = sale_limit(state, x.actor, c) / <float>MAX_SALE_SHARES
     if x.emergency:
-        row[C2_EMERGENCY_SALE] = emergency_sale_limit(state, x.corp, c, x.need) / <float>MAX_SALE_SHARES
+        if not for_layout3:
+            row[C2_EMERGENCY_SALE] = emergency_sale_limit(state, x.corp, c, x.need) / <float>MAX_SALE_SHARES
         if c == x.corp:
             row[C2_EMERGENCY_NEED] = x.need / MONEY_DIV
     row[C2_TURN_SOLD] = turn_sr_sold_mask(state) >> c & 1
@@ -1455,10 +1557,11 @@ cdef void _fill_corp_sale(GameState state, GameState scratch, float* row, int bu
     row[T2_SELLER_DELTA] = _route_delta(scratch, state, seller)
 
 
-cdef void _fill_player2(GameState state, float* row, int i, const _Context* x) noexcept nogil:
+cdef void _fill_player2(GameState state, float* row, int i, const _Context* x, bint for_layout3=False) noexcept nogil:
     """Slots 1-10 are layout 1's (``_fill_player``)."""
     cdef int n = x.num_players
     cdef int cash = player_cash(state, i)
+    cdef int value = player_value(state, i)
     cdef int presidencies = 0, privates = 0, income = 0
     cdef int c, p
     row[0] = 1
@@ -1467,16 +1570,17 @@ cdef void _fill_player2(GameState state, float* row, int i, const _Context* x) n
         row[PL_SEAT + (i - x.actor + n) % n] = 1
     row[PL_PRIORITY] = i == _global(state, GLOBALS.priority_player)
     row[PL_CASH] = cash / MONEY_DIV
-    row[PL_VALUE] = player_value(state, i) / MONEY_DIV
+    row[PL_VALUE] = value / MONEY_DIV
     row[PL_CERTS_OF_LIMIT] = player_cert_count(state, i) / <float>CERT_LIMIT[n]
     for c in range(<int>NUM_CORPS):
-        row[PL2_SHARES + c] = player_shares(state, i, c) / <float>SHARES_PER_CORP
-        row[PL2_SOLD + c] = player_sold_mask(state, i) >> c & 1
+        if not for_layout3:
+            row[PL2_SHARES + c] = player_shares(state, i, c) / <float>SHARES_PER_CORP
+            row[PL2_SOLD + c] = player_sold_mask(state, i) >> c & 1
         presidencies += corp_president(state, c) == i
         if corp_floated(state, c):
             income += _payout(player_shares(state, i, c), _corp_field(state, c, CORP_FIELDS.route_cache))
     for p in range(<int>NUM_PRIVATES):
-        if p:
+        if not for_layout3 and p:
             row[PL2_BIDS + p - 1] = player_bid(state, i, p) / PRICE_DIV
         if private_owner(state, p) == <int>OWNER_PLAYER + i:
             privates += 1
@@ -1491,7 +1595,7 @@ cdef void _fill_player2(GameState state, float* row, int i, const _Context* x) n
                         and i == _global(state, GLOBALS.auction_turn))
     row[PL2_INCOME] = income / MONEY_DIV
     row[PL2_LOG_CASH] = _log_yen(cash)
-    row[PL2_LOG_VALUE] = _log_yen(player_value(state, i))
+    row[PL2_LOG_VALUE] = _log_yen(value)
 
 
 # =============================================================================
@@ -1568,21 +1672,26 @@ cdef inline void _copy_slots(float* row, const float* source, const int* slots, 
         row[i] = source[slots[i]]
 
 
-# Layout 3's two scratch states by capacity, made on first use: one for the
-# applied action and the lays, one for the solves on it. The fill holds the
-# GIL throughout, so nothing else uses them meanwhile.
-cdef list _SCRATCH3 = [None] * (<int>MAX_PLAYERS + 1)  # indexed by state.max_players, up to MAX_PLAYERS
+# Thread-local scratch state pairs by capacity for single-state ``fill_inputs``
+# calls (``fill_inputs_batch`` allocates one local pair per batch): one for the
+# applied action and the lays, one for the solves on it.
+_SCRATCH3_TLS = threading.local()
 # Timing only (``_set_profile3``): parts of the choice table to skip.
 cdef int _PROFILE3 = 0
 
 
-cdef GameState _scratch3(GameState state, int which):
-    cdef object pair = _SCRATCH3[state.max_players]
+cdef tuple _scratch3_pair(GameState state):
+    cdef list by_cap = getattr(_SCRATCH3_TLS, 'by_cap', None)
+    cdef object pair
+    if by_cap is None:
+        by_cap = [None] * (<int>MAX_PLAYERS + 1)
+        _SCRATCH3_TLS.by_cap = by_cap
+    pair = by_cap[state.max_players]
     if pair is None:
         pair = (GameState.from_array(state._array, turn_num_players(state), state.max_players),
                 GameState.from_array(state._array, turn_num_players(state), state.max_players))
-        _SCRATCH3[state.max_players] = pair
-    return <GameState>pair[which]
+        by_cap[state.max_players] = pair
+    return <tuple>pair
 
 
 def _set_profile3(int skip):
@@ -1595,20 +1704,25 @@ def _set_profile3(int skip):
     _PROFILE3 = skip
 
 
-cdef int _fill_inputs3(GameState state, float* out, int num_players, int max_players) except -1:
-    """Layout 3's packed vector: the parts, then the choice table. Holds the GIL."""
-    cdef GameState a = _scratch3(state, 0)
-    cdef GameState b = _scratch3(state, 1)
+cdef int _fill_inputs3(GameState state, GameState a, GameState b, float* out, int num_players,
+                       int max_players) except -1:
+    """Layout 3's packed vector: the parts and nogil choices in one nogil block,
+    falling back to the GIL only for phases that still call ``apply_alone``."""
     cdef _Context x
-    _fill_parts3(state, a, out, num_players, max_players, &x)
-    return _fill_choices3(state, a, b, out + <int>IN3_CHOICES, &x, _PROFILE3)
+    cdef _Reach reaches[7]          # NUM_CORPS
+    cdef int handled
+    with nogil:
+        _fill_parts3(state, a, out, num_players, max_players, &x, reaches)
+        handled = _fill_choices3_nogil(state, a, b, out + <int>IN3_CHOICES, &x, reaches, _PROFILE3)
+    if not handled:
+        return _fill_choices3_gil(state, a, b, out + <int>IN3_CHOICES, &x, _PROFILE3)
+    return 0
 
 
 cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_players, int max_players,
-                       _Context* x) noexcept nogil:
-    """Layout 3's prologue (layout 2's), the context ``x``, and every part
-    but the choice table, which is left zero."""
-    cdef _Context plain
+                       _Context* x, _Reach* reaches) noexcept nogil:
+    """Layout 3's prologue (layout 2's), the context ``x``, each corp's reach
+    in ``reaches``, and every part but the choice table, which is left zero."""
     cdef float source[109]          # TOKEN_DIM_2: one layout 2 row
     cdef int c, p, r, i
     _prologue2(state, scratch)
@@ -1623,25 +1737,22 @@ cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_p
     _fill_global3(state, out + <int>IN3_GLOBAL, x)
     for c in range(<int>NUM_CORPS):
         memset(source, 0, sizeof(source))
-        _fill_corp2(state, source, c, x)
+        _fill_corp2(state, source, c, x, True, &reaches[c])
         _copy_slots(out + <int>IN3_CORP + c * <int>TW3_CORP, source, CORP3_FROM2, <int>C3_KEPT)
     for p in range(<int>NUM_PRIVATES):
         if private_owner(state, p) == <int>OWNER_CLOSED:
             continue                # hidden, as a private out of play is (_fill_private)
         memset(source, 0, sizeof(source))
-        _fill_private(state, source, p, x)
+        _fill_private(state, source, p, x, True)
         if p != <int>PRIVATE_MF:    # the port tile is MF's, as in layout 2
             source[P_PORT_USED] = 0
         _copy_slots(out + <int>IN3_PRIVATE + p * <int>TW3_PRIVATE, source, PRIVATE3_FROM2, <int>TW3_PRIVATE)
-    plain = x[0]
-    plain.corp = -1                 # CENTER rows hold nothing of the decision corp's: no HEX 94-102
     for r in range(<int>NUM_RCS):
-        memset(source, 0, sizeof(source))
-        _fill_center3(state, out + <int>IN3_CENTER + r * <int>TW3_CENTER, source, r, &plain)
+        _fill_center3(state, out + <int>IN3_CENTER + r * <int>TW3_CENTER, r, x)
     _fill_pairs3(state, out, num_players, max_players)
     for i in range(num_players):
         memset(source, 0, sizeof(source))
-        _fill_player2(state, source, i, x)
+        _fill_player2(state, source, i, x, True)
         _copy_slots(out + <int>IN3_PLAYERS + i * <int>TW3_PLAYER, source, PLAYER3_FROM2, <int>TW3_PLAYER)
 
 
@@ -1649,46 +1760,60 @@ cdef void _fill_global3(GameState state, float* row, const _Context* x) noexcept
     """Layout 2's GLOBAL (slots 1-89), then each train type's TRAIN 3, 5-9,
     and 14, PRICE 22 and 23 at the decisions with a PRICE row, and
     DIVIDEND 1."""
-    cdef float source[24]           # TW_PRICE; a TRAIN row's 15 fit
     cdef float* block
-    cdef int t
+    cdef int t, rusts
+    cdef int depot_types = trains_depot_types(state)
+    cdef int cheapest = x.next_type
     _fill_global2(state, row, x)
     for t in range(<int>NUM_TRAIN_TYPES):
-        memset(source, 0, sizeof(source))
-        _fill_train(state, source, t, x)
         block = row + <int>G3_TRAINS + <int>G3_TRAIN_SLOTS * t
-        block[T3_DEPOT] = source[T_DEPOT]
-        block[T3_POOL] = source[T_POOL]
-        block[T3_DEPOT_SELLS] = source[T_DEPOT_SELLS]
-        block[T3_CHEAPEST] = source[T_CHEAPEST]
-        block[T3_RUSTED] = source[T_RUSTED]
-        block[T3_RUSTS_NEXT] = source[T_RUSTS_NEXT]
+        rusts = _rust_phase(t)
+        block[T3_DEPOT] = max(depot_count(state, t), 0) / 6.0
+        block[T3_POOL] = pool_count(state, t) / 4.0
+        block[T3_DEPOT_SELLS] = depot_types >> t & 1
+        block[T3_CHEAPEST] = cheapest == t
+        block[T3_RUSTED] = 0 <= rusts <= x.game_phase
+        block[T3_RUSTS_NEXT] = rusts == x.game_phase + 1
         block[T3_STARTS_PHASE] = _starts_phase(x.game_phase, t)
-    if (x.phase == DPHASE_BID or x.phase == DPHASE_PAR or x.phase == DPHASE_TRAIN_PRICE
-            or x.phase == DPHASE_PRIVATE_PRICE):
-        memset(source, 0, sizeof(source))
-        _fill_price(state, source, x)
-        row[G3_REFERENCE] = source[PR_REFERENCE]
-        row[G3_FUNDS] = source[PR_FUNDS]
+    if x.phase == DPHASE_BID:
+        row[G3_REFERENCE] = PRIVATE_VALUE[_bid_private(state)] / MONEY_DIV
+        row[G3_FUNDS] = player_available(state, x.actor, _bid_private(state)) / MONEY_DIV
+    elif x.phase == DPHASE_PAR:
+        row[G3_FUNDS] = player_cash(state, x.actor) / MONEY_DIV
+    elif x.phase == DPHASE_TRAIN_PRICE:
+        row[G3_REFERENCE] = TRAIN_PRICE[turn_pending_train_type(state)] / MONEY_DIV
+        row[G3_FUNDS] = corp_cash(state, x.corp) / MONEY_DIV
+    elif x.phase == DPHASE_PRIVATE_PRICE:
+        row[G3_REFERENCE] = PRIVATE_VALUE[turn_pending_private(state)] / MONEY_DIV
+        row[G3_FUNDS] = corp_cash(state, x.corp) / MONEY_DIV
     elif x.phase == DPHASE_DIVIDEND:
         row[G3_REVENUE] = turn_route_revenue(state) / PRICE_DIV
 
 
-cdef void _fill_center3(GameState state, float* row, float* hex_row, int r, const _Context* x) noexcept nogil:
-    """Revenue center r's row, from its hex's layout-2 row (``_fill_hex``
-    into the zeroed ``hex_row``, with ``x`` naming no decision corp): HEX 1,
-    the tile as its code and rotation, the tile block's revenue now, and
-    HEX 78-93."""
+cdef void _fill_center3(GameState state, float* row, int r, const _Context* x) noexcept nogil:
+    """Revenue center r's row: HEX 1, the tile as its code and rotation, the
+    tile block's revenue now, and HEX 78-93 written directly."""
     cdef int h = RC_HEX[r]
-    cdef int i
-    _fill_hex(state, hex_row, h, x)
+    cdef int tile = hex_tile(state, h)
+    cdef int rotation = hex_rotation(state, h)
+    cdef int home = HEX_HOME_CORP[h]
+    cdef int terrain = TILE_TERRAIN[<int>NUM_SUPPLY_TILES + h]
     row[0] = 1
-    row[CE3_SELECTED] = hex_row[H_SELECTED]
-    row[CE3_TILE] = hex_tile(state, h) + 1
-    row[CE3_ROTATION] = hex_rotation(state, h)
-    row[CE3_REVENUE] = hex_row[<int>TILE_BLOCK + <int>TB_REVENUE]
-    for i in range(<int>H_UPGRADES_ANY_PHASE + 1 - <int>H_D_REVENUE):
-        row[CE3_HEX + i] = hex_row[H_D_REVENUE + i]
+    row[CE3_SELECTED] = (x.phase == DPHASE_TILE and turn_pending_hex(state) == h
+                         or x.phase == DPHASE_ER_BONUS and h == <int>ER_HEX)
+    row[CE3_TILE] = tile + 1
+    row[CE3_ROTATION] = rotation
+    row[CE3_REVENUE] = map_revenue(state, h, x.game_phase, False) / PRICE_DIV
+    row[CE3_HEX + (<int>H_D_REVENUE - <int>H_D_REVENUE)] = map_revenue(state, h, x.game_phase, True) / PRICE_DIV
+    row[CE3_HEX + (<int>H_MOUNTAIN - <int>H_D_REVENUE)] = (terrain & <int>TERRAIN_MOUNTAIN) != 0
+    row[CE3_HEX + (<int>H_WATER - <int>H_D_REVENUE)] = (terrain & <int>TERRAIN_WATER) != 0
+    row[CE3_HEX + (<int>H_TOKENS - <int>H_D_REVENUE)] = map_token_count(state, h) / <float>MAX_CITY_SLOTS
+    row[CE3_HEX + (<int>H_FREE_SLOTS - <int>H_D_REVENUE)] = map_free_slots(state, h) / <float>MAX_CITY_SLOTS
+    row[CE3_HEX + (<int>H_RESERVED - <int>H_D_REVENUE)] = home >= 0 and not (hex_tokens(state, h) >> home & 1)
+    row[CE3_HEX + (<int>H_COST - <int>H_D_REVENUE)] = TILE_COST[tile] / PRICE_DIV
+    row[CE3_HEX + (<int>H_BLOCKED - <int>H_D_REVENUE)] = private_blocks_hex(state, h)
+    _fill_hex_dangling_and_upgrades(state, row + <int>CE3_HEX + (<int>H_DANGLING - <int>H_D_REVENUE), h, tile, rotation,
+                                    x.game_phase)
 
 
 cdef void _fill_pairs3(GameState state, float* out, int num_players, int max_players) noexcept nogil:
@@ -1912,33 +2037,350 @@ cdef void _routes3(GameState state, GameState after, GameState scratch, float* r
     shared[SH_NEXT] = (_with_next3(after, scratch, corp, route) - _route_next(state, corp)) / PRICE_DIV
 
 
-cdef int _fill_choices3(GameState state, GameState a, GameState b, float* table, const _Context* x,
-                        int skip) except -1:
-    """Every engine-legal row of the decision; nothing without one."""
+cdef inline bint _cell_counts_for_limit(int row, int col) noexcept nogil:
+    cdef int mt = MARKET_TYPE[row][col]
+    return mt != <int>MARKET_NO_CERT_LIMIT and mt != <int>MARKET_UNLIMITED
+
+
+cdef inline bint _loses_presidency_after_sale(GameState state, const _Context* x, int corp, int count) noexcept nogil:
+    cdef int most_other = 0, i
+    if corp_president(state, corp) != x.actor:
+        return False
+    for i in range(x.num_players):
+        if i != x.actor:
+            most_other = max(most_other, player_shares(state, i, corp))
+    return player_shares(state, x.actor, corp) - count < most_other and most_other >= <int>PRESIDENT_SHARES
+
+
+cdef void _fill_dr_exchange3_nogil(GameState state, float* row, const _Context* x, bint fill_stock_block) noexcept nogil:
+    """Closed-form nogil fill for DR's exchange (in STOCK, BUY_PRIVATE_PRE, BUY_PRIVATE_POST)."""
+    cdef float* shared = row + <int>CHOICE3_SHARED
+    cdef float* block = row + <int>CHOICE3_PHASE
+    cdef int c = <int>DR_EXCHANGE_CORP
+    cdef bint parred = corp_par_index(state, c) >= 0
+    cdef int pres = corp_president(state, c)
+    cdef bint takes_pres = (parred and pres != x.actor
+                            and player_shares(state, x.actor, c) + 1 > player_shares(state, pres, c))
+    cdef bint counts = market_counts_for_limit(state, c)
+    cdef bint floated_before = corp_floated(state, c)
+    cdef int ipo_after = corp_ipo_shares(state, c) - 1
+    cdef bint floats_now = parred and not floated_before and ipo_after <= <int>SHARES_PER_CORP - FLOAT_SHARES
+    if x.actor >= 0:
+        shared[SH_CERTS] = ((1 - takes_pres if counts else 0) - 1) / <float>CERT_LIMIT[x.num_players]
+    if floats_now:
+        shared[SH_TREASURY] = (<int>SHARES_PER_CORP * corp_par_price(state, c)) / MONEY_DIV
+    if fill_stock_block:
+        block[SK_PRESIDENT] = takes_pres
+        block[SK_FLOATS] = floats_now
+        block[SK_TO_FLOAT] = _to_float(ipo_after, floated_before or floats_now)
+
+
+cdef void _fill_stock3_nogil(GameState state, float* row, const _Context* x, const ActionInfo* info) noexcept nogil:
+    """STOCK's row k, fully nogil."""
+    cdef float* shared = row + <int>CHOICE3_SHARED
+    cdef float* block = row + <int>CHOICE3_PHASE
+    cdef int c = info.corp
+    cdef int limit, price, pres, ipo_after
+    cdef bint is_pool, takes_pres, floated_before, floats_now
+    if info.type == ACTION_PASS or info.type == ACTION_MF_PORT:
+        return
+    if info.type == ACTION_SELECT_PAR:
+        block[SK_KIND + 2] = 1
+        block[SK_PRESIDENT] = 1
+        block[SK_TO_FLOAT] = _to_float(corp_ipo_shares(state, c) - <int>PRESIDENT_SHARES, corp_floated(state, c))
+        return
+    if info.type == ACTION_SELECT_SALE:
+        limit = sale_limit(state, x.actor, c)
+        block[SK_KIND + 3] = 1
+        block[SK_TO_FLOAT] = _to_float(corp_ipo_shares(state, c), corp_floated(state, c))
+        block[SK_SALE] = limit / <float>MAX_SALE_SHARES
+        block[SK_SALE_PRICE] = _price_after_sale(state, c, limit) / PRICE_DIV
+        if _loses_presidency_after_sale(state, x, c, limit):
+            block[SK_PRESIDENT] = -1
+        return
+    if info.type == ACTION_DR_EXCHANGE:
+        _fill_dr_exchange3_nogil(state, row, x, True)
+        return
+    is_pool = info.type == ACTION_BUY_POOL
+    if is_pool:
+        block[SK_KIND + 1] = 1
+        price = market_price(state, c)
+    else:
+        block[SK_KIND] = 1
+        price = corp_par_price(state, c)
+    shared[SH_COST] = price / MONEY_DIV
+    shared[SH_CASH] = -price / MONEY_DIV
+    pres = corp_president(state, c)
+    takes_pres = pres != x.actor and player_shares(state, x.actor, c) + 1 > player_shares(state, pres, c)
+    if market_counts_for_limit(state, c):
+        shared[SH_CERTS] = (1 - takes_pres) / <float>CERT_LIMIT[x.num_players]
+    floated_before = corp_floated(state, c)
+    ipo_after = corp_ipo_shares(state, c) - (0 if is_pool else 1)
+    floats_now = not floated_before and ipo_after <= <int>SHARES_PER_CORP - FLOAT_SHARES
+    if floats_now:
+        shared[SH_TREASURY] = (<int>SHARES_PER_CORP * corp_par_price(state, c)) / MONEY_DIV
+    block[SK_PRESIDENT] = takes_pres
+    block[SK_FLOATS] = floats_now
+    block[SK_TO_FLOAT] = _to_float(ipo_after, floated_before or floats_now)
+
+
+cdef int _fill_buy_preview3_nogil(GameState state, GameState a, GameState b, float* block, const _Context* x,
+                                  const ActionInfo* info, int* gains) except -1 nogil:
+    """A BUY_TRAIN source opened directly on ``a`` nogil, its best SELECT_TRAIN block."""
     cdef uint16_t ids[46]           # MAX_ACTION_SIZE
-    cdef int gains[9]               # ACTION_SIZE_SELECT_TRAIN: each choice's gain, solved once a decision
-    cdef int shared_route[3]        # TRAIN_PRICE's: the buyer after, the seller after, the buyer with the next
-    cdef int count, i
-    if x.phase < 0 or skip & P3_NO_CHOICES:
-        return 0
-    shared_route[0] = shared_route[1] = shared_route[2] = 0
-    count = enumerate_legal_actions(state, ids)
-    for i in range(9):
-        gains[i] = GAIN_UNSET
-    if x.phase == DPHASE_TRACK:
-        _fill_track3(state, a, table, x, ids, count, skip)
-    elif x.phase == DPHASE_TILE or x.phase == DPHASE_ER_BONUS:
-        _fill_lays3(state, a, table, x)
-    elif x.phase == DPHASE_TRAIN_PRICE:
-        _train_price_routes3(state, a, b, x, shared_route)
+    cdef _TrainOption o
+    cdef int source, count, i, gain
+    cdef int best = -1, best_gain = 0
+    if info.type == ACTION_BUY_POOL_TRAIN:
+        source = <int>TRAIN_SOURCE_POOL
+    elif info.type == ACTION_BUY_CORP_TRAIN:
+        source = <int>TRAIN_SOURCE_CORP + info.corp
+    else:
+        source = <int>TRAIN_SOURCE_DEPOT
+    copy_row(a, state)
+    a._data[LAYOUT.global_offset + GLOBALS.pending_train_source] = <int16_t>source
+    a._data[LAYOUT.global_offset + GLOBALS.step] = <int16_t>STEP_SELECT_TRAIN
+    count = enumerate_legal_actions(a, ids)
     for i in range(count):
-        _fill_row3(state, a, b, table + ids[i] * <int>CHOICE3_WIDTH, x, ids[i], gains, shared_route, skip)
+        gain = _train_gain(state, b, x.corp, ids[i], gains)
+        if best < 0 or gain > best_gain:
+            best, best_gain = ids[i], gain
+    _train_option(state, b, x, x.corp, source, best, gains, &o)
+    _fill_train_block3(block, &o)
     return 0
 
 
-cdef int _fill_row3(GameState state, GameState a, GameState b, float* row, const _Context* x, int k, int* gains,
-                    const int* shared_route, int skip) except -1:
-    """Row k, but TRACK's hexes and the lays, which ``_fill_choices3`` has filled."""
+cdef int _fill_choices3_nogil(GameState state, GameState a, GameState b, float* table, const _Context* x,
+                              const _Reach* reaches, int skip) except -1 nogil:
+    """Fill every nogil-capable decision phase's choice table; return 1 if
+    handled, or 0 if the caller should run ``_fill_choices3_gil``."""
+    cdef uint16_t ids[46]           # MAX_ACTION_SIZE
+    cdef int gains[9]               # ACTION_SIZE_SELECT_TRAIN
+    cdef int shared_route[3]        # TRAIN_PRICE
+    cdef ActionInfo info
+    cdef _TrainOption train_o
+    cdef float* row
+    cdef float* shared
+    cdef float* block
+    cdef int phase = x.phase
+    cdef int c = x.corp
+    cdef int count, i, j, k, p, amount, n, r, col, h, rot
+    cdef int price_before, price_after, shares_before, shares_after, certs_before, certs_after, revenue
+    cdef bint payout, pres_before, loses_pres, old_counts, new_counts
+    if phase < 0 or skip & P3_NO_CHOICES:
+        return 1
+    if phase == DPHASE_TRACK:
+        _fill_track3(state, a, table, x, reaches, skip)
+        return 1
+    if phase == DPHASE_TILE or phase == DPHASE_ER_BONUS:
+        _fill_lays3(state, a, table, x, reaches)
+        return 1
+    if phase == DPHASE_TOKEN:
+        _fill_tokens3(state, a, b, table, x, skip)
+        return 1
+    if phase == DPHASE_AUCTION or phase == DPHASE_BID:
+        return 0
+    if phase == DPHASE_SELECT_TRAIN and turn_pending_train_source(state) < <int>TRAIN_SOURCE_CORP:
+        return 0
+    count = enumerate_legal_actions(state, ids)
+    if phase == DPHASE_BUY_TRAIN and count > 0 and ids[count - 1] == <int>BUY_TRAIN_BANKRUPT:
+        return 0
+    if phase == DPHASE_STOCK:
+        for i in range(count):
+            k = ids[i]
+            info = decode_action(phase, k)
+            _fill_stock3_nogil(state, table + k * <int>CHOICE3_WIDTH, x, &info)
+        return 1
+    if phase == DPHASE_DIVIDEND:
+        revenue = turn_route_revenue(state)
+        old_counts = market_counts_for_limit(state, c)
+        shares_before = player_shares(state, x.actor, c)
+        certs_before = shares_before - (corp_president(state, c) == x.actor) if shares_before else 0
+        price_before = market_price(state, c)
+        for i in range(count):
+            k = ids[i]
+            info = decode_action(phase, k)
+            payout = info.type == ACTION_PAYOUT
+            row = table + k * <int>CHOICE3_WIDTH
+            shared = row + <int>CHOICE3_SHARED
+            block = row + <int>CHOICE3_PHASE
+            r, col = market_row(state, c), market_col(state, c)
+            market_moved(r, col, MOVE_RIGHT if payout else MOVE_LEFT, 1, &r, &col)
+            shared[SH_PRICE] = (MARKET_PRICE[r][col] - price_before) / PRICE_DIV
+            if payout:
+                shared[SH_CASH] = _payout(shares_before, revenue) / MONEY_DIV
+                shared[SH_TREASURY] = _payout(corp_pool_shares(state, c), revenue) / MONEY_DIV
+            else:
+                shared[SH_TREASURY] = revenue / MONEY_DIV
+            new_counts = _cell_counts_for_limit(r, col)
+            if old_counts != new_counts and certs_before:
+                shared[SH_CERTS] = (certs_before if new_counts else -certs_before) / <float>CERT_LIMIT[x.num_players]
+            _fill_dividend3(state, block, x, payout)
+        return 1
+    if phase == DPHASE_BUY_TRAIN:
+        for i in range(9):
+            gains[i] = GAIN_UNSET
+        for i in range(count):
+            k = ids[i]
+            info = decode_action(phase, k)
+            if info.type == ACTION_PASS:
+                continue
+            row = table + k * <int>CHOICE3_WIDTH
+            block = row + <int>CHOICE3_PHASE
+            if info.type == ACTION_SELECT_SALE:
+                amount = max(emergency_need(state, c), 0)
+                n = emergency_sale_limit(state, c, info.corp, amount)
+                block[TN_BLOCK] = n / <float>MAX_SALE_SHARES
+                block[TN_BLOCK_PRICE] = _price_after_sale(state, info.corp, n) / PRICE_DIV
+                block[TN_NEED] = max(amount - n * market_price(state, info.corp), 0) / MONEY_DIV
+            elif not (skip & P3_NO_BUY_PREVIEWS):
+                _fill_buy_preview3_nogil(state, a, b, block, x, &info, gains)
+        return 1
+    if phase == DPHASE_PAR:
+        shares_before = player_shares(state, x.actor, c)
+        certs_before = shares_before if market_counts_for_limit(state, c) else 0
+        for i in range(count):
+            k = ids[i]
+            row = table + k * <int>CHOICE3_WIDTH
+            shared = row + <int>CHOICE3_SHARED
+            block = row + <int>CHOICE3_PHASE
+            amount = PAR_PRICE[k]
+            shared[SH_COST] = <int>PRESIDENT_SHARES * amount / MONEY_DIV
+            shared[SH_CASH] = -<int>PRESIDENT_SHARES * amount / MONEY_DIV
+            certs_after = (shares_before + <int>PRESIDENT_SHARES - 1) if _cell_counts_for_limit(PAR_ROW[k], PAR_COL[k]) else 0
+            shared[SH_CERTS] = (certs_after - certs_before) / <float>CERT_LIMIT[x.num_players]
+            block[PA_PAR] = amount / PRICE_DIV
+            block[PA_FLOAT] = (min(<int>SHARES_PER_CORP - corp_ipo_shares(state, c) + player_cash(state, x.actor) // amount,
+                                   FLOAT_SHARES) / <float>FLOAT_SHARES)
+            block[PA_TREASURY] = <int>SHARES_PER_CORP * amount / MONEY_DIV
+        return 1
+    if phase == DPHASE_SELL_AMOUNT or phase == DPHASE_EMERGENCY_SELL_AMOUNT:
+        p = turn_pending_corp(state)
+        price_before = market_price(state, p)
+        pres_before = corp_president(state, p) == x.actor
+        old_counts = market_counts_for_limit(state, p)
+        shares_before = player_shares(state, x.actor, p)
+        certs_before = (shares_before - pres_before) if (shares_before and old_counts) else 0
+        for i in range(count):
+            k = ids[i]
+            info = decode_action(phase, k)
+            row = table + k * <int>CHOICE3_WIDTH
+            shared = row + <int>CHOICE3_SHARED
+            block = row + <int>CHOICE3_PHASE
+            shared[SH_CASH] = info.count * price_before / MONEY_DIV
+            r, col = market_row(state, p), market_col(state, p)
+            for j in range(info.count):
+                market_moved(r, col, MOVE_DOWN, 1, &r, &col)
+            price_after = MARKET_PRICE[r][col]
+            shared[SH_PRICE] = (price_after - price_before) / PRICE_DIV
+            loses_pres = _loses_presidency_after_sale(state, x, p, info.count)
+            new_counts = _cell_counts_for_limit(r, col)
+            shares_after = shares_before - info.count
+            certs_after = (shares_after - (pres_before and not loses_pres)) if (shares_after and new_counts) else 0
+            shared[SH_CERTS] = (certs_after - certs_before) / <float>CERT_LIMIT[x.num_players]
+            block[SA_SHARES] = info.count / <float>MAX_SALE_SHARES
+            block[SA_PRICE] = price_after / PRICE_DIV
+            if phase == DPHASE_SELL_AMOUNT:
+                block[SA_PRESIDENT] = -1 if loses_pres else 0
+            else:
+                block[SA_NEED] = max(emergency_need(state, c) - info.count * price_before, 0) / MONEY_DIV
+        return 1
+    if phase == DPHASE_BUY_PRIVATE_PRE or phase == DPHASE_BUY_PRIVATE_POST or phase == DPHASE_PRIVATE_PRICE:
+        for i in range(count):
+            k = ids[i]
+            info = decode_action(phase, k)
+            row = table + k * <int>CHOICE3_WIDTH
+            shared = row + <int>CHOICE3_SHARED
+            block = row + <int>CHOICE3_PHASE
+            if phase == DPHASE_PRIVATE_PRICE:
+                p = turn_pending_private(state)
+                amount = price_amount(state, &info)
+                if private_owner(state, p) == <int>OWNER_PLAYER + x.actor:
+                    shared[SH_CASH] = amount / MONEY_DIV
+                    shared[SH_CERTS] = -1 / <float>CERT_LIMIT[x.num_players]
+                shared[SH_TREASURY] = -amount / MONEY_DIV
+                shared[SH_COST] = amount / MONEY_DIV
+                _fill_private_block3(state, block, c, p, amount)
+            elif info.type == ACTION_BUY_PRIVATE:
+                _fill_private_block3(state, block, c, info.private, min(2 * PRIVATE_VALUE[info.private], corp_cash(state, c)))
+            elif info.type == ACTION_DR_EXCHANGE:
+                _fill_dr_exchange3_nogil(state, row, x, False)
+        return 1
+    if phase == DPHASE_SELECT_TRAIN:
+        # Only corp source reaches here; depot/pool source fell back above.
+        for i in range(9):
+            gains[i] = GAIN_UNSET
+        p = turn_pending_train_source(state)
+        for i in range(count):
+            k = ids[i]
+            row = table + k * <int>CHOICE3_WIDTH
+            _train_option(state, b, x, c, p, k, gains, &train_o)
+            _fill_train_block3(row + <int>CHOICE3_PHASE, &train_o)
+        return 1
+    if phase == DPHASE_TRAIN_PRICE:
+        shared_route[0] = shared_route[1] = shared_route[2] = 0
+        _train_price_routes3(state, a, b, x, shared_route)
+        p = turn_pending_train_source(state) - <int>TRAIN_SOURCE_CORP
+        for i in range(count):
+            k = ids[i]
+            info = decode_action(phase, k)
+            row = table + k * <int>CHOICE3_WIDTH
+            shared = row + <int>CHOICE3_SHARED
+            block = row + <int>CHOICE3_PHASE
+            amount = price_amount(state, &info)
+            shared[SH_TREASURY] = -amount / MONEY_DIV
+            shared[SH_ROUTE] = (shared_route[0] - _route_now(state, c)) / PRICE_DIV
+            shared[SH_NEXT] = (shared_route[2] - _route_next(state, c)) / PRICE_DIV
+            shared[SH_COST] = amount / MONEY_DIV
+            block[TN_TYPE + turn_pending_train_type(state)] = 1
+            block[TN_PRICE] = amount / MONEY_DIV
+            block[TN_GAIN] = shared[SH_ROUTE]
+            block[TN_SELLER] = (shared_route[1] - _route_now(state, p)) / PRICE_DIV
+        return 1
+    if phase == DPHASE_DISCARD:
+        for i in range(count):
+            k = ids[i]
+            info = decode_action(phase, k)
+            row = table + k * <int>CHOICE3_WIDTH
+            copy_row(a, state)
+            trains_set_count(a, c, info.train_type, corp_train_count(state, c, info.train_type) - 1)
+            _routes3(state, a, b, row, c)
+        return 1
+    if phase == DPHASE_PORT:
+        for i in range(count):
+            k = ids[i]
+            h = PORT_LAY_HEX[k - <int>PORT_LAY]
+            rot = PORT_LAY_ROT[k - <int>PORT_LAY]
+            row = table + k * <int>CHOICE3_WIDTH
+            row[<int>CHOICE3_HEX] = h + 1
+            row[<int>CHOICE3_TILE] = <int>PORT_TILE + 1
+            row[<int>CHOICE3_ROTATION] = rot
+            if c >= 0:
+                copy_row(a, state)
+                map_put_tile(a, h, <int>PORT_TILE, rot, (1 << <int>NUM_CORPS) - 1)
+                _routes3(state, a, b, row, c)
+        return 1
+    return 0
+
+
+cdef int _fill_choices3_gil(GameState state, GameState a, GameState b, float* table, const _Context* x,
+                            int skip) except -1:
+    """GIL fallback for phases that still call ``apply_alone``: AUCTION, BID,
+    depot/pool SELECT_TRAIN, and BUY_TRAIN with bankruptcy legal."""
+    cdef uint16_t ids[46]           # MAX_ACTION_SIZE
+    cdef int gains[9]               # ACTION_SIZE_SELECT_TRAIN: each choice's gain, solved once a decision
+    cdef int count, i
+    count = enumerate_legal_actions(state, ids)
+    for i in range(9):
+        gains[i] = GAIN_UNSET
+    for i in range(count):
+        _fill_row3_gil(state, a, b, table + ids[i] * <int>CHOICE3_WIDTH, x, ids[i], gains, skip)
+    return 0
+
+
+cdef int _fill_row3_gil(GameState state, GameState a, GameState b, float* row, const _Context* x, int k, int* gains,
+                        int skip) except -1:
+    """Row k for GIL-fallback phases."""
     cdef ActionInfo info = decode_action(x.phase, k)
     cdef float* shared = row + <int>CHOICE3_SHARED
     cdef float* block = row + <int>CHOICE3_PHASE
@@ -1970,51 +2412,10 @@ cdef int _fill_row3(GameState state, GameState a, GameState b, float* row, const
             block[AB_MIN_BID] = private_min_bid(state, p) / PRICE_DIV
             block[AB_HIGH_BID] = private_high_bid(state, p) / PRICE_DIV
             block[AB_LEFT] = (player_available(state, x.actor, p) - amount) / MONEY_DIV
-    elif phase == DPHASE_STOCK:
-        _fill_stock3(state, a, row, x, k, &info)
-    elif phase == DPHASE_PAR:
-        amount = PAR_PRICE[k]
-        _applied3(state, a, row, x, k, c)
-        shared[SH_COST] = <int>PRESIDENT_SHARES * amount / MONEY_DIV
-        block[PA_PAR] = amount / PRICE_DIV
-        block[PA_FLOAT] = (min(<int>SHARES_PER_CORP - corp_ipo_shares(state, c) + player_cash(state, x.actor) // amount,
-                               FLOAT_SHARES) / <float>FLOAT_SHARES)
-        block[PA_TREASURY] = <int>SHARES_PER_CORP * amount / MONEY_DIV
-    elif phase == DPHASE_SELL_AMOUNT or phase == DPHASE_EMERGENCY_SELL_AMOUNT:
-        p = turn_pending_corp(state)  # the corp sold
-        _applied3(state, a, row, x, k, p)
-        block[SA_SHARES] = info.count / <float>MAX_SALE_SHARES
-        block[SA_PRICE] = market_price(a, p) / PRICE_DIV
-        if phase == DPHASE_SELL_AMOUNT:
-            block[SA_PRESIDENT] = _presidency(state, a, p, x.actor)
-        else:
-            block[SA_NEED] = max(emergency_need(state, c) - info.count * market_price(state, p), 0) / MONEY_DIV
-    elif phase == DPHASE_BUY_PRIVATE_PRE or phase == DPHASE_BUY_PRIVATE_POST or phase == DPHASE_PRIVATE_PRICE:
-        if phase == DPHASE_PRIVATE_PRICE:
-            amount = price_amount(state, &info)
-            _applied3(state, a, row, x, k, c)
-            shared[SH_COST] = amount / MONEY_DIV
-            _fill_private_block3(state, block, c, turn_pending_private(state), amount)
-        elif info.type == ACTION_BUY_PRIVATE:  # PRIVATE_PRICE's last point, previewed
-            _fill_private_block3(state, block, c, info.private, min(2 * PRIVATE_VALUE[info.private], corp_cash(state, c)))
-        elif info.type != ACTION_MF_PORT:  # done, or DR's exchange, for IR
-            _applied3(state, a, row, x, k, <int>DR_EXCHANGE_CORP if info.type == ACTION_DR_EXCHANGE else c)
-    elif phase == DPHASE_TRACK or phase == DPHASE_ER_BONUS:
-        if info.type == ACTION_PASS:  # TRACK's hexes and ER's lays are filled
-            _applied3(state, a, row, x, k, c)
-    elif phase == DPHASE_TOKEN:
-        if info.type == ACTION_PASS:
-            _applied3(state, a, row, x, k, c)
-        else:
-            _fill_token3(state, a, b, row, x, k, skip)
-    elif phase == DPHASE_DIVIDEND:
-        _applied3(state, a, row, x, k, c)
-        _fill_dividend3(state, block, x, info.type == ACTION_PAYOUT)
-    elif phase == DPHASE_DISCARD:
-        _applied3(state, a, row, x, k, c)
-        _routes3(state, a, b, row, c)
     elif phase == DPHASE_BUY_TRAIN:
-        if info.type == ACTION_PASS or info.type == ACTION_BANKRUPT:
+        if info.type == ACTION_PASS:
+            return 0
+        if info.type == ACTION_BANKRUPT:
             _applied3(state, a, row, x, k, c)
         elif info.type == ACTION_SELECT_SALE:  # EMERGENCY_SELL_AMOUNT's largest block, previewed
             amount = max(emergency_need(state, c), 0)
@@ -2023,61 +2424,10 @@ cdef int _fill_row3(GameState state, GameState a, GameState b, float* row, const
             block[TN_BLOCK_PRICE] = _price_after_sale(state, info.corp, n) / PRICE_DIV
             block[TN_NEED] = max(amount - n * market_price(state, info.corp), 0) / MONEY_DIV
         elif not (skip & P3_NO_BUY_PREVIEWS):
-            _fill_buy_preview3(state, a, b, block, x, k, gains)
+            with nogil:
+                _fill_buy_preview3_nogil(state, a, b, block, x, &info, gains)
     elif phase == DPHASE_SELECT_TRAIN:
         _fill_select3(state, a, b, row, x, k, gains)
-    elif phase == DPHASE_TRAIN_PRICE:
-        _fill_train_price3(state, a, row, x, k, &info, shared_route)
-    elif phase == DPHASE_PORT:
-        _applied3(state, a, row, x, k, c)  # none at an SR's
-        row[<int>CHOICE3_HEX] = PORT_LAY_HEX[k - <int>PORT_LAY] + 1
-        row[<int>CHOICE3_TILE] = <int>PORT_TILE + 1
-        row[<int>CHOICE3_ROTATION] = PORT_LAY_ROT[k - <int>PORT_LAY]
-        if c >= 0:
-            _routes3(state, a, b, row, c)
-    return 0
-
-
-cdef int _fill_stock3(GameState state, GameState a, float* row, const _Context* x, int k,
-                      const ActionInfo* info) except -1:
-    """STOCK's row k: buys and DR's exchange applied; a par and a sale
-    previewed, the sale by playing its largest block on the scratch state."""
-    cdef float* shared = row + <int>CHOICE3_SHARED
-    cdef float* block = row + <int>CHOICE3_PHASE
-    cdef int c = info.corp
-    cdef int limit
-    if info.type == ACTION_PASS:
-        return _applied3(state, a, row, x, k, -1)
-    if info.type == ACTION_MF_PORT:
-        return 0
-    if info.type == ACTION_SELECT_PAR:
-        block[SK_KIND + 2] = 1
-        block[SK_PRESIDENT] = 1
-        block[SK_TO_FLOAT] = _to_float(corp_ipo_shares(state, c) - <int>PRESIDENT_SHARES, corp_floated(state, c))
-        return 0
-    if info.type == ACTION_SELECT_SALE:
-        limit = sale_limit(state, x.actor, c)
-        block[SK_KIND + 3] = 1
-        block[SK_TO_FLOAT] = _to_float(corp_ipo_shares(state, c), corp_floated(state, c))
-        block[SK_SALE] = limit / <float>MAX_SALE_SHARES
-        block[SK_SALE_PRICE] = _price_after_sale(state, c, limit) / PRICE_DIV
-        copy_row(a, state)
-        apply_alone(a, k)
-        apply_alone(a, limit - 1)  # SELL_AMOUNT's largest block
-        block[SK_PRESIDENT] = _presidency(state, a, c, x.actor)
-        return 0
-    if info.type == ACTION_DR_EXCHANGE:
-        c = <int>DR_EXCHANGE_CORP
-    elif info.type == ACTION_BUY_IPO:
-        block[SK_KIND] = 1
-        shared[SH_COST] = corp_par_price(state, c) / MONEY_DIV
-    else:  # a pool share
-        block[SK_KIND + 1] = 1
-        shared[SH_COST] = market_price(state, c) / MONEY_DIV
-    _applied3(state, a, row, x, k, c)
-    block[SK_PRESIDENT] = _presidency(state, a, c, x.actor)
-    block[SK_FLOATS] = corp_floated(a, c) and not corp_floated(state, c)
-    block[SK_TO_FLOAT] = _to_float(corp_ipo_shares(a, c), corp_floated(a, c))
     return 0
 
 
@@ -2110,45 +2460,51 @@ cdef void _fill_dividend3(GameState state, float* block, const _Context* x, bint
                                   0) / MONEY_DIV
 
 
-cdef void _fill_track3(GameState state, GameState scratch, float* table, const _Context* x, const uint16_t* ids,
-                       int count, int skip) noexcept nogil:
-    """TRACK's hex rows: the hex's slots (``_fill_hex``'s HEX 86-101, with no
-    selection and no candidate scan), its candidates' count and lay cost, and
-    each of 18-25 the best of its own over the candidates' TILE outcomes."""
+cdef void _fill_track3(GameState state, GameState scratch, float* table, const _Context* x,
+                       const _Reach* reaches, int skip) noexcept nogil:
+    """TRACK's hex rows: the hex's HEX 86-101 slots, its candidates' count
+    and lay cost, and each of 18-25 the best of its own over the candidates'
+    TILE outcomes. TRACK_PASS leaves its row zero."""
     cdef LayCandidate candidates[15]  # MAX_LAY_CANDIDATES
-    cdef _Reach reaches[7]          # NUM_CORPS
-    cdef float hex_row[109]         # TOKEN_DIM_2
-    cdef _Context plain = x[0]
+    cdef uint8_t touched[52]        # NUM_HEXES
+    cdef bint have_touched = False
     cdef _LayBase base
     cdef _LayOutcome o
     cdef float* row
     cdef float* block
-    cdef int i, j, k, h, n, c
+    cdef int j, k, h, n, tile, rotation, entry, s
     cdef int route = 0, next_ = 0, hexes = 0, centers = 0, revenue = 0, grown = 0, gained = 0
     cdef bint available = False
-    plain.phase = -1
-    for c in range(<int>NUM_CORPS):
-        reaches[c] = _reach(state, c, x.game_phase)
-    for i in range(count):
-        k = ids[i]
-        if k == <int>TRACK_PASS:
+    if x.corp < 0:
+        return
+    for h in range(<int>NUM_HEXES):
+        entry = graph_entry(state, x.corp, h)
+        if not (entry & <int>GRAPH_SIDES):
             continue
-        h = TRACK_HEXES[k - <int>TRACK_HEX]
+        n = lay_candidates(state, x.corp, h, candidates)
+        if n == 0:
+            continue
+        k = <int>TRACK_HEX + HEX_TRACK_SLOT[h]
         row = table + k * <int>CHOICE3_WIDTH
         block = row + <int>CHOICE3_PHASE
+        tile = hex_tile(state, h)
+        rotation = hex_rotation(state, h)
         row[<int>CHOICE3_HEX] = h + 1
-        row[<int>CHOICE3_TILE] = hex_tile(state, h) + 1
-        row[<int>CHOICE3_ROTATION] = hex_rotation(state, h)
-        memset(hex_row, 0, sizeof(hex_row))
-        _fill_hex(state, hex_row, h, &plain)
-        for j in range(<int>TK_HEX_SLOTS):
-            block[j] = hex_row[H_DANGLING + j]
-        n = lay_candidates(state, x.corp, h, candidates)
+        row[<int>CHOICE3_TILE] = tile + 1
+        row[<int>CHOICE3_ROTATION] = rotation
+        _fill_hex_dangling_and_upgrades(state, block, h, tile, rotation, x.game_phase)
+        for s in range(<int>NUM_SIDES):
+            block[8 + s] = entry >> s & 1
+        block[14] = (entry & <int>GRAPH_NODE) != 0
+        block[15] = map_blocked_for(state, h, x.corp)
         block[TK_CANDIDATES] = n / <float>MAX_LAY_CANDIDATES
         block[TK_COST] = map_lay_cost(state, h, x.corp) / PRICE_DIV
         if skip & P3_NO_TRACK_BEST:
             continue
-        _lay_base(state, x, h, x.corp, not (skip & P3_TRACK_NO_NEXT), reaches, &base)
+        if not have_touched:
+            map_touch_masks(state, touched)
+            have_touched = True
+        _lay_base(state, x, h, x.corp, not (skip & P3_TRACK_NO_NEXT), reaches, touched[h], &base)
         for j in range(n):
             _lay_outcome(state, scratch, &base, candidates[j].tile, candidates[j].rotation,
                          not (skip & P3_TRACK_NO_OTHERS), &o)
@@ -2170,10 +2526,12 @@ cdef void _fill_track3(GameState state, GameState scratch, float* table, const _
         block[TK_OTHER_CENTERS] = gained / 50.0
 
 
-cdef void _fill_lays3(GameState state, GameState scratch, float* table, const _Context* x) noexcept nogil:
+cdef void _fill_lays3(GameState state, GameState scratch, float* table, const _Context* x,
+                      const _Reach* reaches) noexcept nogil:
     """TILE's rows and ER_BONUS's candidate rows, each lay tried on the
     scratch state (``_lay_outcome``), as layout 2's CANDIDATE rows. The corp
-    pays the lay cost at TILE; ER's seller pays nothing."""
+    pays the lay cost at TILE; ER's seller pays nothing. ER_BONUS_PASS leaves
+    its row zero."""
     cdef LayCandidate candidates[15]  # MAX_LAY_CANDIDATES
     cdef _LayBase base
     cdef _LayOutcome o
@@ -2186,7 +2544,7 @@ cdef void _fill_lays3(GameState state, GameState scratch, float* table, const _C
     cdef float* block
     if count == 0:
         return
-    _lay_base(state, x, hex, x.corp, True, NULL, &base)
+    _lay_base(state, x, hex, x.corp, True, reaches, -1, &base)
     cost = 0 if x.phase == DPHASE_ER_BONUS else map_lay_cost(state, hex, x.corp)
     for k in range(count):
         tile = candidates[k].tile
@@ -2214,59 +2572,81 @@ cdef void _fill_lays3(GameState state, GameState scratch, float* table, const _C
         block[TL_OTHER_CENTERS] = o.gained / 50.0
 
 
-cdef int _fill_token3(GameState state, GameState a, GameState b, float* row, const _Context* x, int k,
-                      int skip) except -1:
-    """A token's row, applied on ``a``. The corp's own token only adds
-    routes, through its city, so its route maxes come from
-    ``solve_routes_via``, as ``_fill_token_outcomes``' do; with room, the next
-    train's from the same forest, unless the purchase starts a phase, which
-    is tried last on ``a``. Other corps lose routes only where the token
-    fills the city's last slot."""
-    cdef float* shared = row + <int>CHOICE3_SHARED
+cdef void _fill_tokens3(GameState state, GameState a, GameState b, float* table, const _Context* x,
+                        int skip) noexcept nogil:
+    """TOKEN's hex rows, nogil. TOKEN_PASS leaves its row zero. Each legal
+    token hex places the token directly on ``a`` via ``map_put_token`` (with
+    closed-form treasury delta ``-price``): the corp's own token only adds
+    routes through its city (``solve_routes_via``), and other corps lose
+    routes only where the token fills the city's last slot."""
     cdef int c = x.corp
-    cdef int h = TOKEN_HEXES[k - <int>TOKEN_HEX]
-    cdef int route = _route_now(state, c)
-    cdef bint room = x.next_type >= 0 and corp_train_total(state, c) < x.limit
-    cdef bint starts = room and _starts_phase(x.game_phase, x.next_type)
-    cdef int with_next = _route_next(state, c) if room else route
-    cdef int route_after, next_after
-    shared[SH_COST] = corp_token_price(state, c) / MONEY_DIV
-    _applied3(state, a, row, x, k, c)
-    row[<int>CHOICE3_HEX] = h + 1
-    if room and not starts:
-        route_after = solve_routes_via(a, c, h, route, x.next_type, with_next, &next_after)
-    else:
-        route_after = next_after = solve_routes_via(a, c, h, route, -1, 0, NULL)
-    if not (skip & P3_NO_TOKEN_OTHERS):
-        _token_losses3(state, a, b, row + <int>CHOICE3_PHASE, c, h)
-    row[<int>CHOICE3_PHASE + TO_FREE] = map_free_slots(a, h) / <float>MAX_CITY_SLOTS
-    if starts:  # last: the purchase changes ``a``
-        trains_set_count(a, c, x.next_type, corp_train_count(a, c, x.next_type) + 1)
-        phase_on_train_bought(a, x.next_type)
-        trim_trains_to_limit(a, c)
-        next_after = solve_routes_via(a, c, h, with_next, -1, 0, NULL)
-    shared[SH_ROUTE] = (route_after - route) / PRICE_DIV
-    shared[SH_NEXT] = (next_after - with_next) / PRICE_DIV
-    return 0
+    cdef int price, route, with_next, route_after, next_after, i, k, h
+    cdef bint room, starts, have_touched = False
+    cdef uint8_t touched[52]        # NUM_HEXES
+    cdef float* row
+    cdef float* shared
+    if c < 0 or corp_tokens_left(state, c) <= 0:
+        return
+    price = corp_token_price(state, c)
+    if price > corp_cash(state, c):
+        return
+    route = _route_now(state, c)
+    room = x.next_type >= 0 and corp_train_total(state, c) < x.limit
+    starts = room and _starts_phase(x.game_phase, x.next_type)
+    with_next = _route_next(state, c) if room else route
+    for i in range(<int>NUM_TOKEN_HEXES):
+        h = TOKEN_HEXES[i]
+        if not (map_has_slot_for(state, h, c) and (graph_entry(state, c, h) & <int>GRAPH_NODE)):
+            continue
+        k = <int>TOKEN_HEX + i
+        row = table + k * <int>CHOICE3_WIDTH
+        shared = row + <int>CHOICE3_SHARED
+        copy_row(a, state)
+        map_put_token(a, h, c, (1 << <int>NUM_CORPS) - 1)
+        row[<int>CHOICE3_HEX] = h + 1
+        shared[SH_TREASURY] = -price / MONEY_DIV
+        shared[SH_COST] = price / MONEY_DIV
+        if room and not starts:
+            route_after = solve_routes_via(a, c, h, route, x.next_type, with_next, &next_after)
+        else:
+            route_after = next_after = solve_routes_via(a, c, h, route, -1, 0, NULL)
+        if not (skip & P3_NO_TOKEN_OTHERS):
+            _token_losses3(state, a, b, row + <int>CHOICE3_PHASE, c, h, touched, &have_touched)
+        row[<int>CHOICE3_PHASE + TO_FREE] = map_free_slots(a, h) / <float>MAX_CITY_SLOTS
+        if starts:  # last: the purchase changes ``a``
+            trains_set_count(a, c, x.next_type, corp_train_count(a, c, x.next_type) + 1)
+            phase_on_train_bought(a, x.next_type)
+            trim_trains_to_limit(a, c)
+            next_after = solve_routes_via(a, c, h, with_next, -1, 0, NULL)
+        shared[SH_ROUTE] = (route_after - route) / PRICE_DIV
+        shared[SH_NEXT] = (next_after - with_next) / PRICE_DIV
 
 
 cdef void _token_losses3(GameState state, GameState after, GameState scratch, float* block, int corp,
-                         int hex) noexcept nogil:
+                         int hex, uint8_t* touched, bint* have_touched) noexcept nogil:
     """TOKEN 0-3: what the other corps lose, now and with their next train,
-    where the token makes the city block them and their networks touch it;
-    each such corp costs a full solve and a purchase solve on ``after``."""
-    cdef int touch = -1
+    where the token makes the city block them and their networks touch it.
+    A corp whose current best routes do not use ``hex`` (``route_hex``) loses
+    nothing now without solving."""
     cdef int o, now, lost, next_lost
     cdef int total = 0, largest = 0, next_total = 0, next_largest = 0
     for o in range(<int>NUM_CORPS):
         if o == corp or not map_blocked_for(after, hex, o) or map_blocked_for(state, hex, o):
             continue
-        if touch < 0:
-            touch = map_touch_mask(state, hex)
-        if not (touch >> o & 1):
+        if not have_touched[0]:
+            map_touch_masks(state, touched)
+            have_touched[0] = True
+        if not (touched[hex] >> o & 1):
             continue
-        now = route_max(after, o)
-        lost = _route_now(state, o) - now
+        if route_hex(state, o, hex):
+            now = route_max(after, o)
+            lost = _route_now(state, o) - now
+        else:
+            now = _route_now(state, o)
+            lost = 0
+            # Current optimal routes stay optimal in ``after``; mark ``route_cache``
+            # fresh so ``route_max_after_purchase`` inside ``_with_next3`` reuses it.
+            after._data[LAYOUT.global_offset + GLOBALS.route_dirty] &= <int16_t>~(1 << o)
         next_lost = _route_next(state, o) - _with_next3(after, scratch, o, now)
         total += lost
         largest = max(largest, lost)
@@ -2335,47 +2715,25 @@ cdef void _fill_train_block3(float* block, const _TrainOption* o) noexcept nogil
     block[TN_CONTRIBUTION] = o.contribution / MONEY_DIV
 
 
-cdef int _fill_buy_preview3(GameState state, GameState a, GameState b, float* block, const _Context* x, int k,
-                            int* gains) except -1:
-    """A BUY_TRAIN source: opened on ``a``, the SELECT_TRAIN choice there with
-    the largest gain, ties to the lower id; its train block."""
-    cdef uint16_t ids[46]           # MAX_ACTION_SIZE
-    cdef _TrainOption o
-    cdef int count, i, gain
-    cdef int best = -1, best_gain = 0
-    copy_row(a, state)
-    apply_alone(a, k)
-    count = enumerate_legal_actions(a, ids)
-    for i in range(count):
-        gain = _train_gain(state, b, x.corp, ids[i], gains)
-        if best < 0 or gain > best_gain:
-            best, best_gain = ids[i], gain
-    _train_option(state, b, x, x.corp, turn_pending_train_source(a), best, gains, &o)
-    _fill_train_block3(block, &o)
-    return 0
-
-
 cdef int _fill_select3(GameState state, GameState a, GameState b, float* row, const _Context* x, int k,
                        int* gains) except -1:
-    """SELECT_TRAIN's row k: a depot or pool train, or a trade-in, applied,
-    with the gain from a full solve of the applied state; a corp's train
-    previews TRAIN_PRICE."""
+    """SELECT_TRAIN's row k for a depot or pool train (or trade-in): applied,
+    with the gain from a full solve of the applied state."""
     cdef float* shared = row + <int>CHOICE3_SHARED
     cdef int c = x.corp
     cdef int source = turn_pending_train_source(state)
     cdef int route
     cdef _TrainOption o
-    if source < <int>TRAIN_SOURCE_CORP:
-        _applied3(state, a, row, x, k, c)
+    _applied3(state, a, row, x, k, c)
+    with nogil:
         trim_trains_to_limit(a, c)
         route = route_max(a, c)
         gains[k] = route - _route_now(state, c)
         shared[SH_ROUTE] = gains[k] / PRICE_DIV
         shared[SH_NEXT] = (_with_next3(a, b, c, route) - _route_next(state, c)) / PRICE_DIV
-    _train_option(state, b, x, c, source, k, gains, &o)
-    if source < <int>TRAIN_SOURCE_CORP:
+        _train_option(state, b, x, c, source, k, gains, &o)
         shared[SH_COST] = o.price / MONEY_DIV
-    _fill_train_block3(row + <int>CHOICE3_PHASE, &o)
+        _fill_train_block3(row + <int>CHOICE3_PHASE, &o)
     return 0
 
 
@@ -2392,23 +2750,6 @@ cdef void _train_price_routes3(GameState state, GameState a, GameState b, const 
     routes[0] = route_max(b, x.corp)
     routes[1] = route_max(b, seller)
     routes[2] = _with_next3(b, a, x.corp, routes[0])
-
-
-cdef int _fill_train_price3(GameState state, GameState a, float* row, const _Context* x, int k,
-                            const ActionInfo* info, const int* routes) except -1:
-    cdef float* shared = row + <int>CHOICE3_SHARED
-    cdef float* block = row + <int>CHOICE3_PHASE
-    cdef int seller = turn_pending_train_source(state) - <int>TRAIN_SOURCE_CORP
-    cdef int amount = price_amount(state, info)
-    _applied3(state, a, row, x, k, x.corp)
-    shared[SH_ROUTE] = (routes[0] - _route_now(state, x.corp)) / PRICE_DIV
-    shared[SH_NEXT] = (routes[2] - _route_next(state, x.corp)) / PRICE_DIV
-    shared[SH_COST] = amount / MONEY_DIV
-    block[TN_TYPE + turn_pending_train_type(state)] = 1
-    block[TN_PRICE] = amount / MONEY_DIV
-    block[TN_GAIN] = shared[SH_ROUTE]
-    block[TN_SELLER] = (routes[1] - _route_now(state, seller)) / PRICE_DIV
-    return 0
 
 
 cdef int _check_input_layout(int layout_version) except -1:
@@ -2483,21 +2824,29 @@ def fill_inputs(GameState state, float[::1] buffer, int max_players=0, *, int la
     The refreshed caches are written into the state's row, as the token
     fills write them."""
     cdef int num_players = turn_num_players(state)
+    cdef tuple pair
     _check_input_layout(layout_version)
     max_players = resolve_max_players(num_players, max_players, "fill_inputs")
     assert buffer.shape[0] == input_size3(max_players), \
         f"fill_inputs: buffer of {buffer.shape[0]} for {input_size3(max_players)} values"
-    _fill_inputs3(state, &buffer[0], num_players, max_players)
+    pair = _scratch3_pair(state)
+    _fill_inputs3(state, <GameState>pair[0], <GameState>pair[1], &buffer[0], num_players, max_players)
 
 
 def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0, *, int layout_version):
     """Fill ``buffer[i]`` from ``state_arrays[i]``: writable raw rows, which
     may mix player counts. ``max_players`` 0 takes the capacity the buffer's
-    width gives. One view is rebound across the rows, as in
-    ``get_token_data_batch``, and layout 3's scratch states serve them."""
+    width gives. One view is rebound across the rows and a per-batch scratch
+    pair serves them, releasing the GIL across contiguous runs of nogil rows."""
     cdef int n = len(state_arrays)
-    cdef int i
-    cdef GameState view = None
+    cdef int i, cur_cap = -1, handled
+    cdef int16_t* stack_ptrs[256]
+    cdef int stack_caps[256]
+    cdef int16_t** ptrs = stack_ptrs
+    cdef int* caps = stack_caps
+    cdef GameState view = None, a = None, b = None
+    cdef _Context x
+    cdef _Reach reaches[7]          # NUM_CORPS
     _check_input_layout(layout_version)
     if n == 0:
         return
@@ -2506,9 +2855,47 @@ def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0
     _check_capacity(max_players, "fill_inputs_batch")
     assert buffer.shape[0] >= n and buffer.shape[1] == input_size3(max_players), \
         f"fill_inputs_batch: buffer {(buffer.shape[0], buffer.shape[1])} for {n} rows of {input_size3(max_players)}"
-    for i in range(n):
-        view = bind_row(view, state_arrays[i], max_players, "fill_inputs_batch")
-        _fill_inputs3(view, &buffer[i, 0], turn_num_players(view), max_players)
+    if n > 256:
+        ptrs = <int16_t**>malloc(n * sizeof(int16_t*))
+        caps = <int*>malloc(n * sizeof(int))
+        if ptrs == NULL or caps == NULL:
+            if ptrs != NULL:
+                free(ptrs)
+            if caps != NULL:
+                free(caps)
+            raise MemoryError()
+    try:
+        for i in range(n):
+            view = bind_row(view, state_arrays[i], max_players, "fill_inputs_batch")
+            ptrs[i] = view._data
+            caps[i] = view.max_players
+        i = 0
+        while i < n:
+            if a is None or cur_cap != caps[i]:
+                view = bind_row(view, state_arrays[i], max_players, "fill_inputs_batch")
+                cur_cap = caps[i]
+                a = GameState.from_array(view._array, turn_num_players(view), cur_cap)
+                b = GameState.from_array(view._array, turn_num_players(view), cur_cap)
+            handled = 1
+            with nogil:
+                while i < n and caps[i] == cur_cap:
+                    view._data = ptrs[i]
+                    view.max_players = cur_cap
+                    _fill_parts3(view, a, &buffer[i, 0], turn_num_players(view), max_players, &x, reaches)
+                    handled = _fill_choices3_nogil(
+                        view, a, b, &buffer[i, <int>IN3_CHOICES], &x, reaches, _PROFILE3
+                    )
+                    if not handled:
+                        break
+                    i += 1
+            if not handled:
+                view._array = state_arrays[i]
+                _fill_choices3_gil(view, a, b, &buffer[i, <int>IN3_CHOICES], &x, _PROFILE3)
+                i += 1
+    finally:
+        if ptrs != stack_ptrs:
+            free(ptrs)
+            free(caps)
 
 
 def get_tile_table():
@@ -2630,3 +3017,15 @@ assert CE3_HEX + H_UPGRADES_ANY_PHASE + 1 - H_D_REVENUE == TW3_CENTER
 # The fills' buffers are sized with literals.
 assert MAX_LAY_CANDIDATES == 15 and NUM_CORPS == 7 and MAX_ACTION_SIZE == 46
 assert <int>TOKEN_DIM_2 == 109 and max(<int>TW_PRICE, <int>TW2_TRAIN) <= 24
+# _lay_outcome's same_conn shortcut relies on upgrades with the same path mask
+# keeping identical TILE_PATHS order (so GRAPH's walks visit them identically).
+assert all(
+    TILE_PATH_COUNT[k // <int>NUM_SIDES] == TILE_PATH_COUNT[UPG_TILE[i]]
+    and all(
+        TILE_PATHS[k // <int>NUM_SIDES][k % <int>NUM_SIDES][j] == TILE_PATHS[UPG_TILE[i]][UPG_ROT[i]][j]
+        for j in range(TILE_PATH_COUNT[UPG_TILE[i]])
+    )
+    for k in range(<int>NUM_TILES * <int>NUM_SIDES)
+    for i in range(UPG_START[k], UPG_START[k + 1])
+    if TILE_MASK[k // <int>NUM_SIDES][k % <int>NUM_SIDES] == TILE_MASK[UPG_TILE[i]][UPG_ROT[i]]
+)
