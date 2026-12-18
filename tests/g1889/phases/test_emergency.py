@@ -41,7 +41,7 @@ from g1889.entities.turn import TURN
 
 from tests.g1889.phases.conftest import (
     apply_and_verify, at_or, choose_train, depot, enter_operating_round, enter_phase, from_corp, give_train, hold,
-    lay, legal_ids, past_pre, pool, sale, set_cash, train_choices, train_decisions,
+    lay, legal_ids, past_pre, policy_ids, pool, sale, set_cash, train_choices, train_decisions,
 )
 
 AR, IR, SR, KO, TR, KU, UR = range(D.NUM_CORPS)
@@ -314,6 +314,110 @@ class TestBankruptcy:
         assert result.forced == [(K.DPHASE_BUY_TRAIN, K.BUY_TRAIN_BANKRUPT)]
         assert TURN.ebuy_sold_mask(state) == 1 << AR and TURN.ebuy_sold_any(state)
         assert PLAYERS[0].bankrupt(state) and PLAYERS[0].shares(state, AR) == 0
+
+
+class TestNoVoluntaryBankruptcy:
+    def test_case_a_already_bankrupt_strips_sales_and_forces_bankrupt(self):
+        """Case A: when ``can_go_bankrupt`` is already True and no other corp's
+        train can rescue, ``no_voluntary_bankruptcy`` strips ``BUY_TRAIN_SELL``
+        from policy actions, leaving only ``BUY_TRAIN_BANKRUPT`` (auto-chained),
+        while engine legality remains untouched for Ruby replay."""
+        state = emergency(0, 10, ko_holdings={0: 4, 2: 4}, setup=bankrupt_setup)
+        # First check policy vs legal at BUY_TRAIN by toggling the flag there.
+        to_buy_train(state)
+        assert A.can_go_bankrupt_py(state)
+        assert legal_ids(state) == [K.BUY_TRAIN_SELL + AR, K.BUY_TRAIN_BANKRUPT]
+        state.no_voluntary_bankruptcy = True
+        assert legal_ids(state) == [K.BUY_TRAIN_SELL + AR, K.BUY_TRAIN_BANKRUPT]
+        assert policy_ids(state) == [K.BUY_TRAIN_BANKRUPT]
+
+        # Entering BUY_TRAIN with the flag already on auto-chains straight to bankruptcy.
+        state2 = emergency(0, 10, ko_holdings={0: 4, 2: 4}, setup=bankrupt_setup)
+        state2.no_voluntary_bankruptcy = True
+        result = apply_and_verify(state2, K.TRACK_PASS, expected_status=STATUS_GAME_OVER)
+        assert result.forced[-1] == (K.DPHASE_BUY_TRAIN, K.BUY_TRAIN_BANKRUPT)
+        assert A.is_terminal_py(state2) and TURN.end_reason(state2) == K.END_REASON_BANKRUPT
+
+    def test_case_a_keeps_other_corp_train_rescue_when_treasury_has_cash(self):
+        """When ``can_go_bankrupt`` is True but the treasury has >= ¥1 and
+        another corp can sell a train, ``BUY_TRAIN_SELL`` is stripped while
+        both ``BUY_TRAIN_CORP`` and ``BUY_TRAIN_BANKRUPT`` remain policy-legal."""
+        state = emergency(1, 9, ko_holdings={0: 4, 2: 4}, setup=bankrupt_setup)
+        state.no_voluntary_bankruptcy = True
+        to_buy_train(state)
+        assert A.can_go_bankrupt_py(state)
+        assert legal_ids(state) == [K.BUY_TRAIN_CORP + AR, K.BUY_TRAIN_SELL + AR, K.BUY_TRAIN_BANKRUPT]
+        assert policy_ids(state) == [K.BUY_TRAIN_CORP + AR, K.BUY_TRAIN_BANKRUPT]
+
+    def test_case_b_strips_partial_sales_that_would_manufacture_bankruptcy(self):
+        """Case B (single-corp liquidity): P0 holds 7 shares of IR @ ¥100
+        (5 sellable into empty pool while keeping 2-share pres cert) and needs
+        ¥450 for a Phase 6 5-train (cheapest ¥450 with ¥0 cash -> need ¥450).
+        Engine-legal blocks are 1..5 shares, while policy strips 1..4 leaving
+        only 5 shares so P0 cannot sell 1 share to lock IR and bankrupt."""
+        def setup(state):
+            hold(state, IR, {0: 7}, par=PAR_100)
+            # Hold all 4-trains (within Phase 6's 2-train limit; 2s and 3s rusted) so cheapest is the 5-train (¥450).
+            hold(state, SR, {1: 6}, par=PAR_75)
+            hold(state, TR, {2: 6}, par=PAR_70)
+            give_train(state, SR, T4, 2)
+            give_train(state, TR, T4, 2)
+        state = emergency(0, 0, phase=D.GAME_PHASE_6, ko_holdings={0: 4, 2: 4}, setup=setup)
+        # Leave flag off until EMERGENCY_SELL_AMOUNT so we can inspect legal vs policy.
+        apply_and_verify(state, K.TRACK_PASS)
+        assert TURN.step(state) == K.STEP_EMERGENCY_SELL_AMOUNT and TURN.pending_corp(state) == IR
+        assert TRAINS.cheapest_price(state) == 450 and not A.can_go_bankrupt_py(state)
+        assert legal_ids(state) == [0, 1, 2, 3, 4]
+        state.no_voluntary_bankruptcy = True
+        assert legal_ids(state) == [0, 1, 2, 3, 4]
+        assert policy_ids(state) == [4]  # only 5 shares (¥500 >= ¥450)
+
+        # With flag on from the start, both BUY_TRAIN_SELL+IR and 5 shares auto-chain!
+        state2 = emergency(0, 0, phase=D.GAME_PHASE_6, ko_holdings={0: 4, 2: 4}, setup=setup)
+        state2.no_voluntary_bankruptcy = True
+        result = apply_and_verify(state2, K.TRACK_PASS)
+        assert (K.DPHASE_EMERGENCY_SELL_AMOUNT, 4) in result.forced
+        assert not PLAYERS[0].bankrupt(state2) and TRAINS.corp_trains(state2, KO, D.TRAIN_5) == 1
+
+    def test_case_b_multi_corp_liquidity_allows_safe_partial_sales(self):
+        """Case B (multi-corp liquidity): P0 holds 7 shares of IR @ ¥100 AND
+        2 sellable shares of AR @ ¥100 (other_max = ¥200), needing ¥450.
+        Selling 1 or 2 IR shares would leave <= ¥400 < ¥450 (stripped), whereas
+        selling 3, 4, or 5 IR shares leaves >= ¥500 >= ¥450 (kept)."""
+        def setup(state):
+            hold(state, IR, {0: 7}, par=PAR_100)
+            hold(state, AR, {1: 4, 0: 2}, par=PAR_100)
+            hold(state, SR, {1: 6}, par=PAR_75)
+            hold(state, TR, {2: 6}, par=PAR_70)
+            give_train(state, SR, T4, 2)
+            give_train(state, TR, T4, 2)
+        state = emergency(0, 0, phase=D.GAME_PHASE_6, ko_holdings={0: 4, 2: 4}, setup=setup)
+        state.no_voluntary_bankruptcy = True
+        to_buy_train(state)
+        assert not A.can_go_bankrupt_py(state)
+        # Select IR to sell: 3, 4, 5 shares stay policy-legal (1, 2 stripped).
+        apply_and_verify(state, K.BUY_TRAIN_SELL + IR)
+        assert TURN.step(state) == K.STEP_EMERGENCY_SELL_AMOUNT and TURN.pending_corp(state) == IR
+        assert legal_ids(state) == [0, 1, 2, 3, 4]
+        assert policy_ids(state) == [2, 3, 4]
+        # Choosing 3 shares of IR (¥300) leaves ¥150 short; AR's 2 shares (¥200)
+        # cover it, and selling 1 AR share is stripped so 2 AR shares + depot buy auto-chain!
+        result = apply_and_verify(state, 2)
+        assert (K.DPHASE_EMERGENCY_SELL_AMOUNT, 1) in result.forced
+        assert not PLAYERS[0].bankrupt(state) and TRAINS.corp_trains(state, KO, D.TRAIN_5) == 1
+
+    def test_case_b_out_of_policy_entry_when_already_bankrupt_keeps_legal_amounts(self):
+        """If replay or a caller enters ``DPHASE_EMERGENCY_SELL_AMOUNT`` while
+        already bankrupt, ``policy_ids`` stays non-empty."""
+        def setup(state):
+            hold(state, AR, {1: 4, 0: 2}, par=PAR_65)
+        state = emergency(0, 0, phase=PHASE_4, ko_holdings={0: 4, 2: 4}, setup=setup)
+        to_buy_train(state)
+        assert A.can_go_bankrupt_py(state)  # need ¥180, max sell ¥130
+        apply_and_verify(state, K.BUY_TRAIN_SELL + AR)
+        assert TURN.step(state) == K.STEP_EMERGENCY_SELL_AMOUNT
+        state.no_voluntary_bankruptcy = True
+        assert policy_ids(state) == legal_ids(state) == [0, 1]
 
 
 # =============================================================================

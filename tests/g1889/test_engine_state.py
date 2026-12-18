@@ -103,9 +103,17 @@ def test_padded_rows_rebind_across_capacities():
 
 def test_rebind_validates_and_keeps_flags():
     state = new_game(4, max_players=5)
-    scratch = GameState(3, private_sale_same_president=True, auction_pass_payout_cap=1)
+    scratch = GameState(
+        3, private_sale_same_president=True, auction_pass_payout_cap=1,
+        auction_no_self_raise=True, no_voluntary_bankruptcy=True,
+    )
     scratch.rebind(state._array, 4, max_players=5)
-    assert scratch.private_sale_same_president and scratch.auction_pass_payout_cap == 1
+    assert (
+        scratch.private_sale_same_president
+        and scratch.auction_pass_payout_cap == 1
+        and scratch.auction_no_self_raise
+        and scratch.no_voluntary_bankruptcy
+    )
     with pytest.raises(AssertionError):
         scratch.rebind(state._array, 4)  # exact width expected
     with pytest.raises(AssertionError):
@@ -141,8 +149,11 @@ def test_initialize_reuses_a_wrapped_buffer_of_the_same_width():
 
 def test_runtime_flags_default_off_and_validate():
     state = GameState(4)
-    assert (state.private_sale_same_president, state.train_sale_same_president,
-            state.auction_pass_payout_cap) == (False, False, 0)
+    assert (
+        state.private_sale_same_president, state.train_sale_same_president,
+        state.auction_pass_payout_cap, state.auction_no_self_raise,
+        state.no_voluntary_bankruptcy,
+    ) == (False, False, 0, False, False)
     state.auction_pass_payout_cap = 2
     assert state.auction_pass_payout_cap == 2
     with pytest.raises(AssertionError):

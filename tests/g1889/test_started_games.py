@@ -486,8 +486,11 @@ def test_the_adapter_loads_the_runs_positions_and_refuses_others(positions, star
         return main_module._load_start_positions(config, get_game(config))
 
     # Positions filtered under other engine flags may be ones these cannot continue from.
-    for flags in ({"auction_pass_payout_cap": 0}, {"train_sale_same_president": False},
-                  {"private_sale_same_president": False}):
+    for flags in (
+        {"auction_pass_payout_cap": 0}, {"train_sale_same_president": False},
+        {"private_sale_same_president": False}, {"auction_no_self_raise": True},
+        {"no_voluntary_bankruptcy": True},
+    ):
         with pytest.raises(ValueError, match="filtered under engine flags"):
             load(**flags)
     with pytest.raises(ValueError, match="capacity 5, not the run's 4"):

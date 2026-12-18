@@ -155,6 +155,8 @@ cdef class GameState:
     cdef public bint private_sale_same_president
     cdef public bint train_sale_same_president
     cdef int _auction_pass_payout_cap          # 0 = off; see the property
+    cdef public bint auction_no_self_raise
+    cdef public bint no_voluntary_bankruptcy
 
     cpdef void initialize_game(
         self, int num_players, int seed=*, int max_players=*, int priority_player=*)

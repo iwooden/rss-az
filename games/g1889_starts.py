@@ -102,9 +102,14 @@ def load_start_positions(path: Path, max_players: int | None = None,
                          f"engine's {width} at capacity {positions.max_players}; {rebuild}")
     if max_players is not None and positions.max_players != max_players:
         raise ValueError(f"{path}: rows at capacity {positions.max_players}, not the run's {max_players}; {rebuild}")
-    if options is not None and json.loads(positions.engine_options) != dict(options):
-        raise ValueError(f"{path}: positions filtered under engine flags {positions.engine_options}, not the "
-                         f"run's {json.dumps(dict(options), sort_keys=True)}; {rebuild}")
+    if options is not None:
+        from train.config import TrainingConfig
+
+        saved = json.loads(positions.engine_options)
+        defaults = {name: TrainingConfig.__dataclass_fields__[name].default for name in _ENGINE_OPTIONS["1889"]}
+        if {**defaults, **saved} != dict(options):
+            raise ValueError(f"{path}: positions filtered under engine flags {positions.engine_options}, not the "
+                             f"run's {json.dumps(dict(options), sort_keys=True)}; {rebuild}")
     if not np.array_equal(positions.rows[:, _NUM_PLAYERS], positions.num_players):
         raise ValueError(f"{path}: the rows' player counts disagree with num_players")
     return positions

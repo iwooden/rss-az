@@ -1225,6 +1225,27 @@ class TestPolicyTargetPruning:
         assert policy_target_visits(root, 1.0, "raw_prior", raw)[1] == 0
         np.testing.assert_array_equal(prune_root_visits(root, 1.0, root.priors), [80, 10])  # type: ignore[arg-type]
 
+    def test_forced_mode_preserves_low_prior_search_discovery(self):
+        # P1-6 regression: a low-prior strong runner-up (raw_prior=0.01,
+        # visits=200, Q=+0.08 vs best visits=400, Q=+0.10, raw_prior=0.80)
+        # keeps its real search visits under KataGo "forced" pruning (losing at
+        # most floor(sqrt(k * P_noised * N))), whereas uncapped "raw_prior"
+        # deletes ~196 of its 200 visits.
+        raw = np.array([0.80, 0.01, 0.19], dtype=np.float32)
+        noised = [0.75, 0.02, 0.23]
+        root = _pruning_root(noised, [400, 200, 0], [0.10, 0.08, 0.0])
+        c_puct = 1.7
+        forced_k = 2.0
+
+        raw_pruned = policy_target_visits(root, c_puct, "raw_prior", raw, forced_playouts_k=forced_k)
+        forced_pruned = policy_target_visits(root, c_puct, "forced", raw, forced_playouts_k=forced_k)
+
+        assert raw_pruned[0] == 400.0
+        assert raw_pruned[1] == 4.0  # 196 of 200 real search visits deleted
+        max_forced_removed = int(np.floor(np.sqrt(forced_k * noised[1] * root.visit_count)))
+        assert max_forced_removed == 4
+        np.testing.assert_array_equal(forced_pruned, [400.0, 200.0 - max_forced_removed, 0.0])
+
 
 # ---------------------------------------------------------------------------
 # Dirichlet noise

@@ -117,7 +117,9 @@ def test_a_saved_row_restores_to_the_state_built(built, tmp_path):
         n = int(positions.num_players[i])
         saved = GameState(n, max_players=MAX_PLAYERS, private_sale_same_president=CONFIG.private_sale_same_president,
                           train_sale_same_president=CONFIG.train_sale_same_president,
-                          auction_pass_payout_cap=CONFIG.auction_pass_payout_cap)
+                          auction_pass_payout_cap=CONFIG.auction_pass_payout_cap,
+                          auction_no_self_raise=CONFIG.auction_no_self_raise,
+                          no_voluntary_bankruptcy=CONFIG.no_voluntary_bankruptcy)
         saved.rebind(positions.rows[i].copy(), n, MAX_PLAYERS)
         restored = GAME.scratch_state(GAME.new_game(n, MAX_PLAYERS, i), loaded.rows[i].copy())
         for a, b in zip(observe(saved), observe(restored), strict=True):

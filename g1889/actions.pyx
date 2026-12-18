@@ -40,12 +40,12 @@ from g1889.entities.graph cimport graph_node, graph_route_available, graph_sides
 from g1889.entities.hexmap cimport hex_paths, hex_rotation, hex_tile, map_has_slot_for, map_lay_cost, supply_count
 from g1889.entities.market cimport market_price
 from g1889.entities.player cimport (
-    player_available, player_can_gain, player_can_hold, player_cash, player_cert_count, player_shares,
+    player_available, player_bid, player_can_gain, player_can_hold, player_cash, player_cert_count, player_shares,
     player_sold_mask, player_value,
 )
 from g1889.entities.phase cimport game_phase
 from g1889.entities.private cimport (
-    MF_PORT_USED, private_blocks_hex, private_flags, private_min_bid, private_owner, private_price,
+    MF_PORT_USED, private_bid_count, private_blocks_hex, private_flags, private_min_bid, private_owner, private_price,
     topmost_private,
 )
 from g1889.entities.trains cimport (
@@ -481,10 +481,13 @@ cdef inline int _capped_bid_limit(GameState state, int private) noexcept nogil:
 
 cdef int _filter_auction(GameState state, uint16_t* ids, int count) noexcept nogil:
     """Drop the bid on the topmost private, which buying it at its price
-    dominates (§5.1), and apply the pass cap."""
+    dominates (§5.1), apply the pass cap, and optionally drop raising one's own
+    sole bid."""
+    cdef int actor = turn_active_player(state)
     cdef int top = topmost_private(state)
     cdef bint capped = _capped(state)
-    cdef bint no_pass = capped and private_price(state, top) <= player_available(state, turn_active_player(state), top)
+    cdef bint no_pass = capped and private_price(state, top) <= player_available(state, actor, top)
+    cdef bint no_self_raise = state.auction_no_self_raise
     cdef int i, p
     cdef int kept = 0
     for i in range(count):
@@ -492,7 +495,8 @@ cdef int _filter_auction(GameState state, uint16_t* ids, int count) noexcept nog
             continue
         if ids[i] >= AUCTION_BID:
             p = ids[i] - AUCTION_BID + 1
-            if p == top or (capped and private_min_bid(state, p) > _capped_bid_limit(state, p)):
+            if (p == top or (capped and private_min_bid(state, p) > _capped_bid_limit(state, p))
+                    or (no_self_raise and private_bid_count(state, p) == 1 and player_bid(state, actor, p) > 0)):
                 continue
         ids[kept] = ids[i]
         kept += 1
@@ -1011,18 +1015,56 @@ cdef int _filter_private_buys(GameState state, uint16_t* ids, int count, int fir
 
 cdef int _filter_buy_train(GameState state, uint16_t* ids, int count) noexcept nogil:
     """``train_sale_same_president`` (§7): only corps with the buyer's
-    president are sources."""
+    president are sources. ``no_voluntary_bankruptcy``: when ``BUY_TRAIN_BANKRUPT``
+    is already legal, strip emergency share sales so the president cannot sell
+    partial blocks to shield remaining shares from bankruptcy liquidation."""
+    cdef bint same_pres = state.train_sale_same_president
+    cdef bint strip_sells = state.no_voluntary_bankruptcy and ids[count - 1] == BUY_TRAIN_BANKRUPT
     cdef int president, i, id_
     cdef int kept = 0
-    if not state.train_sale_same_president:
+    if not same_pres and not strip_sells:
         return count
-    president = corp_president(state, turn_operating_corp(state))
+    president = corp_president(state, turn_operating_corp(state)) if same_pres else -1
     for i in range(count):
         id_ = ids[i]
-        if BUY_TRAIN_CORP <= id_ < BUY_TRAIN_SELL and corp_president(state, id_ - BUY_TRAIN_CORP) != president:
+        if same_pres and BUY_TRAIN_CORP <= id_ < BUY_TRAIN_SELL and corp_president(state, id_ - BUY_TRAIN_CORP) != president:
+            continue
+        if strip_sells and BUY_TRAIN_SELL <= id_ < BUY_TRAIN_BANKRUPT:
             continue
         ids[kept] = ids[i]
         kept += 1
+    return kept
+
+
+cdef int _filter_emergency_sell_amount(GameState state, uint16_t* ids, int count) noexcept nogil:
+    """``no_voluntary_bankruptcy``: when the president can cover the emergency
+    need without going bankrupt, keep only blocks of the pending corp whose
+    proceeds plus all other unsold corps' maximum emergency sales still cover
+    the cheapest train."""
+    cdef int corp, seller, president, need, sold, price, other_max, c, i, kept
+    if not state.no_voluntary_bankruptcy:
+        return count
+    corp = turn_operating_corp(state)
+    seller = turn_pending_corp(state)
+    if corp < 0 or seller < 0:
+        return count
+    president = corp_president(state, corp)
+    need = emergency_need(state, corp)
+    sold = turn_ebuy_sold_mask(state)
+    other_max = 0
+    for c in range(<int>NUM_CORPS):
+        if c != seller and not (sold >> c & 1):
+            other_max += corp_emergency_sale(state, president, c) * market_price(state, c)
+    price = market_price(state, seller)
+    # Already bankrupt (reachable only via an out-of-policy BUY_TRAIN_SELL):
+    # keep all legal amounts rather than leaving an empty policy set.
+    if (ids[count - 1] + 1) * price + other_max < need:
+        return count
+    kept = 0
+    for i in range(count):
+        if (ids[i] + 1) * price + other_max >= need:
+            ids[kept] = ids[i]
+            kept += 1
     return kept
 
 
@@ -1425,6 +1467,8 @@ cdef int enumerate_policy_actions(GameState state, uint16_t* action_ids) except 
         return _filter_private_buys(state, action_ids, count, BUY_PRIVATE_PRE_PRIVATE)
     if phase == DPHASE_BUY_TRAIN:
         return _filter_buy_train(state, action_ids, count)
+    if phase == DPHASE_EMERGENCY_SELL_AMOUNT:
+        return _filter_emergency_sell_amount(state, action_ids, count)
     if phase == DPHASE_BUY_PRIVATE_POST:
         count = _filter_private_buys(state, action_ids, count, BUY_PRIVATE_POST_PRIVATE)
         # DR joins POST only when a private is buyable; strip it if the filter removed them all.

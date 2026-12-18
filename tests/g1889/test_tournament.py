@@ -273,10 +273,14 @@ def test_checkpoints_of_two_games_or_two_sets_of_engine_options_are_refused(
     rules = _resolve_game_rules([a, b])
     assert rules == SharedRules(tuple(
         (name, getattr(CONFIG, name))
-        for name in ("private_sale_same_president", "train_sale_same_president", "auction_pass_payout_cap")
+        for name in (
+            "private_sale_same_president", "train_sale_same_president", "auction_pass_payout_cap",
+            "auction_no_self_raise", "no_voluntary_bankruptcy",
+        )
     ))
     assert rules.describe() == (
-        "private_sale_same_president=True, train_sale_same_president=True, auction_pass_payout_cap=1"
+        "private_sale_same_president=True, train_sale_same_president=True, auction_pass_payout_cap=1, "
+        "auction_no_self_raise=False, no_voluntary_bankruptcy=False"
     )
     with pytest.raises(ValueError, match="different games: a.pt 1889, rss.pt rss"):
         _resolve_game_rules([a, entry("rss.pt", TrainingConfig())])

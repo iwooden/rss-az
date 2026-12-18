@@ -16,7 +16,13 @@ POLICY_TARGET_PRUNING_MODES = ("none", "forced", "raw_prior")
 # Each game's engine options: another game's config keeps them at their defaults.
 _ENGINE_OPTIONS = {
     "rss": ("v3_behavior", "acq_same_president", "max_acq_price_actions"),
-    "1889": ("private_sale_same_president", "train_sale_same_president", "auction_pass_payout_cap"),
+    "1889": (
+        "private_sale_same_president",
+        "train_sale_same_president",
+        "auction_pass_payout_cap",
+        "auction_no_self_raise",
+        "no_voluntary_bankruptcy",
+    ),
 }
 
 
@@ -150,6 +156,11 @@ class TrainingConfig:
     # topmost private may neither pass nor bid themselves out of buying it.
     # 0 = off.
     auction_pass_payout_cap: int = 1
+    # Mask raising one's own sole bid in DPHASE_AUCTION (policy only).
+    auction_no_self_raise: bool = False
+    # Block voluntary / engineered bankruptcy during emergency train buying
+    # (policy only).
+    no_voluntary_bankruptcy: bool = False
 
     # --- Inference ---
     eval_dtype: str | None = None  # None = no autocast; "bfloat16" or "float16"
@@ -372,7 +383,12 @@ class TrainingConfig:
         if not isinstance(self.acq_same_president, bool):
             raise ValueError(f"acq_same_president must be bool, got {self.acq_same_president!r}")
         _validate_max_acq_price_actions(self.max_acq_price_actions)
-        for name in ("private_sale_same_president", "train_sale_same_president"):
+        for name in (
+            "private_sale_same_president",
+            "train_sale_same_president",
+            "auction_no_self_raise",
+            "no_voluntary_bankruptcy",
+        ):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be bool, got {getattr(self, name)!r}")
         cap = self.auction_pass_payout_cap

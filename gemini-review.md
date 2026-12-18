@@ -57,7 +57,7 @@ This cleanly separates:
   * **Issue:** RSS v3 ramps A0GB blend to `0.7` (RSS v2 to `1.0`), whereas `1889-v1/v2` caps it at `0.3` — leaving 70–100% of every value target as raw terminal outcome across ~550 plies of noisy (`T = 1.0 -> 0.5`, unpruned) trajectories, with no intermediate bootstrapping (e.g. TD($\lambda$)) between the ~5-ply A0GB leaf and the end of the game.
   * **Recommended fix:** Reduce late-game sampling noise (pruned counts / lower `temp_final`), and evaluate TD($\lambda$) or higher A0GB blending once value accuracy improves.
 
-- [ ] **P1-6 `[RL]` `[Both]` Uncapped `"raw_prior"` policy target pruning suppresses legitimate search discoveries**
+- [ ] **P1-6 `[RL]` `[Both]` Uncapped `"raw_prior"` policy target pruning suppresses legitimate search discoveries** *(KataGo `"forced"` pruning regression-tested in Unit B1; will switch 1889 config in Unit B6)*
   * **Where:** [`mcts/search.py:894-984`](mcts/search.py#L894-L984)
   * **Issue:** `"raw_prior"` mode calls `prune_root_visits(..., max_removed=None)` against unnoised `raw_priors`. If MCTS discovers a strong runner-up move that the NN initially gave low prior (e.g. `raw_prior = 0.01`, `200` visits, `Q` just below best), ~196 of those 200 real visits are deleted (or zeroed out), creating confirmation bias unless the alternative overtakes #1.
   * **Recommended fix:** Switch to KataGo's `"forced"` pruning (`max_removed = sqrt(k * P_noised * N)`), which removes only forced-playout excess while preserving genuine search discoveries.
@@ -263,7 +263,7 @@ However, Pass 3 uncovered **1 C undefined-behavior bug in the route solver, seve
   * **Issue:** Splits buffer games solely via `game.game_start_rows` (matching auction openings) instead of `game_ids.npy`, merging every human-started game into the preceding opening game's slice (corrupting `decisions_left` and breaking "at most one position per game"). Also `readout()` uses `forced_playouts_k = 0, eps = 0` while `continue_game()` uses `k = 2.0, eps = 0.15, T = 0.5`; `paired()` doesn't deduplicate `results.jsonl` and scores ties as `1.0`.
   * **Recommended fix:** Use `game_ids.npy` when present to split games cleanly.
 
-- [ ] **P3-4 `[RL]` `[1889]` Voluntary / engineered bankruptcy exploit (matches Ruby 18xx.games, contradicts rulebook §8.9.2)**
+- [x] **P3-4 `[RL]` `[1889]` Voluntary / engineered bankruptcy exploit (matches Ruby 18xx.games, contradicts rulebook §8.9.2)** *(blocked both Case A forced-bankrupt and Case B partial-sale exploits via `no_voluntary_bankruptcy` policy flag; added `auction_no_self_raise` sole-bid mask; Ruby replay untouched)*
   * **Where:** [`g1889/actions.pyx:939-968`](g1889/actions.pyx#L939-L968), [`g1889/phases/buy_train.pyx:98-129`](g1889/phases/buy_train.pyx#L98-L129)
   * **Issue:** Verified live: during emergency train buying, selling **1 share** of a multi-share corp sets `ebuy_sold_mask` (`MUST_SELL_IN_BLOCKS`), locking its remaining shares out of BOTH `can_go_bankrupt` and `_bankrupt`'s forced liquidation. A president ahead on net worth can voluntarily end the game immediately while shielding remaining shares from liquidation! *(Matches Ruby 18xx.games `step/train.rb` + `step/bankrupt.rb`; same Ruby parity quirk allows bypassing SR `>60%` mandatory sell-down via a 1-share sale in `g1889/actions.pyx:549-569`.)*
   * **Recommended fix:** Keep as-is only if strict 18xx.games bug-for-bug parity is required; otherwise consider disallowing partial emergency sales that create artificial bankruptcy so MCTS doesn't exploit it in self-play.

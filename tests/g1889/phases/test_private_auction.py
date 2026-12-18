@@ -575,3 +575,73 @@ class TestPolicyAgainstEngine:
         buy(game_state)  # A has no bid slot, so MF is the first topmost with one
         legal, policy = legal_ids(game_state), policy_ids(game_state)
         assert [i for i in legal if i not in policy] == [bid_slot(topmost(game_state))]
+
+
+class TestNoSoleBidSelfRaise:
+    def test_masks_raising_own_sole_bid_in_policy_only(self):
+        """With ``auction_no_self_raise=True``, raising your own sole bid is
+        removed from policy actions while remaining engine-legal for replay."""
+        state = new_game(3)
+        state.auction_no_self_raise = True
+        bid(state, ER, 45)
+        passes(state, 2)
+        assert TURN.active_player(state) == 0 and bids_on(state, ER) == {0: 45}
+        assert bid_slot(ER) in legal_ids(state)
+        assert bid_slot(ER) not in policy_ids(state)
+        assert K.AUCTION_PASS in policy_ids(state) and K.AUCTION_BUY in policy_ids(state)
+        # Engine legality is untouched: replay can still apply a self-raise.
+        bid(state, ER, 50)
+        assert bids_on(state, ER) == {0: 50}
+
+    def test_keeps_raising_own_bid_when_another_player_also_bid(self):
+        """When another player also holds a bid on the private, raising it stays
+        policy-legal."""
+        state = new_game(3)
+        state.auction_no_self_raise = True
+        bid(state, ER, 45)
+        bid(state, ER, 50)
+        pass_turn(state)
+        assert TURN.active_player(state) == 0 and bids_on(state, ER) == {0: 45, 1: 50}
+        assert bid_slot(ER) in policy_ids(state)
+
+    def test_never_leaves_zero_policy_actions_under_pass_cap(self):
+        """Under ``auction_pass_payout_cap=1`` + ``auction_no_self_raise=True``,
+        the actor still has >= 1 policy action: ``AUCTION_BUY`` when topmost is
+        affordable, ``AUCTION_PASS`` when it is not."""
+        # Case 1: player 1 holds sole ¥350 on SIR (leaves ¥70 >= MF's ¥30).
+        # Pass cap removes PASS and ER/SMR/DR; no_self_raise removes SIR -> BUY forced!
+        state = new_game(3, auction_pass_payout_cap=1)
+        state.auction_no_self_raise = True
+        buy(state)          # p0 buys TR
+        bid(state, SIR, 350)  # p1 sole bid on SIR
+        passes(state, 3)    # payout round 1
+        bid(state, ER, 45)  # p2
+        result = bid(state, DR, 65)  # p0 -> p1's turn, only AUCTION_BUY left -> forced!
+        assert result.forced == [(K.DPHASE_AUCTION, K.AUCTION_BUY)]
+        assert owner(state, MF) == K.OWNER_PLAYER + 1
+
+        # Case 2: player 0 holds sole ¥400 on SIR (leaves ¥20 < MF's ¥30).
+        # Cannot afford topmost, so AUCTION_PASS remains and is forced both
+        # before and after the pass cap triggers.
+        state2 = new_game(3, auction_pass_payout_cap=1)
+        state2.auction_no_self_raise = True
+        bid(state2, SIR, 400)
+        buy(state2)
+        result_p2 = pass_turn(state2)  # p2 passes -> p0 auto-passes (only PASS left)
+        assert result_p2.forced == [(K.DPHASE_AUCTION, K.AUCTION_PASS)]
+        pass_turn(state2)  # p1 passes -> payout round 1, turn returns to p2
+        assert TURN.auction_pass_payouts(state2) == 1
+        result2 = bid(state2, ER, 45)  # p2 bids -> p0 auto-passes under cap too
+        assert result2.forced == [(K.DPHASE_AUCTION, K.AUCTION_PASS)]
+        assert TURN.active_player(state2) == 1 and PLAYERS[0].passed(state2)
+
+    def test_forced_pass_when_sole_bid_was_only_other_option(self):
+        """Without the pass cap, if sole-bid self-raise was the only alternative
+        to passing, ``AUCTION_PASS`` becomes the sole policy action and is forced."""
+        state = new_game(3)
+        state.auction_no_self_raise = True
+        bid(state, SIR, 405)  # ¥15 left: cannot buy TR (¥20) or bid elsewhere
+        pass_turn(state)
+        result = pass_turn(state)
+        assert result.forced == [(K.DPHASE_AUCTION, K.AUCTION_PASS)]
+        assert TURN.auction_discount(state) == 5 and TURN.active_player(state) == 1
