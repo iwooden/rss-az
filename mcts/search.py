@@ -15,6 +15,7 @@ Implements AlphaZero-style MCTS for multiplayer games:
 
 from __future__ import annotations
 
+import math
 from time import perf_counter
 from typing import Any, Callable, TYPE_CHECKING
 
@@ -175,6 +176,7 @@ class StatePool:
     __slots__ = (
         "states",
         "_next",
+        "_capacity",
         "_state_size",
         "_max_players",
         "_root_state",
@@ -195,6 +197,7 @@ class StatePool:
         # state arrays.
         self.states = np.zeros((capacity, state_size), dtype=np.int16)
         self._next = 0
+        self._capacity = capacity
         self._state_size = state_size
         self._max_players = game.storage_player_capacity(state_size)
         self._root_state: Any = None
@@ -230,18 +233,31 @@ class StatePool:
         """Reset the write cursor for a new search."""
         self._next = 0
 
+    def _grow(self) -> None:
+        """Double row capacity when chained subtree reuse outgrows the initial allocation."""
+        new_capacity = max(self._capacity * 2, 16)
+        new_states = np.zeros((new_capacity, self._state_size), dtype=np.int16)
+        if self._next > 0:
+            new_states[:self._next] = self.states[:self._next]
+        self.states = new_states
+        self._capacity = new_capacity
+
     def alloc(self, source: np.ndarray) -> int:
         """Copy source array into the next pool row, return its index."""
         idx = self._next
+        if idx >= self._capacity:
+            self._grow()
         self.states[idx] = source
-        self._next += 1
+        self._next = idx + 1
         return idx
 
     def alloc_from_row(self, src_idx: int) -> int:
         """Copy an existing pool row to the next slot, return the new index."""
         idx = self._next
+        if idx >= self._capacity:
+            self._grow()
         self.states[idx] = self.states[src_idx]
-        self._next += 1
+        self._next = idx + 1
         return idx
 
     def compact(self, nodes: list[MCTSNode]) -> None:
@@ -545,9 +561,16 @@ def run_search(
         profile.num_searches += 1
     _t0 = _t1 = _t2 = 0.0  # profile timing scratch vars
 
+    min_real_sims = (
+        math.ceil(config.min_real_sims_fraction * num_sims)
+        if config.min_real_sims_fraction > 0.0
+        else 0
+    )
+
     # Run simulations in batches
     sim = 0
-    while sim < num_sims:
+    real_sims = 0
+    while sim < num_sims or real_sims < min_real_sims:
         if should_stop is not None and should_stop():
             break
         if profile is not None:
@@ -557,7 +580,7 @@ def run_search(
         pending: list[tuple[_Path, MCTSNode]] = []
         pending_ids: set[int] = set()  # safety net for single-action parents
 
-        while len(pending) < batch_size and sim < num_sims:
+        while len(pending) < batch_size and (sim < num_sims or real_sims < min_real_sims):
             # Selection: traverse tree to find a leaf via one Cython call.
             # descend_path appends (node, action_idx, array_idx) per level
             # and returns an outcome describing why the descent stopped.
@@ -567,7 +590,12 @@ def run_search(
             path: _Path = path_pool[len(pending)]
             path.clear()
             outcome, descend_node, descend_aidx, descend_arr = _descend_path(
-                root, config.c_puct, path, config.forced_playouts_k,
+                root,
+                config.c_puct,
+                path,
+                config.forced_playouts_k,
+                config.fpu_reduction,
+                config.fpu_reduction_root,
             )
 
             if outcome == DESCEND_VIRTUAL_BACKUP:
@@ -670,6 +698,7 @@ def run_search(
                         extra=f"sim={sim}; {_path_summary(path)}",
                     )
                 sim += 1
+                real_sims += 1
                 _increment_visits(path, node)
                 _backup(path, node, node.terminal_values)
                 continue
@@ -697,6 +726,7 @@ def run_search(
                     extra=f"sim={sim + 1}; {_path_summary(path)}",
                 )
             sim += 1
+            real_sims += 1
             _increment_in_flight(path, node)
             saved_values_buf[len(pending)] = parent.value_sums[parent_aidx]
             parent.value_sums[parent_aidx] = neg_inf_row

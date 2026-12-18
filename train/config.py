@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -69,6 +70,15 @@ class MCTSConfig:
     # KataGo forced playouts: each root child gets at least sqrt(k * P * N)
     # visits. 0 disables. Only self-play sets this.
     forced_playouts_k: float = 0.0
+    # KataGo-style FPU reduction: unvisited child Q becomes
+    # parent_q - fpu_reduction * sqrt(visited_prior_sum). 0 disables
+    # (keeps static default_value FPU). Separate interior / root controls.
+    fpu_reduction: float = 0.0
+    fpu_reduction_root: float = 0.0
+    # Reused-root real-simulation floor: require at least
+    # ceil(min_real_sims_fraction * num_simulations) genuine new leaf
+    # evaluations (non-virtual-backup sims) per search. 0 disables.
+    min_real_sims_fraction: float = 0.0
 
     def __post_init__(self) -> None:
         self.validate()
@@ -104,6 +114,30 @@ class MCTSConfig:
         if self.forced_playouts_k < 0:
             raise ValueError(
                 f"forced_playouts_k must be >= 0, got {self.forced_playouts_k}"
+            )
+        if (
+            isinstance(self.fpu_reduction, bool)
+            or not math.isfinite(self.fpu_reduction)
+            or self.fpu_reduction < 0.0
+        ):
+            raise ValueError(
+                f"fpu_reduction must be finite and >= 0, got {self.fpu_reduction}"
+            )
+        if (
+            isinstance(self.fpu_reduction_root, bool)
+            or not math.isfinite(self.fpu_reduction_root)
+            or self.fpu_reduction_root < 0.0
+        ):
+            raise ValueError(
+                f"fpu_reduction_root must be finite and >= 0, got {self.fpu_reduction_root}"
+            )
+        if (
+            isinstance(self.min_real_sims_fraction, bool)
+            or not 0.0 <= self.min_real_sims_fraction <= 1.0
+        ):
+            raise ValueError(
+                "min_real_sims_fraction must be in [0, 1], "
+                f"got {self.min_real_sims_fraction}"
             )
 
 
@@ -202,6 +236,14 @@ class TrainingConfig:
     # Root visits that replay policy targets are built from; see
     # mcts.search.policy_target_visits. One of POLICY_TARGET_PRUNING_MODES.
     policy_target_pruning: str = "none"
+    # KataGo-style FPU reduction: unvisited child Q becomes
+    # parent_q - fpu_reduction * sqrt(visited_prior_sum). 0 disables.
+    fpu_reduction: float = 0.0
+    fpu_reduction_root: float = 0.0
+    # Reused-root real-simulation floor: require at least
+    # ceil(min_real_sims_fraction * num_simulations) genuine new leaf
+    # evaluations (non-virtual-backup sims) per search. 0 disables.
+    min_real_sims_fraction: float = 0.0
     search_batch_size: int = 8
     check_nonfinite_mcts: bool = True
     # Games started from a supplied position: human_start_fraction of each
@@ -511,6 +553,30 @@ class TrainingConfig:
             raise ValueError(
                 f"forced_playouts_k must be >= 0, got {self.forced_playouts_k}"
             )
+        if (
+            isinstance(self.fpu_reduction, bool)
+            or not math.isfinite(self.fpu_reduction)
+            or self.fpu_reduction < 0.0
+        ):
+            raise ValueError(
+                f"fpu_reduction must be finite and >= 0, got {self.fpu_reduction}"
+            )
+        if (
+            isinstance(self.fpu_reduction_root, bool)
+            or not math.isfinite(self.fpu_reduction_root)
+            or self.fpu_reduction_root < 0.0
+        ):
+            raise ValueError(
+                f"fpu_reduction_root must be finite and >= 0, got {self.fpu_reduction_root}"
+            )
+        if (
+            isinstance(self.min_real_sims_fraction, bool)
+            or not 0.0 <= self.min_real_sims_fraction <= 1.0
+        ):
+            raise ValueError(
+                "min_real_sims_fraction must be in [0, 1], "
+                f"got {self.min_real_sims_fraction}"
+            )
         if self.policy_target_pruning not in POLICY_TARGET_PRUNING_MODES:
             raise ValueError(
                 f"policy_target_pruning must be one of {POLICY_TARGET_PRUNING_MODES}, "
@@ -526,6 +592,30 @@ class TrainingConfig:
             raise ValueError(
                 "policy_target_pruning 'forced' only undoes forced playouts; "
                 "set forced_playouts_k > 0"
+            )
+        if (
+            isinstance(self.fpu_reduction, bool)
+            or not math.isfinite(self.fpu_reduction)
+            or self.fpu_reduction < 0.0
+        ):
+            raise ValueError(
+                f"fpu_reduction must be finite and >= 0, got {self.fpu_reduction}"
+            )
+        if (
+            isinstance(self.fpu_reduction_root, bool)
+            or not math.isfinite(self.fpu_reduction_root)
+            or self.fpu_reduction_root < 0.0
+        ):
+            raise ValueError(
+                f"fpu_reduction_root must be finite and >= 0, got {self.fpu_reduction_root}"
+            )
+        if (
+            isinstance(self.min_real_sims_fraction, bool)
+            or not 0.0 <= self.min_real_sims_fraction <= 1.0
+        ):
+            raise ValueError(
+                "min_real_sims_fraction must be in [0, 1], "
+                f"got {self.min_real_sims_fraction}"
             )
 
         # Temperature schedules. Scalar start/end fields are global overrides
@@ -1052,6 +1142,9 @@ class TrainingConfig:
             num_players=actual_num_players,
             search_batch_size=self.search_batch_size,
             check_nonfinite=self.check_nonfinite_mcts,
+            fpu_reduction=self.fpu_reduction,
+            fpu_reduction_root=self.fpu_reduction_root,
+            min_real_sims_fraction=self.min_real_sims_fraction,
         )
 
     def to_json(self) -> str:

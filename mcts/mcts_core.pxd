@@ -6,6 +6,7 @@ cdef (int, int) _select_child_impl(
     const float[:, :] value_sums,
     int active_player_id, int parent_visit_count, int parent_in_flight,
     float c_puct, float forced_k,
+    float parent_q, float fpu_reduction,
 ) noexcept nogil
 
 cdef void _backup_node(

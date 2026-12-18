@@ -140,6 +140,7 @@ cdef (int, int) _select_child_impl(
     const float[:, :] value_sums,
     int active_player_id, int parent_visit_count, int parent_in_flight,
     float c_puct, float forced_k,
+    float parent_q, float fpu_reduction,
 ) noexcept nogil:
     """Select the child action with the highest PUCT value.
 
@@ -147,10 +148,21 @@ cdef (int, int) _select_child_impl(
 
     UCB(a) = Q(a) + c_puct * P(a) * sqrt(N_parent + I_parent) / (1 + N(a) + I(a))
 
-    Q(a) = value_sums[a, active_player] / visit_counts[a] when visit_counts[a] > 0,
-    else value_sums[a, active_player] (FPU default). Completed visits alone drive Q
-    so in-flight leaves never push negative Q toward 0; in-flight counts enter only
-    the exploration term (pure visit-count repulsion).
+    Q(a) = value_sums[a, active_player] / visit_counts[a] when visit_counts[a] > 0.
+    For unvisited actions (visit_counts[a] == 0):
+    - When ``fpu_reduction == 0.0``: Q(a) = value_sums[a, active_player] (static
+      parent-value FPU default).
+    - When ``fpu_reduction > 0.0`` (KataGo-style FPU reduction):
+      Q(a) = parent_q - fpu_reduction * sqrt(visited_prior_sum), where
+      ``visited_prior_sum`` is the sum of priors of children with
+      ``visit_counts[i] > 0`` clamped to [0, 1], and ``parent_q`` is the live
+      parent mean ``node.value_sum[active_player] / parent_visit_count``.
+      Locked unvisited edges (``value_sums[a, active_player] == -inf``) are
+      never overwritten.
+
+    Completed visits alone drive Q so in-flight leaves never push negative Q
+    toward 0; in-flight counts enter only the exploration term (pure
+    visit-count repulsion).
 
     With ``forced_k > 0`` (KataGo forced playouts, Wu 2019 §3.1), any
     already-visited action (N(a) > 0) with
@@ -170,6 +182,18 @@ cdef (int, int) _select_child_impl(
     cdef int forced_idx = -1
     cdef int i, vc, eff_vc
     cdef float q, ucb
+    cdef float visited_prior_sum = 0.0
+    cdef float fpu_val = 0.0
+
+    if fpu_reduction > 0.0:
+        for i in range(n):
+            if visit_counts[i] > 0:
+                visited_prior_sum = visited_prior_sum + priors[i]
+        if visited_prior_sum < 0.0:
+            visited_prior_sum = 0.0
+        elif visited_prior_sum > 1.0:
+            visited_prior_sum = 1.0
+        fpu_val = parent_q - fpu_reduction * sqrtf(visited_prior_sum)
 
     for i in range(n):
         vc = visit_counts[i]
@@ -178,6 +202,8 @@ cdef (int, int) _select_child_impl(
             q = value_sums[i, active_player_id] / <float>vc
         else:
             q = value_sums[i, active_player_id]
+            if fpu_reduction > 0.0 and not isinf(q):
+                q = fpu_val
         ucb = q + c_puct * priors[i] * sqrt_parent / (1.0 + <float>eff_vc)
         if ucb > best_ucb:
             best_ucb = ucb
@@ -199,7 +225,7 @@ cdef (int, int) _select_child_impl(
     return legal_actions[best_idx], best_idx
 
 
-def select_child(node, float c_puct, float forced_k=0.0):
+def select_child(node, float c_puct, float forced_k=0.0, float fpu_reduction=0.0):
     """Select the child action with the highest PUCT value.
 
     Drop-in replacement for search.py:select_child. Extracts typed
@@ -210,6 +236,7 @@ def select_child(node, float c_puct, float forced_k=0.0):
         node: MCTSNode (must be expanded).
         c_puct: Exploration constant.
         forced_k: Forced-playout coefficient; 0 disables.
+        fpu_reduction: KataGo-style FPU reduction coefficient; 0 disables.
 
     Returns:
         Tuple of (action_index, array_idx).
@@ -225,11 +252,17 @@ def select_child(node, float c_puct, float forced_k=0.0):
     cdef int player = node.active_player_id
     cdef int parent_vc = node.visit_count
     cdef int parent_if = node.in_flight_count
+    cdef const float[:] value_sum_view
+    cdef float parent_q = 0.0
+    if fpu_reduction > 0.0 and parent_vc > 0:
+        value_sum_view = node.value_sum
+        parent_q = value_sum_view[player] / <float>parent_vc
 
     cdef int action_idx, array_idx
     action_idx, array_idx = _select_child_impl(
         legal_actions, priors, vc, ifc, vs,
         player, parent_vc, parent_if, c_puct, forced_k,
+        parent_q, fpu_reduction,
     )
     return action_idx, array_idx
 
@@ -240,7 +273,14 @@ DESCEND_VIRTUAL_BACKUP = 1
 DESCEND_EXISTING_LEAF = 2
 
 
-def descend_path(root, float c_puct, list path_out, float forced_k=0.0):
+def descend_path(
+    root,
+    float c_puct,
+    list path_out,
+    float forced_k=0.0,
+    float fpu_reduction=0.0,
+    float fpu_reduction_root=0.0,
+):
     """PUCT-descend from ``root`` until the descent must stop.
 
     Fuses the per-level selection loop from ``run_search``. Each descent
@@ -255,6 +295,10 @@ def descend_path(root, float c_puct, list path_out, float forced_k=0.0):
             Caller creates and owns it (cleared per iteration).
         forced_k: Forced-playout coefficient applied at the root only;
             0 disables.
+        fpu_reduction: KataGo-style FPU reduction applied at interior
+            nodes (depth > 0); 0 disables.
+        fpu_reduction_root: KataGo-style FPU reduction applied at the
+            root (depth == 0); 0 disables.
 
     Returns:
         ``(outcome, node, action_idx, array_idx)`` where outcome is one of:
@@ -278,6 +322,8 @@ def descend_path(root, float c_puct, list path_out, float forced_k=0.0):
     cdef const int[:] vc_view
     cdef const int[:] ifc_view
     cdef const float[:, :] vs_view
+    cdef const float[:] value_sum_view
+    cdef float parent_q, active_fpu
     cdef object child
 
     node = root
@@ -291,10 +337,18 @@ def descend_path(root, float c_puct, list path_out, float forced_k=0.0):
         parent_vc = node.visit_count
         parent_if = node.in_flight_count
 
+        active_fpu = fpu_reduction_root if is_root else fpu_reduction
+        if active_fpu > 0.0 and parent_vc > 0:
+            value_sum_view = node.value_sum
+            parent_q = value_sum_view[active_player_id] / <float>parent_vc
+        else:
+            parent_q = 0.0
+
         action_idx, array_idx = _select_child_impl(
             legal_actions_view, priors_view, vc_view, ifc_view, vs_view,
             active_player_id, parent_vc, parent_if, c_puct,
             forced_k if is_root else 0.0,
+            parent_q, active_fpu,
         )
         path_out.append((node, action_idx, array_idx))
 

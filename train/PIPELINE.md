@@ -25,11 +25,19 @@ Notes below name RSS's implementations where they matter
   `DRIVER.apply_action`'s `_auto_chain`) runs automated phases and
   single-legal-action decisions.
   Consecutive nodes can have any active player.
-- **Plain PUCT, parent-value FPU.** U is `c_puct * P * sqrt(N_parent) /
-  (1 + N)` with no `c_base` term. `N_parent` is `node.visit_count`, which
-  counts the node's own evaluation. Unvisited edges hold the node's own NN
-  value (`expand_node_sparse`). The first real backup replaces that value
-  instead of adding to it (`_backup_node`).
+- **Plain PUCT, parent-value FPU (with optional KataGo reduction).** U is
+  `c_puct * P * sqrt(N_parent) / (1 + N)` with no `c_base` term. `N_parent` is
+  `node.visit_count`, which counts the node's own evaluation. Unvisited edges
+  hold the node's own NN value (`expand_node_sparse`). The first real backup
+  replaces that value instead of adding to it (`_backup_node`). With
+  `fpu_reduction > 0` (interior nodes, depth > 0) or `fpu_reduction_root > 0`
+  (root, depth == 0) — both default 0 — unvisited edges instead use
+  `parent_q - fpu_reduction * sqrt(visited_prior_sum)`, where `parent_q` is the
+  live mean `node.value_sum[active_player] / node.visit_count` and
+  `visited_prior_sum` is the sum of priors of children with `visit_counts > 0`
+  clamped to `[0, 1]`. Locked unvisited edges (`-inf`) are never overwritten.
+  Both fields flow through `to_mcts_config()`, so tournaments, live play, and
+  analysis search with the checkpoint's FPU settings.
 - **Leaf-locked batching.** `run_search` queues up to `search_batch_size`
   leaves per evaluator call. Each queued leaf's parent-edge Q becomes `-inf`.
   `propagate_lock` locks an ancestor edge once all its child edges are locked.
@@ -39,13 +47,19 @@ Notes below name RSS's implementations where they matter
   thresholds use `N + in_flight` for pure visit-count repulsion. A batch ends
   early if all root edges are locked or a pending leaf is re-selected. Terminal
   leaves back up without an NN call.
-- **Subtree reuse, lazy catch-up.** `prepare_reuse_root` compacts `StatePool`
-  in place to the chosen child's subtree. `_reset_root_for_reuse` zeroes only
-  the new root's edge counts, so fresh Dirichlet noise matters; deeper nodes
-  keep their stats. When PUCT picks an edge below its child's old visit count
-  (`DESCEND_VIRTUAL_BACKUP`), `virtual_backup` adds the child's mean value once.
-  Each such backup uses one of `num_simulations`. Reused searches therefore
-  make fewer NN calls, and targets include replayed visits.
+- **Subtree reuse, lazy catch-up, optional real-sim floor.** `prepare_reuse_root`
+  compacts `StatePool` in place to the chosen child's subtree.
+  `_reset_root_for_reuse` zeroes only the new root's edge counts, so fresh
+  Dirichlet noise matters; deeper nodes keep their stats. When PUCT picks an
+  edge below its child's old visit count (`DESCEND_VIRTUAL_BACKUP`),
+  `virtual_backup` adds the child's mean value once. Each such backup uses one
+  of `num_simulations`. Reused searches therefore make fewer NN calls, and
+  targets include replayed visits. With `min_real_sims_fraction > 0` (in
+  `[0, 1]`, default 0), `run_search` continues until both `sim >= num_simulations`
+  and genuine new leaf evaluations (non-virtual-backup sims, terminal or NN)
+  reach `ceil(min_real_sims_fraction * num_simulations)`, preventing deep
+  reused subtrees from starving new search. `StatePool` dynamically doubles
+  row capacity if chained reuse outgrows its initial allocation.
 - **Dynamic Dirichlet alpha.** By default (`dirichlet_dynamic`), alpha is
   `dirichlet_alpha_numerator / num_legal` (10/n). `dirichlet_alpha` applies
   only when dynamic mode is off. Every root gets noise, reused roots included.

@@ -307,10 +307,30 @@ class TestMCTSConfig:
         assert cfg.search_batch_size == 8
         assert cfg.check_nonfinite is True
         assert cfg.forced_playouts_k == 0.0
+        assert cfg.fpu_reduction == 0.0
+        assert cfg.fpu_reduction_root == 0.0
+        assert cfg.min_real_sims_fraction == 0.0
 
     def test_validation_forced_playouts_k(self):
         with pytest.raises(ValueError, match="forced_playouts_k"):
             MCTSConfig(forced_playouts_k=-1.0)
+
+    def test_validation_fpu_reduction(self):
+        MCTSConfig(fpu_reduction=0.0, fpu_reduction_root=0.0)
+        MCTSConfig(fpu_reduction=0.25, fpu_reduction_root=0.1)
+        for bad in (-0.1, float("nan"), float("inf"), True):
+            with pytest.raises(ValueError, match="fpu_reduction"):
+                MCTSConfig(fpu_reduction=bad)  # type: ignore[arg-type]
+            with pytest.raises(ValueError, match="fpu_reduction_root"):
+                MCTSConfig(fpu_reduction_root=bad)  # type: ignore[arg-type]
+
+    def test_validation_min_real_sims_fraction(self):
+        MCTSConfig(min_real_sims_fraction=0.0)
+        MCTSConfig(min_real_sims_fraction=0.5)
+        MCTSConfig(min_real_sims_fraction=1.0)
+        for bad in (-0.01, 1.01, float("nan"), float("inf"), True):
+            with pytest.raises(ValueError, match="min_real_sims_fraction"):
+                MCTSConfig(min_real_sims_fraction=bad)  # type: ignore[arg-type]
 
     def test_validation_num_simulations(self):
         with pytest.raises(ValueError, match="num_simulations"):
@@ -974,6 +994,208 @@ class TestPUCTSelection:
 
 
 # ---------------------------------------------------------------------------
+# KataGo-style FPU reduction
+# ---------------------------------------------------------------------------
+
+class TestFPUReduction:
+    def test_zero_fpu_reduction_keeps_static_default_value(self):
+        """At fpu_reduction=0.0, unvisited Q uses static value_sums, ignoring live parent_q."""
+        default_val = np.array([0.5, -0.25, -0.25], dtype=np.float32)
+        vs = np.array([
+            [4.0, -2.0, -2.0],   # Action 0: N=10, Q = 0.40
+            [0.5, -0.25, -0.25], # Action 1: N=0, static FPU = 0.50
+        ], dtype=np.float32)
+        node = _make_expanded_node(
+            active_player=0, num_actions=2,
+            priors=np.array([0.64, 0.36], dtype=np.float32),
+            default_value=default_val,
+            visit_counts=np.array([10, 0], dtype=np.int32),
+            value_sums=vs,
+        )
+        # Live parent_q = 0.0 (far below 0.40), yet fpu_reduction=0.0 keeps static 0.50.
+        node.value_sum = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+        assert select_child(node, c_puct=1e-6, fpu_reduction=0.0)[0] == 1
+
+    def test_fpu_reduction_uses_live_parent_q_and_sqrt_visited_prior_sum(self):
+        """Unvisited Q equals live parent_q - fpu_reduction * sqrt(visited_prior_sum)."""
+        # Stale default_value = 0.80, live parent_q = 4.4 / 11 = 0.40.
+        # visited_prior_sum = 0.64 -> sqrt = 0.80 -> fpu_val = 0.40 - 0.25 * 0.80 = 0.20.
+        default_val = np.array([0.80, -0.40, -0.40], dtype=np.float32)
+        priors = np.array([0.64, 0.36], dtype=np.float32)
+
+        # Action 0 Q = 0.21 > 0.20: FPU reduction selects Action 0 (static 0.80 selects 1).
+        node_above = _make_expanded_node(
+            active_player=0, num_actions=2,
+            priors=priors,
+            default_value=default_val,
+            visit_counts=np.array([10, 0], dtype=np.int32),
+            value_sums=np.array([[2.10, 0.0, 0.0], [0.80, 0.0, 0.0]], dtype=np.float32),
+        )
+        node_above.value_sum = np.array([4.40, 0.0, 0.0], dtype=np.float32)
+        assert select_child(node_above, c_puct=1e-6, fpu_reduction=0.0)[0] == 1
+        assert select_child(node_above, c_puct=1e-6, fpu_reduction=0.25)[0] == 0
+
+        # Action 0 Q = 0.19 < 0.20: FPU reduction selects unvisited Action 1.
+        node_below = _make_expanded_node(
+            active_player=0, num_actions=2,
+            priors=priors,
+            default_value=default_val,
+            visit_counts=np.array([10, 0], dtype=np.int32),
+            value_sums=np.array([[1.90, 0.0, 0.0], [0.80, 0.0, 0.0]], dtype=np.float32),
+        )
+        node_below.value_sum = np.array([4.40, 0.0, 0.0], dtype=np.float32)
+        assert select_child(node_below, c_puct=1e-6, fpu_reduction=0.25)[0] == 1
+
+    def test_fpu_reduction_deepens_visited_pv_instead_of_spraying_siblings(self):
+        """When Q_best dips slightly below default_value, FPU reduction keeps deepening PV."""
+        default_val = np.array([0.50, -0.25, -0.25], dtype=np.float32)
+        # Action 0 visited 10 times at Q = 0.42 (slightly below default_value = 0.50).
+        # Live parent_q = (0.50 + 4.20) / 11 ~= 0.4273; sqrt(0.64) = 0.80;
+        # fpu_val = 0.4273 - 0.25 * 0.80 = 0.2273.
+        vs = np.array([
+            [4.20, -2.10, -2.10],
+            [0.50, -0.25, -0.25],
+            [0.50, -0.25, -0.25],
+        ], dtype=np.float32)
+        node = _make_expanded_node(
+            active_player=0, num_actions=3,
+            priors=np.array([0.64, 0.18, 0.18], dtype=np.float32),
+            default_value=default_val,
+            visit_counts=np.array([10, 0, 0], dtype=np.int32),
+            value_sums=vs,
+        )
+        node.value_sum = np.array([4.70, -2.35, -2.35], dtype=np.float32)
+
+        # Static FPU (0.0) sprays onto unvisited Action 1; FPU reduction (0.25) deepens PV (Action 0).
+        assert select_child(node, c_puct=0.25, fpu_reduction=0.0)[0] == 1
+        assert select_child(node, c_puct=0.25, fpu_reduction=0.25)[0] == 0
+
+    def test_fpu_reduction_never_unlocks_neg_inf_unvisited_edges(self):
+        """Leaf-locked unvisited edges (-inf) stay locked even with fpu_reduction > 0."""
+        vs = np.array([
+            [-4.50, 2.25, 2.25],          # Action 0: N=5, Q = -0.90 (poor)
+            [-np.inf, -np.inf, -np.inf],  # Action 1: N=0, leaf-locked!
+        ], dtype=np.float32)
+        node = _make_expanded_node(
+            active_player=0, num_actions=2,
+            priors=np.array([0.10, 0.90], dtype=np.float32),
+            visit_counts=np.array([5, 0], dtype=np.int32),
+            value_sums=vs,
+        )
+        # Positive parent_q would yield fpu_val >> -0.90 if lock check were missing.
+        node.value_sum = np.array([3.0, -1.5, -1.5], dtype=np.float32)
+        assert select_child(node, c_puct=1.0, fpu_reduction=0.25)[0] == 0
+
+    def test_descend_path_splits_root_and_interior_fpu_reduction(self):
+        """fpu_reduction_root applies at depth==0; fpu_reduction applies at depth>0."""
+        def _make_split_node() -> MCTSNode:
+            # At c_puct=0.15:
+            # - Action 0 UCB = 0.42 + 0.15 * 0.64 * sqrt(11) / 11 ~= 0.449
+            # - Action 1 UCB (fpu=0.0):  0.50 + 0.15 * 0.36 * sqrt(11) ~= 0.679 -> picks 1
+            # - Action 1 UCB (fpu=0.25): 0.227 + 0.179 ~= 0.406 -> picks 0
+            node = _make_expanded_node(
+                active_player=0, num_actions=2,
+                priors=np.array([0.64, 0.36], dtype=np.float32),
+                default_value=np.array([0.50, -0.25, -0.25], dtype=np.float32),
+                visit_counts=np.array([10, 0], dtype=np.int32),
+                value_sums=np.array([
+                    [4.20, -2.10, -2.10],
+                    [0.50, -0.25, -0.25],
+                ], dtype=np.float32),
+            )
+            node.value_sum = np.array([4.70, -2.35, -2.35], dtype=np.float32)
+            return node
+
+        root = _make_split_node()
+        child = _make_split_node()
+        # Match child.visit_count == root.visit_counts[0] so root descends rather than virtual-backing up.
+        child.visit_count = 10
+        child.value_sum = np.array([4.20, -2.10, -2.10], dtype=np.float32)
+        root.children[0] = child
+
+        # 1) fpu_reduction_root=0.0, fpu_reduction=0.25: root uses 0.0 -> picks Action 1 at root.
+        path: list = []
+        outcome, node, action, _ = descend_path(
+            root, 0.15, path, 0.0, fpu_reduction=0.25, fpu_reduction_root=0.0,
+        )
+        assert outcome == DESCEND_NEED_NEW_CHILD
+        assert node is root
+        assert action == 1
+
+        # 2) fpu_reduction_root=0.25, fpu_reduction=0.0: root picks 0 -> child uses 0.0 -> picks 1.
+        path.clear()
+        outcome, node, action, _ = descend_path(
+            root, 0.15, path, 0.0, fpu_reduction=0.0, fpu_reduction_root=0.25,
+        )
+        assert outcome == DESCEND_NEED_NEW_CHILD
+        assert node is child
+        assert action == 1
+
+        # 3) fpu_reduction_root=0.25, fpu_reduction=0.25: both use 0.25 -> root picks 0, child picks 0.
+        path.clear()
+        outcome, node, action, _ = descend_path(
+            root, 0.15, path, 0.0, fpu_reduction=0.25, fpu_reduction_root=0.25,
+        )
+        assert outcome == DESCEND_NEED_NEW_CHILD
+        assert node is child
+        assert action == 0
+
+        # 4) Verify interior-only FPU reduction when root unconditionally descends into child.
+        root_descend = _make_expanded_node(
+            active_player=0, num_actions=1,
+            priors=np.array([1.0], dtype=np.float32),
+            visit_counts=np.array([10], dtype=np.int32),
+        )
+        root_descend.children[0] = child
+        path.clear()
+        outcome, node, action, _ = descend_path(
+            root_descend, 0.15, path, 0.0, fpu_reduction=0.25, fpu_reduction_root=0.0,
+        )
+        assert outcome == DESCEND_NEED_NEW_CHILD
+        assert node is child
+        assert action == 0
+
+    def test_run_search_with_fpu_reduction_deepens_pv_and_keeps_invariants(self, game_state):
+        """End-to-end run_search with fpu_reduction concentrates more visits on PV when Q dips."""
+
+        class _SlightDipEvaluator:
+            def evaluate(self, state):
+                action_ids = np.empty(MAX_ACTION_SIZE, dtype=np.uint16)
+                n = enumerate_legal_actions_py(state, action_ids)
+                priors = np.full(n, 0.30 / max(n - 1, 1), dtype=np.float32)
+                priors[0] = 0.70
+                values = np.full(NUM_PLAYERS, 0.50, dtype=np.float32)
+                return priors, values, action_ids[:n].copy(), n, get_decision_phase_py(state)
+
+            def evaluate_leaves(self, state_arrays, legal_mask):
+                priors = legal_mask.astype(np.float32)
+                priors /= np.maximum(priors.sum(axis=1, keepdims=True), 1.0)
+                values = np.full((len(state_arrays), NUM_PLAYERS), 0.42, dtype=np.float32)
+                return priors, values
+
+            def evaluate_terminal(self, state):
+                return np.zeros(NUM_PLAYERS, dtype=np.float32)
+
+        ev = _SlightDipEvaluator()
+        cfg_plain = MCTSConfig(
+            num_simulations=16, search_batch_size=1, dirichlet_epsilon=0.0,
+            c_puct=0.5, num_players=NUM_PLAYERS,
+            fpu_reduction=0.0, fpu_reduction_root=0.0,
+        )
+        cfg_fpu = MCTSConfig(
+            num_simulations=16, search_batch_size=1, dirichlet_epsilon=0.0,
+            c_puct=0.5, num_players=NUM_PLAYERS,
+            fpu_reduction=0.25, fpu_reduction_root=0.25,
+        )
+        root_plain = run_search(RSS_GAME, game_state, ev, cfg_plain)
+        root_fpu = run_search(RSS_GAME, game_state, ev, cfg_fpu)
+        assert root_plain.visit_counts is not None and root_fpu.visit_counts is not None
+        assert root_fpu.visit_counts[0] > root_plain.visit_counts[0]
+        assert root_fpu.visit_count == 1 + cfg_fpu.num_simulations
+        assert root_fpu.in_flight_count == 0
+
+
+# ---------------------------------------------------------------------------
 # Forced playouts
 # ---------------------------------------------------------------------------
 
@@ -1551,6 +1773,22 @@ class TestStatePool:
         assert pool._next == 3
         for i, node in enumerate(nodes):
             assert node.state_idx == i
+
+    def test_alloc_grows_dynamically_past_initial_capacity(self):
+        """StatePool doubles capacity when alloc/alloc_from_row exceed initial size."""
+        total_size = get_layout(3).total_size
+        pool = StatePool(RSS_GAME, 4, total_size)
+        for i in range(10):
+            idx = pool.alloc(np.full(total_size, i, dtype=np.int16))
+            assert idx == i
+        for i in range(10):
+            idx = pool.alloc_from_row(i)
+            assert idx == 10 + i
+        assert pool._next == 20
+        assert pool.states.shape[0] >= 20
+        for i in range(10):
+            np.testing.assert_array_equal(pool.row(i), np.full(total_size, i, dtype=np.int16))
+            np.testing.assert_array_equal(pool.row(10 + i), np.full(total_size, i, dtype=np.int16))
 
     def test_ensure_pending_bufs_grows_on_demand(self):
         total_size = get_layout(3).total_size
@@ -2737,3 +2975,152 @@ class TestSubtreeReuse:
             reuse_root = prepare_reuse_root(root, action, pool)
             assert reuse_root is not None
             check_tree(reuse_root)
+
+    def test_min_real_sims_fraction_enforces_real_leaf_floor_on_reused_root(
+        self, game_state,
+    ):
+        """Reused root with 75-visit PV child runs >= 40 real evals at fraction=0.5."""
+        from train.profile_stats import SearchStats
+
+        class _CountingPeakedEvaluator(_PeakedRootEvaluator):
+            def __init__(self) -> None:
+                self.leaf_evals = 0
+
+            def evaluate_leaves(self, state_arrays, legal_mask):
+                self.leaf_evals += len(state_arrays)
+                return super().evaluate_leaves(state_arrays, legal_mask)
+
+        total_size = get_layout(NUM_PLAYERS).total_size
+        num_sims = 80
+
+        def _setup_reused_with_75_visit_pv():
+            ev = _CountingPeakedEvaluator()
+            pool = StatePool(RSS_GAME, 2 * (num_sims + 1), total_size)
+            # First search builds a deep PV under action 0 (>85 visits on root->child0->grandchild).
+            init_cfg = MCTSConfig(
+                num_simulations=100, search_batch_size=1, dirichlet_epsilon=0.0,
+                c_puct=1.0, num_players=NUM_PLAYERS,
+            )
+            root0 = run_search(RSS_GAME, game_state, ev, init_cfg, state_pool=pool)
+            assert root0.legal_actions is not None and root0.visit_counts is not None
+            best_action = int(root0.legal_actions[int(np.argmax(root0.visit_counts))])
+            reused = prepare_reuse_root(root0, best_action, pool)
+            assert reused is not None
+            # Make reused root peaked on its top child and pin that child to 75 visits
+            # so a num_sims=80 search would otherwise burn 75/80 sims on virtual backups.
+            assert reused.legal_actions is not None and reused.priors is not None
+            top_aidx = int(reused.legal_actions[0])
+            top_child = reused.children[top_aidx]
+            top_child.visit_count = 75
+            top_child.value_sum = np.zeros(NUM_PLAYERS, dtype=np.float32)
+            # Ensure reused root selects action 0 cleanly.
+            reused.priors[:] = 0.001 / max(len(reused.priors) - 1, 1)
+            reused.priors[0] = 0.999
+            ev.leaf_evals = 0
+            return ev, pool, reused
+
+        # Baseline (min_real_sims_fraction = 0.0): almost all sims are virtual backups.
+        ev0, pool0, reused0 = _setup_reused_with_75_visit_pv()
+        stats0 = SearchStats()
+        cfg0 = MCTSConfig(
+            num_simulations=num_sims, search_batch_size=1, dirichlet_epsilon=0.0,
+            c_puct=1.0, num_players=NUM_PLAYERS, min_real_sims_fraction=0.0,
+        )
+        root_plain = run_search(
+            RSS_GAME, None, ev0, cfg0, state_pool=pool0, reuse_root=reused0, profile=stats0,
+        )
+        assert root_plain.visit_counts is not None
+        assert stats0.virtual_backups >= 75
+        assert ev0.leaf_evals <= 5
+        assert int(root_plain.visit_counts.sum()) == num_sims
+
+        # With min_real_sims_fraction = 0.5: >= 40 real leaf evaluations run!
+        ev5, pool5, reused5 = _setup_reused_with_75_visit_pv()
+        stats5 = SearchStats()
+        cfg5 = MCTSConfig(
+            num_simulations=num_sims, search_batch_size=1, dirichlet_epsilon=0.0,
+            c_puct=1.0, num_players=NUM_PLAYERS, min_real_sims_fraction=0.5,
+        )
+        root_floor = run_search(
+            RSS_GAME, None, ev5, cfg5, state_pool=pool5, reuse_root=reused5, profile=stats5,
+        )
+        assert root_floor.visit_counts is not None
+        assert stats5.virtual_backups >= 75
+        assert ev5.leaf_evals >= 40
+        assert int(root_floor.visit_counts.sum()) >= num_sims
+        assert root_floor.visit_count == 1 + int(root_floor.visit_counts.sum())
+        assert root_floor.in_flight_count == 0
+
+    @pytest.mark.parametrize("min_real_frac", [0.5, 1.0])
+    def test_chained_15_move_reuse_with_min_real_sims_never_overflows_pool(
+        self, game_state, min_real_frac,
+    ):
+        """15 chained reused moves with min_real_sims_fraction grow StatePool cleanly."""
+
+        class _PeakedTreeEvaluator(_PeakedRootEvaluator):
+            """Concentrates priors on the first legal action at leaves too so PV reuses deeply."""
+
+            def evaluate_leaves(self, state_arrays, legal_mask):
+                priors = np.zeros_like(legal_mask, dtype=np.float32)
+                for i in range(len(state_arrays)):
+                    legal = np.flatnonzero(legal_mask[i])
+                    if len(legal) == 1:
+                        priors[i, legal[0]] = 1.0
+                    elif len(legal) > 1:
+                        priors[i, legal] = 0.01 / (len(legal) - 1)
+                        priors[i, legal[0]] = 0.99
+                return priors, np.zeros((len(state_arrays), NUM_PLAYERS), dtype=np.float32)
+
+        num_sims = 32
+        initial_cap = 2 * (num_sims + 1)
+        total_size = get_layout(NUM_PLAYERS).total_size
+        pool = StatePool(RSS_GAME, initial_cap, total_size)
+        ev = _PeakedTreeEvaluator()
+        config = MCTSConfig(
+            num_simulations=num_sims,
+            search_batch_size=4,
+            dirichlet_epsilon=0.0,
+            c_puct=1.0,
+            num_players=NUM_PLAYERS,
+            fpu_reduction=0.25,
+            min_real_sims_fraction=min_real_frac,
+        )
+
+        def _check_invariants(node: MCTSNode) -> None:
+            assert node.in_flight_count == 0
+            assert node.saved_count == 0
+            if node.expanded():
+                assert node.visit_counts is not None
+                assert node.in_flight_counts is not None
+                assert not node.in_flight_counts.any()
+                assert node.visit_count == 1 + int(node.visit_counts.sum())
+            for child in node.children.values():
+                _check_invariants(child)
+
+        state = GameState.from_array(game_state._array.copy(), NUM_PLAYERS)
+        reuse_root = None
+        moves_played = 0
+        for _ in range(15):
+            root = run_search(
+                RSS_GAME,
+                state if reuse_root is None else None,
+                ev,
+                config,
+                state_pool=pool,
+                reuse_root=reuse_root,
+            )
+            assert root.visit_counts is not None and root.legal_actions is not None
+            assert int(root.visit_counts.sum()) >= num_sims
+            _check_invariants(root)
+
+            action = int(root.legal_actions[int(np.argmax(root.visit_counts))])
+            status = DRIVER.apply_action(state, action)
+            moves_played += 1
+            if status == 2:  # STATUS_GAME_OVER
+                break
+            reuse_root = prepare_reuse_root(root, action, pool)
+            assert reuse_root is not None
+            _check_invariants(reuse_root)
+
+        assert moves_played == 15
+        assert pool.states.shape[0] > initial_cap

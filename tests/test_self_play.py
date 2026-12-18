@@ -672,3 +672,24 @@ def test_1889_self_play_saves_clean_cache_states():
     assert (record.states[:, g_off + gf.conn_dirty] == 0).all()
     assert (record.states[:, g_off + gf.route_dirty] == 0).all()
     assert (record.states[:, g_off + gf.hyp_dirty] == 0).all()
+
+
+def test_play_game_with_fpu_reduction_and_min_real_sims_fraction(evaluator):
+    """Self-play runs cleanly end-to-end with FPU reduction and reused-root sim floor."""
+    config = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        num_simulations=8,
+        search_batch_size=4,
+        dirichlet_epsilon=0.0,
+        fpu_reduction=0.25,
+        fpu_reduction_root=0.1,
+        min_real_sims_fraction=0.5,
+    )
+    record = play_game(
+        evaluator,
+        config,
+        game_seed=11,
+        rng=np.random.default_rng(11),
+    )
+    assert record.num_examples > 10
+    _assert_dense_policy_invariants(record)

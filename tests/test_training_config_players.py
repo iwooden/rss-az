@@ -212,6 +212,37 @@ def test_to_mcts_config_carries_nonfinite_check_flag() -> None:
     assert mcts_config.check_nonfinite is False
 
 
+def test_fpu_reduction_and_min_real_sims_config_validation_and_forwarding() -> None:
+    default = TrainingConfig()
+    assert default.fpu_reduction == 0.0
+    assert default.fpu_reduction_root == 0.0
+    assert default.min_real_sims_fraction == 0.0
+
+    config = TrainingConfig(
+        fpu_reduction=0.25,
+        fpu_reduction_root=0.1,
+        min_real_sims_fraction=0.5,
+    )
+    round_tripped = TrainingConfig.from_json(config.to_json())
+    assert round_tripped.fpu_reduction == pytest.approx(0.25)
+    assert round_tripped.fpu_reduction_root == pytest.approx(0.1)
+    assert round_tripped.min_real_sims_fraction == pytest.approx(0.5)
+
+    mcts_cfg = round_tripped.to_mcts_config()
+    assert mcts_cfg.fpu_reduction == pytest.approx(0.25)
+    assert mcts_cfg.fpu_reduction_root == pytest.approx(0.1)
+    assert mcts_cfg.min_real_sims_fraction == pytest.approx(0.5)
+
+    for bad in (-0.1, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="fpu_reduction"):
+            TrainingConfig(fpu_reduction=bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="fpu_reduction_root"):
+            TrainingConfig(fpu_reduction_root=bad)  # type: ignore[arg-type]
+    for bad in (-0.1, 1.1, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="min_real_sims_fraction"):
+            TrainingConfig(min_real_sims_fraction=bad)  # type: ignore[arg-type]
+
+
 def test_to_mcts_config_rejects_actual_num_players_outside_configured_range() -> None:
     config = TrainingConfig(num_players=0, min_players=3, max_players=5)
 

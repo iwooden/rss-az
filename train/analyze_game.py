@@ -22,7 +22,7 @@ import json
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -631,16 +631,18 @@ def analyze_game(
         c_puct_override=c_puct,
         num_players=num_players,
     )
-    mcts_config = MCTSConfig(
+    mcts_config = replace(
+        mcts_config,
         num_simulations=num_simulations,
-        c_puct=mcts_config.c_puct,
-        dirichlet_alpha=mcts_config.dirichlet_alpha,
-        dirichlet_epsilon=dirichlet_epsilon if dirichlet_epsilon is not None else mcts_config.dirichlet_epsilon,
-        dirichlet_dynamic=dirichlet_dynamic if dirichlet_dynamic is not None else mcts_config.dirichlet_dynamic,
-        dirichlet_alpha_numerator=mcts_config.dirichlet_alpha_numerator,
-        num_players=num_players,
+        dirichlet_epsilon=(
+            dirichlet_epsilon if dirichlet_epsilon is not None
+            else mcts_config.dirichlet_epsilon
+        ),
+        dirichlet_dynamic=(
+            dirichlet_dynamic if dirichlet_dynamic is not None
+            else mcts_config.dirichlet_dynamic
+        ),
         search_batch_size=search_batch_size,
-        check_nonfinite=mcts_config.check_nonfinite,
     )
 
     state_pool = StatePool(game, 2 * (num_simulations + 1), game.state_size(max_players))
