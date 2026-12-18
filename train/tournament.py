@@ -539,6 +539,7 @@ def _build_players(
     mcts_configs: list[MCTSConfig],
     terminal_rank_weights: list[float],
     terminal_rank_taus: list[float] | None = None,
+    terminal_margin_scales: list[float] | None = None,
 ) -> list[ModelPlayer]:
     """Build each checkpoint's evaluator, on its own model's input spec, and
     its search rules within the game's."""
@@ -547,9 +548,14 @@ def _build_players(
         if terminal_rank_taus is None
         else terminal_rank_taus
     )
+    margin_scales = (
+        [e.config.terminal_margin_scale for e in entries]
+        if terminal_margin_scales is None
+        else terminal_margin_scales
+    )
     players: list[ModelPlayer] = []
-    for e, mcts_config, terminal_rank_weight, terminal_rank_tau in zip(
-        entries, mcts_configs, terminal_rank_weights, taus, strict=True,
+    for e, mcts_config, terminal_rank_weight, terminal_rank_tau, terminal_margin_scale in zip(
+        entries, mcts_configs, terminal_rank_weights, taus, margin_scales, strict=True,
     ):
         assert e.model is not None, f"ModelEntry for {e.path} has no loaded model"
         input_spec = get_model_input_spec(e.config)
@@ -560,6 +566,7 @@ def _build_players(
             num_players=input_spec.num_players,
             terminal_rank_weight=terminal_rank_weight,
             terminal_rank_tau=terminal_rank_tau,
+            terminal_margin_scale=terminal_margin_scale,
             input_spec=input_spec,
         )
         seat_evaluator, view, rules = game_rules.seat(
@@ -582,6 +589,7 @@ def run_tournament(
     sample_moves: int = 0,
     workers: int = 1,
     terminal_rank_taus: list[float] | None = None,
+    terminal_margin_scales: list[float] | None = None,
 ) -> tuple[list[GameResult], float]:
     """Run the full tournament under ``game_rules`` (``_resolve_game_rules``).
     With ``workers`` > 1, games run in that many processes, each loading every
@@ -603,6 +611,7 @@ def run_tournament(
         players = _build_players(
             game, entries, device, num_players, max_players, game_rules,
             mcts_configs, terminal_rank_weights, terminal_rank_taus,
+            terminal_margin_scales,
         )
         max_sims = max(c.num_simulations for c in mcts_configs)
         state_pool = StatePool(game, 2 * (max_sims + 1), game.state_size(max_players))
@@ -661,7 +670,8 @@ def run_tournament(
         ]
         outcomes = _play_in_workers(workers, tasks, (
             [(e.path, e.c_puct) for e in entries], str(device), num_players, max_players,
-            mcts_configs, terminal_rank_weights, game_rules, sample_moves, terminal_rank_taus,
+            mcts_configs, terminal_rank_weights, game_rules, sample_moves,
+            terminal_rank_taus, terminal_margin_scales,
         ))
     else:
         outcomes = play_here()
@@ -712,6 +722,7 @@ def _init_worker(
     game_rules: GameRules,
     sample_moves: int,
     terminal_rank_taus: list[float] | None = None,
+    terminal_margin_scales: list[float] | None = None,
 ) -> None:
     """Load every checkpoint and build its player, as ``run_tournament`` does."""
     torch.set_num_threads(1)  # parallelism comes from the workers
@@ -722,7 +733,7 @@ def _init_worker(
     game = get_game(game_rules.game_config(entries[0].config))
     players = _build_players(
         game, entries, torch.device(device), num_players, max_players, game_rules,
-        mcts_configs, terminal_rank_weights, terminal_rank_taus,
+        mcts_configs, terminal_rank_weights, terminal_rank_taus, terminal_margin_scales,
     )
     max_sims = max(c.num_simulations for c in mcts_configs)
     _worker.update(
@@ -848,6 +859,11 @@ def main() -> None:
         help="Soft-rank tie-breaking temperature tau for terminal rewards "
              "(0=hard rank, >0=soft rank, default from each checkpoint)",
     )
+    parser.add_argument(
+        "--terminal-margin-scale", type=float, default=None,
+        help="Spread-calibrated tanh margin scale for terminal rewards "
+             "(0=legacy linear margin, >0=tanh margin, default from each checkpoint)",
+    )
     noise_group = parser.add_mutually_exclusive_group()
     noise_group.add_argument(
         "--no-dirichlet-noise", dest="dirichlet_epsilon",
@@ -895,6 +911,14 @@ def main() -> None:
     if args.terminal_rank_tau is not None and args.terminal_rank_tau < 0:
         print(f"Error: --terminal-rank-tau must be >= 0, got {args.terminal_rank_tau}")
         sys.exit(1)
+    if args.terminal_margin_scale is not None and (
+        not math.isfinite(args.terminal_margin_scale) or args.terminal_margin_scale < 0
+    ):
+        print(
+            f"Error: --terminal-margin-scale must be finite and >= 0, "
+            f"got {args.terminal_margin_scale}"
+        )
+        sys.exit(1)
 
     # Load models (or only metadata on CPU when workers load their own copies)
     if args.workers > 1:
@@ -940,6 +964,7 @@ def main() -> None:
     mcts_configs: list[MCTSConfig] = []
     terminal_blends: list[float] = []
     terminal_rank_taus: list[float] = []
+    terminal_margin_scales: list[float] = []
     for entry in entries:
         overrides: dict[str, Any] = {
             "num_simulations": args.simulations,
@@ -956,12 +981,16 @@ def main() -> None:
                                else entry.config.terminal_blend)
         terminal_rank_taus.append(args.terminal_rank_tau if args.terminal_rank_tau is not None
                                   else entry.config.terminal_rank_tau)
+        terminal_margin_scales.append(
+            args.terminal_margin_scale if args.terminal_margin_scale is not None
+            else entry.config.terminal_margin_scale
+        )
 
     # Run tournament
     results, elapsed = run_tournament(
         entries, device, tournament_num_players, tournament_max_players, mcts_configs,
         args.games_per_pair, args.seed, terminal_blends, game_rules, args.sample_moves,
-        args.workers, terminal_rank_taus,
+        args.workers, terminal_rank_taus, terminal_margin_scales,
     )
 
     # Build report

@@ -309,3 +309,109 @@ def test_muon_routes_value_output_to_aux_adamw_decay_group(v3: bool) -> None:
     assert id(value_out) not in _muon_param_ids(trainer)
     g = _group_of(id(value_out), list(trainer._aux_optimizer.param_groups))
     assert g is not None and g["weight_decay"] == 0.01
+
+
+def _make_trainer_with_vh_scale(
+    optimizer: str, value_head_lr_scale: float, *, v3: bool = True,
+) -> Trainer:
+    if v3:
+        module = _load_model_module("nn/transformer-v3.py")
+        model = module.RSSTransformerNet(module.TransformerConfig(
+            num_players=NUM_PLAYERS, num_layers=1,
+        ))
+    else:
+        model = RSSTransformerNet(
+            TransformerConfig(num_players=NUM_PLAYERS, phase_conditioning=True)
+        )
+    cfg = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        model_path=f"nn/transformer-v{3 if v3 else 2}.py",
+        optimizer=optimizer,
+        learning_rate=1e-3,
+        value_head_lr_scale=value_head_lr_scale,
+        weight_decay=0.01,
+        batch_size=8,
+        num_epochs=2,
+        training_steps_per_epoch=10,
+        warmup_epochs=0.5,
+        lr_min=1e-4,
+        lr_decay_end_epoch=2,
+    )
+    return Trainer(model, cfg, torch.device("cpu"))
+
+
+@pytest.mark.parametrize("optimizer", ["adamw", "muon"])
+def test_value_head_lr_scale_default_preserves_exact_groups(optimizer: str) -> None:
+    trainer = _make_trainer_with_vh_scale(optimizer, 1.0)
+    if optimizer == "adamw":
+        assert len(trainer.optimizer.param_groups) == 2
+        assert trainer._aux_optimizer is None
+    else:
+        assert len(trainer.optimizer.param_groups) == 1
+        assert trainer._aux_optimizer is not None
+        assert len(trainer._aux_optimizer.param_groups) == 2
+
+
+@pytest.mark.parametrize("optimizer", ["adamw", "muon"])
+def test_value_head_lr_scale_splits_and_scales_across_scheduler_steps(
+    optimizer: str,
+) -> None:
+    scale = 0.25
+    trainer = _make_trainer_with_vh_scale(optimizer, scale)
+    all_groups = _all_groups(trainer)
+
+    # Every trainable param still claimed exactly once.
+    model_ids = {id(p) for p in trainer.model.parameters() if p.requires_grad}
+    seen = [id(p) for g in all_groups for p in g["params"]]  # type: ignore[attr-defined]
+    assert len(seen) == len(set(seen))
+    assert set(seen) == model_ids
+
+    vh_param_ids = {
+        id(p)
+        for name, p in trainer.model.named_parameters()
+        if name == "value_head" or name.startswith("value_head.")
+    }
+    assert vh_param_ids, "expected model to have value_head parameters"
+
+    # Base LRs captured by LambdaLR must reflect scale on value_head groups only.
+    def base_lr_of(pid: int) -> float:
+        schedulers: list[torch.optim.lr_scheduler.LRScheduler] = [trainer.scheduler]
+        if trainer._aux_scheduler is not None:
+            schedulers.append(trainer._aux_scheduler)
+        for sch in schedulers:
+            for g, base_lr in zip(sch.optimizer.param_groups, sch.base_lrs, strict=True):
+                if any(id(p) == pid for p in g["params"]):
+                    return float(base_lr)
+        raise AssertionError("param missing from schedulers")
+
+    for name, param in trainer.model.named_parameters():
+        if not param.requires_grad:
+            continue
+        expected_base = 1e-3 * scale if id(param) in vh_param_ids else 1e-3
+        assert base_lr_of(id(param)) == pytest.approx(expected_base), name
+        group = _group_of(id(param), all_groups)
+        assert group is not None
+        if name.endswith(".bias"):
+            assert group["weight_decay"] == 0.0, name
+
+    if optimizer == "muon":
+        vh_hidden = trainer.model.get_submodule("value_head.0").weight
+        vh_out = trainer.model.get_submodule("value_head.2").weight
+        assert id(vh_hidden) in _muon_param_ids(trainer)
+        assert id(vh_out) not in _muon_param_ids(trainer)
+        assert trainer._aux_optimizer is not None
+        assert _group_of(id(vh_out), list(trainer._aux_optimizer.param_groups)) is not None
+
+    # Stepping LambdaLR must scale base and value_head groups proportionally.
+    for _ in range(8):
+        trainer.scheduler.step()
+        if trainer._aux_scheduler is not None:
+            trainer._aux_scheduler.step()
+        base_lr = trainer.lr
+        for name, param in trainer.model.named_parameters():
+            if not param.requires_grad:
+                continue
+            group = _group_of(id(param), all_groups)
+            assert group is not None
+            expected = base_lr * scale if id(param) in vh_param_ids else base_lr
+            assert group["lr"] == pytest.approx(expected), name

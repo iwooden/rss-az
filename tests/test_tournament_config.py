@@ -322,15 +322,17 @@ def test_workers_gt_1_avoids_parent_model_load_and_prints_1_indexed_epoch(
     monkeypatch.setattr(tournament, "_play_in_workers", fake_play_in_workers)
     monkeypatch.setattr(sys, "argv", [
         "tournament", f"{cp_a},{cp_b}", "--device", "cpu", "--workers", "2",
-        "--games-per-pair", "1", "--simulations", "2", "--terminal-rank-tau", "0.12",
+        "--games-per-pair", "1", "--simulations", "2",
+        "--terminal-rank-tau", "0.12", "--terminal-margin-scale", "0.25",
     ])
     tournament.main()
     out = capsys.readouterr().out
     # 0-indexed epochs 9 and 19 display as 1-indexed epochs 10 and 20.
     assert "transformer-1889 epoch 10" in out
     assert "transformer-1889 epoch 20" in out
-    # --terminal-rank-tau override is forwarded to workers.
-    assert captured_setup and captured_setup[0][-1] == [0.12, 0.12]
+    # --terminal-rank-tau and --terminal-margin-scale overrides are forwarded to workers.
+    assert captured_setup and captured_setup[0][-2] == [0.12, 0.12]
+    assert captured_setup[0][-1] == [0.25, 0.25]
 
 
 def test_terminal_rank_tau_cli_override_reaches_evaluator(
@@ -346,25 +348,33 @@ def test_terminal_rank_tau_cli_override_reaches_evaluator(
     save_checkpoint(cp_b, 1, create_model(cfg), {}, cfg, {}, {})
 
     seen_taus: list[float] = []
+    seen_scales: list[float] = []
     real_build = tournament._build_players
 
     def spy_build(*args, **kwargs):
         players = real_build(*args, **kwargs)
         seen_taus.extend(p.evaluator.terminal_rank_tau for p in players)
+        seen_scales.extend(p.evaluator.terminal_margin_scale for p in players)
         return players
 
     monkeypatch.setattr(tournament, "_build_players", spy_build)
     monkeypatch.setattr(tournament, "_play_game", lambda *a, **kw: [300, 200, 100])
     monkeypatch.setattr(sys, "argv", [
         "tournament", f"{cp_a},{cp_b}", "--device", "cpu", "--games-per-pair", "1",
-        "--simulations", "1", "--terminal-rank-tau", "0.15",
+        "--simulations", "1", "--terminal-rank-tau", "0.15", "--terminal-margin-scale", "0.25",
     ])
     tournament.main()
     assert seen_taus == [0.15, 0.15]
+    assert seen_scales == [0.25, 0.25]
 
-    # Negative tau is rejected cleanly.
+    # Negative tau / margin scale are rejected cleanly.
     monkeypatch.setattr(sys, "argv", [
         "tournament", f"{cp_a},{cp_b}", "--device", "cpu", "--terminal-rank-tau", "-0.1",
+    ])
+    with pytest.raises(SystemExit):
+        tournament.main()
+    monkeypatch.setattr(sys, "argv", [
+        "tournament", f"{cp_a},{cp_b}", "--device", "cpu", "--terminal-margin-scale", "-0.1",
     ])
     with pytest.raises(SystemExit):
         tournament.main()

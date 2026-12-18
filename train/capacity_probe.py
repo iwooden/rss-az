@@ -736,11 +736,13 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         "train_rows": split.train_rows,
         "holdout_rows": split.holdout_rows,
         "learning_rate": run_config.learning_rate,
+        "value_head_lr_scale": run_config.value_head_lr_scale,
         "lr_min": run_config.lr_min,
         "optimizer": run_config.optimizer,
         "weight_decay": run_config.weight_decay,
         "grad_clip": run_config.grad_clip,
         "value_loss_weight": run_config.value_loss_weight,
+        "aux_nw_loss_weight": run_config.aux_nw_loss_weight,
         "replay_priority_fraction": run_config.replay_priority_fraction,
     }
     results: dict[str, dict[str, Any]] = {}

@@ -264,6 +264,7 @@ def _strategy_data_worker(
         worker_idx,
         terminal_rank_weight=config.terminal_blend,
         terminal_rank_tau=config.terminal_rank_tau,
+        terminal_margin_scale=config.terminal_margin_scale,
     )
     total_size = get_layout(config.effective_max_players).total_size
     state_pool = StatePool(game, 2 * (config.max_simulations + 1), total_size)
@@ -791,6 +792,7 @@ def main() -> None:
                 num_players=config.effective_max_players,
                 terminal_rank_weight=config.terminal_blend,
                 terminal_rank_tau=config.terminal_rank_tau,
+                terminal_margin_scale=config.terminal_margin_scale,
                 eval_dtype=config.eval_dtype,
                 input_spec=model_input_spec,
             )

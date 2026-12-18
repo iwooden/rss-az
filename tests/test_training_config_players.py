@@ -450,3 +450,29 @@ def test_human_start_fractions_config_validation_and_json() -> None:
                 start_positions_path="x.npz",
                 human_start_fractions=[0.25, bad, 0.1],  # type: ignore[list-item]
             )
+
+
+def test_value_head_lr_scale_aux_nw_and_terminal_margin_scale_validation() -> None:
+    default = TrainingConfig()
+    assert default.value_head_lr_scale == 1.0
+    assert default.aux_nw_loss_weight == 0.0
+    assert default.terminal_margin_scale == 0.0
+
+    cfg = TrainingConfig(
+        value_head_lr_scale=0.25,
+        aux_nw_loss_weight=0.2,
+        terminal_margin_scale=0.25,
+    )
+    rt = TrainingConfig.from_json(cfg.to_json())
+    assert rt.value_head_lr_scale == pytest.approx(0.25)
+    assert rt.aux_nw_loss_weight == pytest.approx(0.2)
+    assert rt.terminal_margin_scale == pytest.approx(0.25)
+
+    for bad in (0.0, -0.5, float("nan"), float("inf"), True, "0.25"):
+        with pytest.raises(ValueError, match="value_head_lr_scale"):
+            TrainingConfig(value_head_lr_scale=bad)  # type: ignore[arg-type]
+    for bad in (-0.1, float("nan"), float("inf"), True, "0.2"):
+        with pytest.raises(ValueError, match="aux_nw_loss_weight"):
+            TrainingConfig(aux_nw_loss_weight=bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="terminal_margin_scale"):
+            TrainingConfig(terminal_margin_scale=bad)  # type: ignore[arg-type]

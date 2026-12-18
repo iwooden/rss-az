@@ -1065,6 +1065,7 @@ def format_replay_markdown(
             num_players,
             config.terminal_blend,
             config.terminal_rank_tau,
+            config.terminal_margin_scale,
         )
         tv_parts = [f"P{i}={terminal_values[i]:+.3f}" for i in range(num_players)]
         winner = max(range(num_players), key=lambda i: net_worths[i])
@@ -1608,6 +1609,7 @@ def analyze_replay(
         num_players=config.effective_max_players,
         terminal_rank_weight=config.terminal_blend,
         terminal_rank_tau=config.terminal_rank_tau,
+        terminal_margin_scale=config.terminal_margin_scale,
         eval_dtype=config.eval_dtype,
         input_spec=get_model_input_spec(config),
     )

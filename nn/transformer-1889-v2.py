@@ -136,6 +136,10 @@ class TransformerConfig:
     # Subtract the mean over real players from the tanh values, so each row
     # sums to zero like the terminal targets.
     zero_sum_values: bool = False
+    # Training-only auxiliary head predicting normalized zero-sum net-worth
+    # margins from player tokens. Off by default so existing checkpoints load
+    # with strict=True.
+    aux_nw_head: bool = False
 
     layout_version: int = field(default=INPUT_LAYOUT_VERSION, init=False)
     _input_size: int = field(init=False, repr=False)
@@ -144,6 +148,9 @@ class TransformerConfig:
     def __post_init__(self) -> None:
         assert isinstance(self.zero_sum_values, bool), (
             f"zero_sum_values must be bool, got {self.zero_sum_values!r}"
+        )
+        assert isinstance(self.aux_nw_head, bool), (
+            f"aux_nw_head must be bool, got {self.aux_nw_head!r}"
         )
         assert 3 <= self.num_players <= 5, f"num_players must be 3-5, got {self.num_players}"
         assert self.d_model > 0, f"d_model must be positive, got {self.d_model}"
@@ -465,6 +472,18 @@ class G1889TransformerNet(nn.Module):
             nn.Linear(d, 1),
             nn.Tanh(),
         )
+        # Training-only auxiliary net-worth margin head. Only executed when
+        # ``compute_aux_nw`` is True (Trainer enables it; inference/eval_server
+        # leaves it False for zero FLOPs and zero graph breaks).
+        self.compute_aux_nw: bool = False
+        self._last_aux_nw: torch.Tensor | None = None
+        if cfg.aux_nw_head:
+            self.aux_nw_head: nn.Sequential | None = nn.Sequential(
+                nn.Linear(d, d), nn.GELU(approximate=_GELU_APPROX),
+                nn.Linear(d, 1, bias=False),
+            )
+        else:
+            self.aux_nw_head = None
 
         self._init_weights()
 
@@ -836,13 +855,20 @@ class G1889TransformerNet(nn.Module):
         ).masked_fill(~legal_mask, -1e9)
 
         first, count = self._layout.rows[_PLAYER]
-        values = self.value_head(tokens[:, first:first + count]).squeeze(-1)
+        player_tokens = tokens[:, first:first + count]
+        values = self.value_head(player_tokens).squeeze(-1)
         if self.cfg.zero_sum_values:
             # Padded player rows are all-zero, including the key mask.
             present = (parts[_PLAYER][..., _KEY_MASK] > 0.5).to(values.dtype)
             count_present = present.sum(dim=1, keepdim=True).clamp_min(1.0)
             mean = (values * present).sum(dim=1, keepdim=True) / count_present
             values = (values - mean) * present
+        if self.aux_nw_head is not None and self.compute_aux_nw:
+            aux_nw = self.aux_nw_head(player_tokens).squeeze(-1).float()
+            aux_present = (parts[_PLAYER][..., _KEY_MASK] > 0.5).to(aux_nw.dtype)
+            aux_count = aux_present.sum(dim=1, keepdim=True).clamp_min(1.0)
+            aux_mean = (aux_nw * aux_present).sum(dim=1, keepdim=True) / aux_count
+            self._last_aux_nw = (aux_nw - aux_mean) * aux_present
         return policy_logits, values
 
     # ------------------------------------------------------------------
@@ -900,10 +926,13 @@ class G1889TransformerNet(nn.Module):
         reads raw choice features; it is 3-D, which the trainer keeps on AdamW
         with decay whatever this list holds.
         """
-        return [
+        layers: list[nn.Module] = [
             *self.row_proj.values(), self.tile_proj,
             self.choice_out, self.value_head[2],
         ]
+        if self.aux_nw_head is not None:
+            layers.append(self.aux_nw_head[2])
+        return layers
 
     # ------------------------------------------------------------------
     # Initialization
@@ -923,6 +952,8 @@ class G1889TransformerNet(nn.Module):
         # Pair-block attention starts behavior-preserving; training can learn
         # positive or negative head/layer-specific biases from zero.
         nn.init.zeros_(self.relation_bias_mult)
+        if self.aux_nw_head is not None:
+            nn.init.trunc_normal_(cast(nn.Linear, self.aux_nw_head[2]).weight, std=0.01)
         self._zero_unfilled_inputs()
 
     @torch.no_grad()
@@ -958,4 +989,5 @@ def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889Transforme
         num_layers=config.num_layers,
         ff_mult=config.ff_mult,
         zero_sum_values=config.zero_sum_values,
+        aux_nw_head=bool(getattr(config, "aux_nw_loss_weight", 0.0) > 0.0),
     ))

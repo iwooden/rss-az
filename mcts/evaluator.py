@@ -145,7 +145,11 @@ def _soft_rank_values(net_worths: list[int], num_players: int, rank_tau: float) 
 
 
 def compute_terminal_values(
-    net_worths: list[int], num_players: int, rank_weight: float = 0.5, rank_tau: float = 0.0,
+    net_worths: list[int],
+    num_players: int,
+    rank_weight: float = 0.5,
+    rank_tau: float = 0.0,
+    margin_scale: float = 0.0,
 ) -> np.ndarray:
     """Compute canonical reward values for a terminal game state.
 
@@ -156,9 +160,12 @@ def compute_terminal_values(
 
     Both components are zero-sum across players, so the blended result is
     also zero-sum (better utilization of the tanh value head's [-1, +1]
-    range). The margin uses a scale factor of n/(n-1) which guarantees
-    the result stays in [-1, +1] when all net worths are non-negative
-    (game rules ensure this — players cannot have negative net worth).
+    range). The legacy linear margin uses a scale factor of n/(n-1) which
+    guarantees the result stays in [-1, +1] when all net worths are
+    non-negative (game rules ensure this — players cannot have negative net
+    worth). With ``margin_scale > 0``, the margin uses a smooth spread-
+    calibrated ``tanh((nw - mean) / (margin_scale * mean))`` centered to zero
+    sum and rescaled only if ``max(|m|) > 1`` so it stays strictly in [-1, 1].
 
     When all players have zero net worth, all receive 0.0.
 
@@ -171,6 +178,9 @@ def compute_terminal_values(
             the soft rank's width as a share of the mean net worth
             (``_soft_rank_values``): where final net worths bunch, as in 1889,
             a hard rank turns on differences too small to predict.
+        margin_scale: 0 for the legacy linear margin ``n/(n-1) * (nw - mean) /
+            max_nw``. Above 0, the spread-calibrated tanh margin scale as a
+            share of the mean net worth.
 
     Returns:
         np.ndarray of shape (num_players,) with reward values per player.
@@ -188,13 +198,25 @@ def compute_terminal_values(
     if rank_weight >= 1.0:
         return rank_values
 
-    # Margin component: zero-sum net-worth deviation from mean, scaled by
-    # n/(n-1) so the range is exactly [-1, +1] for any NW distribution
     mean_nw = sum(net_worths) / num_players
-    scale = num_players / (num_players - 1)
-    margin_values = np.array(
-        [scale * (nw - mean_nw) / max_nw for nw in net_worths], dtype=np.float32
-    )
+    if margin_scale > 0.0:
+        if mean_nw <= 0.0:
+            margin_values = np.zeros(num_players, dtype=np.float32)
+        else:
+            nw_arr = np.asarray(net_worths, dtype=np.float64)
+            raw = np.tanh((nw_arr - mean_nw) / (margin_scale * mean_nw))
+            centered = raw - raw.mean()
+            max_abs = float(np.max(np.abs(centered)))
+            if max_abs > 1.0:
+                centered = centered / max_abs
+            margin_values = centered.astype(np.float32)
+    else:
+        # Margin component: zero-sum net-worth deviation from mean, scaled by
+        # n/(n-1) so the range is exactly [-1, +1] for any NW distribution
+        scale = num_players / (num_players - 1)
+        margin_values = np.array(
+            [scale * (nw - mean_nw) / max_nw for nw in net_worths], dtype=np.float32
+        )
 
     if rank_weight <= 0.0:
         return margin_values
@@ -214,11 +236,13 @@ class BaseEvaluator:
     def __init__(
         self, game: Game, num_players: int, terminal_rank_weight: float = 0.5,
         terminal_rank_tau: float = 0.0,
+        terminal_margin_scale: float = 0.0,
     ) -> None:
         self.game = game
         self.num_players = num_players
         self.terminal_rank_weight = terminal_rank_weight
         self.terminal_rank_tau = terminal_rank_tau
+        self.terminal_margin_scale = terminal_margin_scale
         self.num_tokens = game.num_tokens(num_players)
         self._num_players_from_row = game.num_players_from_row
 
@@ -250,6 +274,7 @@ class BaseEvaluator:
         scores = self.game.final_scores(state)
         return compute_terminal_values(
             scores, len(scores), self.terminal_rank_weight, self.terminal_rank_tau,
+            self.terminal_margin_scale,
         )
 
 
@@ -279,9 +304,13 @@ class NNEvaluator(BaseEvaluator):
                  num_players: int = 3, *,
                  terminal_rank_weight: float = 0.5,
                  terminal_rank_tau: float = 0.0,
+                 terminal_margin_scale: float = 0.0,
                  eval_dtype: str | None = None,
                  input_spec: ModelInputSpec | None = None) -> None:
-        super().__init__(game, num_players, terminal_rank_weight, terminal_rank_tau)
+        super().__init__(
+            game, num_players, terminal_rank_weight, terminal_rank_tau,
+            terminal_margin_scale,
+        )
         self.model = model
         self.device = device
         self._autocast_dtype = self._DTYPE_MAP.get(eval_dtype) if eval_dtype else None

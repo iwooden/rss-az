@@ -163,6 +163,7 @@ def play(
     evaluator = NNEvaluator(
         game, model, device, num_players=max_players, terminal_rank_weight=config.terminal_blend,
         terminal_rank_tau=config.terminal_rank_tau,
+        terminal_margin_scale=config.terminal_margin_scale,
         eval_dtype=None, input_spec=get_model_input_spec(config),
     )
     capacity = 2 * (max(config.max_simulations, epoch_config.num_simulations) + 1)

@@ -1147,3 +1147,115 @@ def test_the_logit_diagnostics(groups, model_for):
         legal = inputs.mask[rows, OFFSETS[phase]]
         expected = logits[rows, OFFSETS[phase]][legal].abs().mean() if legal.any() else torch.tensor(0.0)
         assert torch.isclose(stats[2 * index], expected, atol=1e-5)
+
+
+def test_aux_nw_head_inference_skip_training_heldout_and_checkpoint(groups, tmp_path):
+    """Training-only aux_nw_head: skipped during inference (0 graph breaks),
+    trains cleanly on real net worths, returns 0 without NaN on legacy -1 rows,
+    reports heldout/aux_nw_mse, and round-trips checkpoints with strict=True."""
+    from games import get_game
+    from train import main as main_module
+    from train.replay_buffer import ReplayBuffer
+
+    inputs = groups['capacity 5']
+    cfg_aux = _config(
+        optimizer='muon', learning_rate=3e-4, weight_decay=0.01,
+        batch_size=4, num_epochs=1, training_steps_per_epoch=4, warmup_epochs=0,
+        zero_sum_values=True, aux_nw_loss_weight=0.25, heldout_rows=100,
+    )
+    model: Any = create_model(cfg_aux)
+    assert model.aux_nw_head is not None
+    assert model.compute_aux_nw is False
+    assert model.aux_nw_head[2] in model.input_output_layers()
+
+    # Inference with compute_aux_nw=False skips aux_nw_head and returns 2-tuple.
+    hook_calls = 0
+
+    def _count_aux(_m, _in, _out):
+        nonlocal hook_calls
+        hook_calls += 1
+
+    handle = model.aux_nw_head.register_forward_hook(_count_aux)
+    try:
+        model.eval()
+        with torch.inference_mode():
+            out = model(inputs.x[:4], inputs.mask[:4])
+        assert isinstance(out, tuple) and len(out) == 2
+        assert hook_calls == 0 and model._last_aux_nw is None
+    finally:
+        handle.remove()
+
+    # Dynamo traces inference with compute_aux_nw=False with 0 graph breaks.
+    x_tr, m_tr = inputs.x[:4].clone(), inputs.mask[:4]
+    mark_unbacked(x_tr, 0)
+    with torch.inference_mode():
+        explanation = explain(model)(x_tr, m_tr)
+    assert explanation.graph_break_count == 0, explanation.break_reasons
+
+    # Trainer enables compute_aux_nw and computes finite aux_nw_loss.
+    game = get_game(cfg_aux)
+    trainer = Trainer(model, cfg_aux, torch.device('cpu'))
+    assert model.compute_aux_nw is True
+
+    # Verify zero-sum centering and padded-slot zeroing of aux_nw output.
+    model.eval()
+    with torch.no_grad():
+        model(inputs.x[:6], inputs.mask[:6])
+    aux_out = model._last_aux_nw
+    assert aux_out is not None and aux_out.shape == (6, 5)
+    real_mask = _real_players(inputs)[:6]
+    assert torch.allclose((aux_out * real_mask).sum(dim=1), torch.zeros(6), atol=1e-5)
+    assert torch.equal(aux_out[~real_mask], torch.zeros_like(aux_out[~real_mask]))
+
+    # Build a replay buffer with valid net worths and test train_step + score_batches + heldout.
+    buf = ReplayBuffer(game, 32, game.state_size(5), 5, min_players=3, max_players=5)
+    buf.begin_epoch(0)
+    samples = inputs.samples[:4]
+    states = np.stack([s.row for s in samples])
+    phases = np.array([s.phase for s in samples], dtype=np.int8)
+    masks = inputs.mask[:4].numpy().astype(np.uint8)
+    pt = masks.astype(np.float32)
+    pt /= pt.sum(axis=1, keepdims=True)
+    vt = np.zeros((4, 5), dtype=np.float32)
+    pcs = np.array([s.num_players for s in samples], dtype=np.uint8)
+    nws = np.full((4, 5), -1, dtype=np.int32)
+    for i, s in enumerate(samples):
+        nws[i, :s.num_players] = [4000 - 400 * p for p in range(s.num_players)]
+    buf.add_stacked(states, phases, masks, pt, vt, player_counts=pcs, net_worths=nws)
+
+    model.train()
+    before_w = model.aux_nw_head[2].weight.detach().clone()
+    losses = trainer.train_step(buf, 4, np.random.default_rng(0))
+    assert "aux_nw_loss" in losses and math.isfinite(losses["aux_nw_loss"]) and losses["aux_nw_loss"] > 0.0
+    assert not torch.equal(model.aux_nw_head[2].weight.detach(), before_w)
+
+    rows = buf.rows_oldest_first()
+    ce, ent, sqerr = trainer.score_batches([rows])
+    assert len(ce) == len(ent) == len(sqerr) == 4
+    assert trainer.last_aux_nw_mse is not None and math.isfinite(trainer.last_aux_nw_mse)
+    heldout = main_module._heldout_scalars(trainer, buf, cfg_aux, 0, game.policy.phase_names)
+    assert "heldout/aux_nw_mse" in heldout and heldout["heldout/aux_nw_mse"] == pytest.approx(trainer.last_aux_nw_mse)
+
+    # Legacy buffer with -1 net_worths produces 0.0 aux_nw_loss with no NaN.
+    legacy_buf = ReplayBuffer(game, 16, game.state_size(5), 5, min_players=3, max_players=5)
+    legacy_buf.add_stacked(states, phases, masks, pt, vt, player_counts=pcs, net_worths=None)
+    legacy_losses = trainer.train_step(legacy_buf, 4, np.random.default_rng(1))
+    assert legacy_losses["aux_nw_loss"] == 0.0
+    assert math.isfinite(legacy_losses["total_loss"])
+
+    # Checkpoint round-trip with aux_nw_loss_weight > 0 loads cleanly with strict=True.
+    cp_path = tmp_path / "aux_cp.pt"
+    save_checkpoint(
+        path=cp_path, epoch=0, model=model, trainer_state=trainer.state_dict(),
+        config=cfg_aux, metrics={}, buffer_stats={"size": 4, "capacity": 32},
+    )
+    loaded, loaded_cfg, _ = load_model_from_checkpoint(cp_path, torch.device('cpu'))
+    assert loaded_cfg.aux_nw_loss_weight == pytest.approx(0.25)
+    assert getattr(loaded, "aux_nw_head", None) is not None
+    assert getattr(loaded, "compute_aux_nw", True) is False
+    model.eval()
+    loaded.eval()
+    with torch.inference_mode():
+        a_logits, a_vals = model(inputs.x[:4], inputs.mask[:4])
+        b_logits, b_vals = loaded(inputs.x[:4], inputs.mask[:4])
+    assert torch.equal(a_logits, b_logits) and torch.equal(a_vals, b_vals)

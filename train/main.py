@@ -1008,6 +1008,13 @@ def _heldout_scalars(
         suffix = "" if group == "all" else f"_{group}"
         scalars[f"heldout/value_mse{suffix}"] = measures["value_mse"]
         scalars[f"heldout/policy_kl{suffix}"] = measures["policy_kl"]
+    if trainer.last_aux_nw_scores is not None:
+        aux_sqerr, aux_valid = trainer.last_aux_nw_scores
+        for group, rows_in in groups.items():
+            denom = float(aux_valid[rows_in].sum())
+            if denom > 0.0:
+                suffix = "" if group == "all" else f"_{group}"
+                scalars[f"heldout/aux_nw_mse{suffix}"] = float(aux_sqerr[rows_in].sum() / denom)
     return scalars
 
 
@@ -1478,6 +1485,7 @@ def main() -> None:
             game, model, device, num_players=max_players,
             terminal_rank_weight=config.terminal_blend,
             terminal_rank_tau=config.terminal_rank_tau,
+            terminal_margin_scale=config.terminal_margin_scale,
             eval_dtype=config.eval_dtype,
             input_spec=model_input_spec,
         )
@@ -1815,22 +1823,22 @@ def main() -> None:
 
                     # Per-step Tensorboard
                     if (step + 1) % config.log_interval == 0:
-                        logger.log_scalars(
-                            trainer.global_step,
-                            {
-                                "loss/total": losses["total_loss"],
-                                "loss/policy": losses["policy_loss"],
-                                "loss/value": losses["value_loss"],
-                                "loss/policy_target_entropy": losses[
-                                    "policy_target_entropy"
-                                ],
-                                "loss/policy_loss_residual": losses[
-                                    "policy_loss_residual"
-                                ],
-                                "loss/policy_kl": losses["policy_kl"],
-                                "lr": trainer.lr,
-                            },
-                        )
+                        step_scalars = {
+                            "loss/total": losses["total_loss"],
+                            "loss/policy": losses["policy_loss"],
+                            "loss/value": losses["value_loss"],
+                            "loss/policy_target_entropy": losses[
+                                "policy_target_entropy"
+                            ],
+                            "loss/policy_loss_residual": losses[
+                                "policy_loss_residual"
+                            ],
+                            "loss/policy_kl": losses["policy_kl"],
+                            "lr": trainer.lr,
+                        }
+                        if "aux_nw_loss" in losses:
+                            step_scalars["train/aux_nw_loss"] = losses["aux_nw_loss"]
+                        logger.log_scalars(trainer.global_step, step_scalars)
 
                 logger.end_training()
                 if eval_servers:
@@ -1855,6 +1863,8 @@ def main() -> None:
                     "epoch/training_steps": float(training_steps_done),
                     **_heldout_over_train(heldout, avg_losses),
                 }
+                if "aux_nw_loss" in avg_losses:
+                    epoch_scalars["epoch/aux_nw_loss_avg"] = avg_losses["aux_nw_loss"]
                 if "grad_norm" in avg_losses:
                     epoch_scalars["epoch/grad_norm_avg"] = avg_losses["grad_norm"]
                     epoch_scalars["epoch/grad_norm_max"] = avg_losses["grad_norm_max"]

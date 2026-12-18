@@ -563,6 +563,7 @@ class ReplayBuffer:
         relations_out: np.ndarray | None = None,
         player_counts_out: np.ndarray | None = None,
         is_weights_out: np.ndarray | None = None,
+        net_worths_out: np.ndarray | None = None,
     ) -> None:
         """Fill caller-provided arrays with a random batch.
 
@@ -587,6 +588,8 @@ class ReplayBuffer:
         legal_masks_out[:] = self._legal_masks[indices]
         policy_targets_out[:] = self._policy_targets[indices]
         value_targets_out[:] = self._value_targets[indices]
+        if net_worths_out is not None:
+            net_worths_out[:] = self._net_worths[indices]
         if relations_out is not None:
             self._fill_relations_batch(
                 [states_out[i] for i in range(batch_size)],

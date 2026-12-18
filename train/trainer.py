@@ -91,6 +91,38 @@ def value_row_sqerr(
     return value_sqerr.masked_fill(~value_mask, 0.0).sum(dim=1), value_mask
 
 
+def aux_nw_row_sqerr(
+    aux_nw: torch.Tensor, net_worths: torch.Tensor, player_counts: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Each row's squared auxiliary net-worth margin error summed over real
+    players, and each row's valid real-player count (0 on legacy/invalid rows).
+
+    A row is valid iff every real player has ``net_worth >= 0`` and the real
+    players' mean net worth is positive. On valid rows the target is
+    ``((nw - mean) / (0.25 * max(mean, 1))).clamp(-2, 2)``, zero-centered over
+    real players and zeroed on padded slots.
+    """
+    player_ids = torch.arange(aux_nw.shape[1], device=aux_nw.device)
+    real_mask = player_ids.unsqueeze(0) < player_counts.unsqueeze(1)
+    nw_f = net_worths.to(aux_nw.dtype)
+    real_f = real_mask.to(aux_nw.dtype)
+    counts_f = player_counts.to(aux_nw.dtype).clamp_min(1.0)
+
+    non_neg_real = (net_worths >= 0) | (~real_mask)
+    nw_real = nw_f * real_f
+    mean_nw = nw_real.sum(dim=1, keepdim=True) / counts_f.unsqueeze(1)
+    valid_row = non_neg_real.all(dim=1) & (mean_nw.squeeze(1) > 0.0)
+
+    denom = (0.25 * mean_nw).clamp_min(1.0)
+    raw_target = ((nw_f - mean_nw) / denom).clamp(-2.0, 2.0) * real_f
+    target_mean = raw_target.sum(dim=1, keepdim=True) / counts_f.unsqueeze(1)
+    target = (raw_target - target_mean) * real_f
+
+    valid_f = valid_row.to(aux_nw.dtype)
+    sqerr = (aux_nw - target).square() * real_f
+    return sqerr.sum(dim=1) * valid_f, counts_f * valid_f
+
+
 def summarize_scores(
     cross_entropy: np.ndarray,
     target_entropy: np.ndarray,
@@ -156,6 +188,18 @@ class Trainer:
         if isinstance(value_head, torch.nn.Module):
             value_head.register_forward_hook(self._capture_raw_values)
 
+        # Training-only auxiliary dense net-worth margin head (opt-in).
+        aux_nw_head = getattr(self._base_model, "aux_nw_head", None)
+        self._aux_nw_active = (
+            config.aux_nw_loss_weight > 0.0
+            and isinstance(aux_nw_head, torch.nn.Module)
+        )
+        if self._aux_nw_active:
+            setattr(self._base_model, "compute_aux_nw", True)
+        self.last_aux_nw_mse: float | None = None
+        self.last_aux_nw_scores: tuple[np.ndarray, np.ndarray] | None = None
+        self._last_row_aux_nw: tuple[np.ndarray, np.ndarray] | None = None
+
         # --- Optimizer setup ---
         if config.optimizer == "muon":
             self._setup_muon(model, config)
@@ -214,13 +258,25 @@ class Trainer:
                 for group, base_lr in zip(scheduler.optimizer.param_groups, scheduler.base_lrs):
                     group["lr"] = base_lr * factor
 
+    @staticmethod
+    def _is_value_head_module(module_name: str) -> bool:
+        """Whether ``module_name`` belongs to the model's ``value_head``."""
+        clean = module_name.removeprefix("_orig_mod.")
+        return clean == "value_head" or clean.startswith("value_head.")
+
     def _setup_adamw(
         self, model: torch.nn.Module, config: TrainingConfig
     ) -> None:
-        """Standard AdamW with decay/no-decay param groups."""
-        decay_params = []
-        no_decay_params = []
+        """Standard AdamW with decay/no-decay param groups (and optional
+        separate ``value_head`` LR groups)."""
+        scale = float(config.value_head_lr_scale)
+        split_vh = scale != 1.0
+        decay_params: list[torch.nn.Parameter] = []
+        no_decay_params: list[torch.nn.Parameter] = []
+        vh_decay_params: list[torch.nn.Parameter] = []
+        vh_no_decay_params: list[torch.nn.Parameter] = []
         for module_name, module in model.named_modules():
+            in_vh = split_vh and self._is_value_head_module(module_name)
             for pname, param in module.named_parameters(recurse=False):
                 if not param.requires_grad:
                     continue
@@ -238,14 +294,36 @@ class Trainer:
                     or pname in ("relation_bias_mult", "relation_gains")
                     or (module_name.endswith("phase_mod") and pname == "weight")
                 )
-                if no_weight_decay:
+                if in_vh:
+                    if no_weight_decay:
+                        vh_no_decay_params.append(param)
+                    else:
+                        vh_decay_params.append(param)
+                elif no_weight_decay:
                     no_decay_params.append(param)
                 else:
                     decay_params.append(param)
-        self.optimizer: torch.optim.Optimizer = torch.optim.AdamW([
+        groups: list[dict[str, Any]] = [
             {"params": decay_params, "weight_decay": config.weight_decay},
             {"params": no_decay_params, "weight_decay": 0.0},
-        ], lr=config.learning_rate)
+        ]
+        if split_vh:
+            value_lr = config.learning_rate * scale
+            if vh_decay_params:
+                groups.append({
+                    "params": vh_decay_params,
+                    "weight_decay": config.weight_decay,
+                    "lr": value_lr,
+                })
+            if vh_no_decay_params:
+                groups.append({
+                    "params": vh_no_decay_params,
+                    "weight_decay": 0.0,
+                    "lr": value_lr,
+                })
+        self.optimizer: torch.optim.Optimizer = torch.optim.AdamW(
+            groups, lr=config.learning_rate,
+        )
         self._aux_optimizer: torch.optim.Optimizer | None = None
 
     def _setup_muon(
@@ -255,6 +333,8 @@ class Trainer:
 
         Uses adjust_lr_fn="match_rms_adamw" (Moonshot) so Muon reuses
         the same LR and weight decay as AdamW — no separate tuning needed.
+        When ``config.value_head_lr_scale != 1.0``, ``value_head`` parameters
+        get their own Muon / AdamW param groups with scaled LR.
         """
         # Input projections read raw features and output layers emit logits
         # or values; several are rank-1, where orthogonalization only rescales.
@@ -263,10 +343,16 @@ class Trainer:
         if input_output_layers is None:
             raise TypeError("Muon requires the model to define input_output_layers()")
         io_layer_ids = {id(layer) for layer in input_output_layers()}
+        scale = float(config.value_head_lr_scale)
+        split_vh = scale != 1.0
         muon_params: list[torch.nn.Parameter] = []
+        vh_muon_params: list[torch.nn.Parameter] = []
         adam_decay: list[torch.nn.Parameter] = []
         adam_no_decay: list[torch.nn.Parameter] = []
+        vh_adam_decay: list[torch.nn.Parameter] = []
+        vh_adam_no_decay: list[torch.nn.Parameter] = []
         for module_name, module in model.named_modules():
+            in_vh = split_vh and self._is_value_head_module(module_name)
             for pname, param in module.named_parameters(recurse=False):
                 if not param.requires_grad:
                     continue
@@ -292,18 +378,49 @@ class Trainer:
                     and not no_weight_decay
                     and id(module) not in io_layer_ids
                 ):
-                    muon_params.append(param)
+                    if in_vh:
+                        vh_muon_params.append(param)
+                    else:
+                        muon_params.append(param)
                 elif no_weight_decay:
-                    adam_no_decay.append(param)
+                    if in_vh:
+                        vh_adam_no_decay.append(param)
+                    else:
+                        adam_no_decay.append(param)
                 else:
-                    adam_decay.append(param)
+                    if in_vh:
+                        vh_adam_decay.append(param)
+                    else:
+                        adam_decay.append(param)
 
-        self.optimizer = torch.optim.Muon(
-            muon_params,
-            lr=config.learning_rate,
-            weight_decay=config.weight_decay,
-            adjust_lr_fn="match_rms_adamw",
-        )
+        value_lr = config.learning_rate * scale
+        if not split_vh:
+            self.optimizer = torch.optim.Muon(
+                muon_params,
+                lr=config.learning_rate,
+                weight_decay=config.weight_decay,
+                adjust_lr_fn="match_rms_adamw",
+            )
+        else:
+            muon_groups: list[dict[str, Any]] = []
+            if muon_params:
+                muon_groups.append({
+                    "params": muon_params,
+                    "weight_decay": config.weight_decay,
+                    "lr": config.learning_rate,
+                })
+            if vh_muon_params:
+                muon_groups.append({
+                    "params": vh_muon_params,
+                    "weight_decay": config.weight_decay,
+                    "lr": value_lr,
+                })
+            self.optimizer = torch.optim.Muon(
+                muon_groups,
+                lr=config.learning_rate,
+                weight_decay=config.weight_decay,
+                adjust_lr_fn="match_rms_adamw",
+            )
 
         aux_groups: list[dict[str, Any]] = []
         if adam_decay:
@@ -313,6 +430,18 @@ class Trainer:
         if adam_no_decay:
             aux_groups.append({
                 "params": adam_no_decay, "weight_decay": 0.0,
+            })
+        if vh_adam_decay:
+            aux_groups.append({
+                "params": vh_adam_decay,
+                "weight_decay": config.weight_decay,
+                "lr": value_lr,
+            })
+        if vh_adam_no_decay:
+            aux_groups.append({
+                "params": vh_adam_no_decay,
+                "weight_decay": 0.0,
+                "lr": value_lr,
             })
         self._aux_optimizer = (
             torch.optim.AdamW(aux_groups, lr=config.learning_rate)
@@ -380,6 +509,9 @@ class Trainer:
         self._vt_h_np = self._vt_h.numpy()
         self._w_h = torch.empty(cap, dtype=torch.float32, pin_memory=pm)
         self._w_h_np = self._w_h.numpy()
+        if self._aux_nw_active:
+            self._nw_h = torch.empty((cap, N), dtype=torch.int32, pin_memory=pm)
+            self._nw_h_np = self._nw_h.numpy()
 
         if pm:
             self._tok_d = torch.empty(
@@ -396,6 +528,10 @@ class Trainer:
             )
             self._vt_d = torch.empty((cap, N), dtype=torch.float32, device=self.device)
             self._w_d = torch.empty(cap, dtype=torch.float32, device=self.device)
+            if self._aux_nw_active:
+                self._nw_d = torch.empty(
+                    (cap, N), dtype=torch.int32, device=self.device,
+                )
         else:
             self._tok_d = self._tok_h
             self._rel_d = self._rel_h
@@ -405,6 +541,8 @@ class Trainer:
             self._pt_d = self._pt_h
             self._vt_d = self._vt_h
             self._w_d = self._w_h
+            if self._aux_nw_active:
+                self._nw_d = self._nw_h
 
         self._scratch_cap = cap
 
@@ -424,6 +562,8 @@ class Trainer:
         self._pt_d[:n].copy_(self._pt_h[:n], non_blocking=True)
         self._vt_d[:n].copy_(self._vt_h[:n], non_blocking=True)
         self._w_d[:n].copy_(self._w_h[:n], non_blocking=True)
+        if self._aux_nw_active:
+            self._nw_d[:n].copy_(self._nw_h[:n], non_blocking=True)
 
     def _fill_token_batch(self, n: int) -> None:
         """Fill ``_tok_h_np[:n]`` from ``_states_np[:n]`` via the batched
@@ -550,6 +690,7 @@ class Trainer:
             ),
             player_counts_out=self._pc_h_np[:B],
             is_weights_out=self._w_h_np[:B],
+            net_worths_out=(self._nw_h_np[:B] if self._aux_nw_active else None),
         )
 
         # NaN in any training target is a self-play inference bug —
@@ -592,6 +733,8 @@ class Trainer:
         # -1e9 via ``legal_masks``, so log_softmax normalizes over the
         # legal set only (illegal log-probs are ~-∞ × 0 = 0 in the loss).
         self._raw_values = None
+        if self._aux_nw_active:
+            setattr(self._base_model, "_last_aux_nw", None)
         policy_logits, values = self._forward(B, legal_masks, relation_rows)
         raw_values = self._raw_values
 
@@ -638,6 +781,26 @@ class Trainer:
             self.config.policy_loss_weight * reported_policy_loss
             + self.config.value_loss_weight * value_loss
         )
+
+        aux_nw_loss: torch.Tensor | None = None
+        if self._aux_nw_active:
+            aux_nw_pred: torch.Tensor | None = getattr(
+                self._base_model, "_last_aux_nw", None,
+            )
+            if aux_nw_pred is not None:
+                aux_sqerr, aux_valid_players = aux_nw_row_sqerr(
+                    aux_nw_pred, self._nw_d[:B], player_counts,
+                )
+                valid_denom = (is_weights * aux_valid_players).sum()
+                aux_nw_loss = torch.where(
+                    valid_denom > 0.0,
+                    (is_weights * aux_sqerr).sum() / valid_denom.clamp_min(1e-12),
+                    aux_sqerr.sum() * 0.0,
+                )
+                total_loss = total_loss + self.config.aux_nw_loss_weight * aux_nw_loss
+                reported_total_loss = (
+                    reported_total_loss + self.config.aux_nw_loss_weight * aux_nw_loss
+                )
 
         # Per-phase policy loss: scatter-add weighted rows into a
         # (num_phases,) bucket tensor using phase_ids as the index. Single
@@ -707,6 +870,9 @@ class Trainer:
         pass_stats = self._pass_action_logit_abs(
             policy_logits, legal_masks, phase_ids,
         )
+        tail_scalars = [total_loss.detach(), policy_loss.detach()]
+        if aux_nw_loss is not None:
+            tail_scalars.append(aux_nw_loss.detach())
         all_scalars = torch.cat([
             torch.stack([
                 reported_policy_loss.detach(), value_loss.detach(),
@@ -719,7 +885,7 @@ class Trainer:
             per_count_value_means,
             raw_value_stats.to(per_count_value_means.dtype),
             per_phase_entropy_means,
-            torch.stack([total_loss.detach(), policy_loss.detach()]),
+            torch.stack(tail_scalars),
         ])
 
         # Backward + optimize
@@ -748,6 +914,7 @@ class Trainer:
         # mid-step GPU sync between forward and backward).
         scalars = all_scalars.tolist()
         grad_norm_value = scalars.pop() if self.config.grad_clip > 0 else None
+        aux_nw_loss_value = scalars.pop() if aux_nw_loss is not None else None
         raw_policy_loss = scalars.pop()
         raw_total_loss = scalars.pop()
         if math.isnan(raw_total_loss):
@@ -799,6 +966,9 @@ class Trainer:
             result["value_raw_mean_abs"] = scalars[raw_offset + 1]
             result["value_raw_saturated"] = scalars[raw_offset + 2]
 
+        if aux_nw_loss_value is not None:
+            result["aux_nw_loss"] = aux_nw_loss_value
+
         if grad_norm_value is not None:
             result["grad_norm"] = grad_norm_value
             result["grad_clipped"] = float(grad_norm_value > self.config.grad_clip)
@@ -812,12 +982,17 @@ class Trainer:
         policy_targets: np.ndarray,
         value_targets: np.ndarray,
         player_counts: np.ndarray,
+        *,
+        net_worths: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Each row's policy cross-entropy, target entropy, and squared value
         error summed over real players, by ``train_step``'s input path and loss
         functions, with no update. The caller sets the model's mode.
 
-        ``value_targets`` are padded to the buffer's max_players.
+        ``value_targets`` are padded to the buffer's max_players. When the
+        auxiliary net-worth head is active and ``net_worths`` are supplied,
+        per-row auxiliary squared error and valid player counts are saved in
+        ``_last_row_aux_nw`` for ``score_batches``.
         """
         B = len(states)
         self._ensure_scratch(B)
@@ -835,10 +1010,26 @@ class Trainer:
         self._pt_h_np[:B] = policy_targets
         self._vt_h_np[:B] = value_targets
         self._pc_h_np[:B] = player_counts
+        if self._aux_nw_active and net_worths is not None:
+            self._nw_h_np[:B] = net_worths
+            setattr(self._base_model, "_last_aux_nw", None)
         relation_rows = self._ship_inputs(B)
         policy_logits, values = self._forward(B, self._mask_d[:B].to(torch.bool), relation_rows)
         cross_entropy, target_entropy = policy_row_losses(policy_logits, self._pt_d[:B])
         value_sqerr, _ = value_row_sqerr(values, self._vt_d[:B], self._pc_d[:B])
+        self._last_row_aux_nw = None
+        if self._aux_nw_active and net_worths is not None:
+            aux_nw_pred: torch.Tensor | None = getattr(
+                self._base_model, "_last_aux_nw", None,
+            )
+            if aux_nw_pred is not None:
+                aux_sqerr, aux_valid = aux_nw_row_sqerr(
+                    aux_nw_pred, self._nw_d[:B], self._pc_d[:B],
+                )
+                self._last_row_aux_nw = (
+                    aux_sqerr.cpu().numpy(),
+                    aux_valid.cpu().numpy(),
+                )
         return (
             cross_entropy.cpu().numpy(),
             target_entropy.cpu().numpy(),
@@ -851,19 +1042,37 @@ class Trainer:
         """``score_rows`` over ``batches`` of rows, keyed as the replay
         buffer's columns, in eval mode; the model's mode is restored after.
         Returns every row's policy cross-entropy, target entropy, and squared
-        value error summed over real players, in order."""
+        value error summed over real players, in order. When the auxiliary
+        net-worth head is active and batches carry ``net_worths``, also
+        populates ``last_aux_nw_mse`` and ``last_aux_nw_scores``."""
         was_training = self.model.training
         self.model.eval()
+        self.last_aux_nw_mse = None
+        self.last_aux_nw_scores = None
+        aux_parts: list[tuple[np.ndarray, np.ndarray]] = []
+        scores: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
         try:
-            scores = [
-                self.score_rows(
-                    rows["states"], rows["legal_masks"], rows["policy_targets"],
-                    rows["value_targets"], rows["player_counts"],
-                )
-                for rows in batches
-            ]
+            for rows in batches:
+                if self._aux_nw_active and "net_worths" in rows:
+                    scores.append(self.score_rows(
+                        rows["states"], rows["legal_masks"], rows["policy_targets"],
+                        rows["value_targets"], rows["player_counts"],
+                        net_worths=rows["net_worths"],
+                    ))
+                    if self._last_row_aux_nw is not None:
+                        aux_parts.append(self._last_row_aux_nw)
+                else:
+                    scores.append(self.score_rows(
+                        rows["states"], rows["legal_masks"], rows["policy_targets"],
+                        rows["value_targets"], rows["player_counts"],
+                    ))
         finally:
             self.model.train(was_training)
+        if aux_parts:
+            aux_sqerr, aux_valid = (np.concatenate(part) for part in zip(*aux_parts))
+            self.last_aux_nw_scores = (aux_sqerr, aux_valid)
+            denom = float(aux_valid.sum())
+            self.last_aux_nw_mse = float(aux_sqerr.sum() / denom) if denom > 0.0 else 0.0
         cross_entropy, target_entropy, value_sqerr = (np.concatenate(part) for part in zip(*scores))
         return cross_entropy, target_entropy, value_sqerr
 

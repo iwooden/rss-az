@@ -190,13 +190,18 @@ Notes below name RSS's implementations where they matter
   0.75. Rank spaces +1..-1 evenly with averaged ties. Margin is
   `n/(n-1) * (nw - mean) / max_nw`. In-tree terminal nodes use the same reward.
   Evaluators default to 0.5, so pass `config.terminal_blend`.
-- **Optional soft rank.** With `terminal_rank_tau` > 0 (default 0; 1889-v1's
-  config sets 0.05), the rank term is each player's mean over opponents of
-  `tanh((nw - opponent_nw) / (tau * mean_nw))`. It equals the hard rank once
-  every gap is several `tau` wide and keeps its tie values, but a near-tie no
-  longer swings the target by a whole place. It is for games whose final net
-  worths bunch, as 1889's do ([`1889/v1-review.md`](../1889/v1-review.md) §3).
-  Evaluators default to 0, so pass `config.terminal_rank_tau` beside the blend.
+- **Optional soft rank and calibrated margin.** With `terminal_rank_tau` > 0
+  (default 0; 1889-v1's config sets 0.05), the rank term is each player's mean
+  over opponents of `tanh((nw - opponent_nw) / (tau * mean_nw))`. It equals the
+  hard rank once every gap is several `tau` wide and keeps its tie values, but
+  a near-tie no longer swings the target by a whole place. With
+  `terminal_margin_scale` > 0 (default 0), the margin term replaces the legacy
+  `n/(n-1) * (nw - mean) / max_nw` with `tanh((nw - mean) / (scale * mean))`,
+  zero-centered and rescaled only if `max(|m|) > 1` so it stays strictly in
+  `[-1, 1]`. Both are for games whose final net worths bunch, as 1889's do
+  ([`1889/v1-review.md`](../1889/v1-review.md) §3). Evaluators default to 0, so
+  pass `config.terminal_rank_tau` and `config.terminal_margin_scale` beside the
+  blend.
 - **Epoch schedules.** `c_puct` anneals linearly from 3.5 to 2.5 over
   `c_puct_anneal_epochs` (20). Paths without an `EpochConfig` use
   `c_puct_final`. If all four `mcts_sims_*`/`mcts_ramp_*` fields are set, the
@@ -266,9 +271,18 @@ Notes below name RSS's implementations where they matter
   (raw-feature input projections and final head Linears) stay on AdamW with
   decay; policy-head hidden layers remain on Muon. Both active configs use `"adamw"`. Weight decay skips Embedding,
   LayerNorm, and RMSNorm modules; `bias`; `*embeds`; `relation_bias_mult`;
-  `relation_gains`; and `phase_mod.weight`. Policy cross-entropy uses masked
-  logits and sharpened targets, and value loss is masked MSE. The
-  multi-process trainer runs fp32 without compilation.
+  `relation_gains`; and `phase_mod.weight`. With `value_head_lr_scale != 1.0`
+  (default 1.0), `value_head` parameters split into their own param group(s) at
+  `learning_rate * value_head_lr_scale` (preserving decay/no-decay and
+  Muon/aux-AdamW splits), scaled proportionally by `LambdaLR`. Policy
+  cross-entropy uses masked logits and sharpened targets, and value loss is
+  masked MSE. With `aux_nw_loss_weight > 0` (default 0.0), 1889-v2 builds a
+  training-only `aux_nw_head` predicting normalized zero-sum net-worth margins
+  directly from replay's `net_worths` (`train/aux_nw_loss`,
+  `epoch/aux_nw_loss_avg`, `heldout/aux_nw_mse`); inference keeps
+  `compute_aux_nw = False` and `forward(inputs, legal_mask)` always returns the
+  2-tuple `(policy_logits, values)`. The multi-process trainer runs fp32
+  without compilation.
 - **Gradient norm.** `epoch/grad_norm_avg` and `_max` are the total norm
   before `grad_clip`, and `epoch/grad_clipped_share` the share of steps clipped.
 - **Optional held-out loss.** With `heldout_rows` n > 0 (default 0; 1889-v1's

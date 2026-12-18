@@ -47,7 +47,7 @@ This cleanly separates:
   * **Issue:** When `temp_anneal_*_pcts` are configured, `game_lengths` is `{}` on epoch 0, so `temp_anneal_windows({})` returns `{}` (not `None`), bypassing fallback to `temp_anneal_starts`/`ends` and playing all ~650–850 moves at `T = 1.0`.
   * **Recommended fix:** Fall back to `config.temp_anneal_window(num_players)` whenever `num_players not in windows`.
 
-- [ ] **P1-4 `[RL]` `[1889]` `value_loss_weight = 0.25` does NOT slow `value_head` overfitting — it starves the shared trunk 4×**
+- [x] **P1-4 `[RL]` `[1889]` `value_loss_weight = 0.25` does NOT slow `value_head` overfitting — it starves the shared trunk 4×** *(added `value_head_lr_scale` for Muon & AdamW plus opt-in training-only auxiliary dense net-worth margin head `aux_nw_loss_weight` using existing `replay_buffer.net_worths`)*
   * **Where:** [`train/trainer.py:290-320, 617-636`](train/trainer.py#L617-L636), [`train_configs/1889-v2.json:83`](train_configs/1889-v2.json#L83)
   * **Issue:** `value_head[0]` is on Muon (spectral-norm scale-invariant) and `value_head[2]` is on AdamW (adaptive scale-invariant). Multiplying `value_loss` by `0.25` cancels out completely inside `value_head` (same step size, same overfitting rate), while shrinking value gradients into the shared trunk by 4× (on top of `1/n_players` averaging in `trainer.py:621-625`).
   * **Recommended fix:** Restore `value_loss_weight` (or regularize `value_head` via lower head LR / higher weight decay / better value targets rather than a loss scalar that cancels in the head).
@@ -77,7 +77,7 @@ This cleanly separates:
   * **Issue:** Priorities (`KL(target || prior)`) are never updated after self-play, so older epochs (whose KL was higher under weaker weights) get systematically oversampled by the prioritized half of every batch. At `replay_ratio = 1.1` + `f = 0.5`, low-KL rows (`DIVIDEND`, `PAR`, confident states) average `0.55` draws (~58% never sampled once).
   * **Recommended fix:** Test lower `replay_priority_fraction` (e.g., `0.0–0.25`), decay priority by age, or pair with playout cap randomization so the same compute yields more games and higher replay ratio on recorded rows.
 
-- [ ] **P1-10 `[RL]` `[1889]` Terminal value margin compression & early-bankruptcy target artifacts**
+- [x] **P1-10 `[RL]` `[1889]` Terminal value margin compression & early-bankruptcy target artifacts** *(added spread-calibrated `terminal_margin_scale` in `compute_terminal_values` plumbed through evaluators/self-play/tournaments; paired with Unit B1 `no_voluntary_bankruptcy`)*
   * **Where:** [`mcts/evaluator.py:117-203`](mcts/evaluator.py#L117-L203), [`g1889/phases/buy_train.pyx:108-128`](g1889/phases/buy_train.pyx#L108-L128)
   * **Issue:** Because 1889 final net worths cluster tightly ($\text{spread}/\overline{\text{NW}} \approx 0.39$ vs RSS's `1.15–1.53`), the 25% margin term contributes only $\pm 0.05$, while `soft_rank(tau=0.05)` still saturates near $\pm 0.93\text{–}0.98$ on normal games yet collapses to $\tau \cdot \overline{\text{NW}} \approx ¥15\text{–}¥22$ on early random-play bankruptcies (40–60% of early games).
   * **Recommended fix:** Consider normalizing margin by a game-calibrated spread (or increasing `tau`), and explicitly scoring a bankrupt player at the bottom rather than on residual unsellable shares.

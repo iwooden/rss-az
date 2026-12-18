@@ -516,6 +516,54 @@ class TestSoftRank:
         np.testing.assert_array_equal(compute_terminal_values([0, 0, 0], 3, rank_tau=self.TAU), [0.0, 0.0, 0.0])
 
 
+class TestCalibratedTerminalMargin:
+    SCALE = 0.25
+    TABLES = [
+        [4000, 3600, 3200, 2800],
+        [5200, 5100, 5000],
+        [10000, 100, 100, 100, 100],
+        [100, 100, 100, 100, 10000],
+        [3000, 3000, 3000],
+        [500, 200, 0],
+    ]
+
+    def test_zero_scale_matches_legacy_exactly(self):
+        for nw in self.TABLES:
+            for weight in (0.0, 0.5, 0.75, 1.0):
+                np.testing.assert_array_equal(
+                    compute_terminal_values(nw, len(nw), weight, margin_scale=0.0),
+                    compute_terminal_values(nw, len(nw), weight),
+                )
+
+    def test_zero_sum_and_bounded_including_blowouts(self):
+        for nw in self.TABLES:
+            for weight in (0.0, 0.5, 0.75, 1.0):
+                vals = compute_terminal_values(
+                    nw, len(nw), weight, rank_tau=0.05, margin_scale=self.SCALE,
+                )
+                assert abs(float(vals.sum())) < 1e-5, (nw, weight, vals)
+                assert (np.abs(vals) <= 1.0 + 1e-6).all(), (nw, weight, vals)
+
+    def test_realistic_1889_margin_spread(self):
+        nw = [4000, 3600, 3200, 2800]
+        legacy = compute_terminal_values(nw, 4, rank_weight=0.0, margin_scale=0.0)
+        calibrated = compute_terminal_values(nw, 4, rank_weight=0.0, margin_scale=self.SCALE)
+        # Legacy margin is compressed around +-0.2; calibrated uses +-0.5..0.7.
+        assert legacy[0] == pytest.approx(0.2, abs=1e-4)
+        assert 0.5 <= calibrated[0] <= 0.7
+        assert calibrated[3] == pytest.approx(-calibrated[0], abs=1e-6)
+
+    def test_all_zero_and_ties(self):
+        np.testing.assert_array_equal(
+            compute_terminal_values([0, 0, 0], 3, rank_weight=0.0, margin_scale=self.SCALE),
+            [0.0, 0.0, 0.0],
+        )
+        np.testing.assert_array_equal(
+            compute_terminal_values([3000, 3000, 3000], 3, rank_weight=0.0, margin_scale=self.SCALE),
+            [0.0, 0.0, 0.0],
+        )
+
+
 # ---------------------------------------------------------------------------
 # Sparse expansion (mcts_core.expand_node_sparse)
 # ---------------------------------------------------------------------------

@@ -743,8 +743,9 @@ def play_game(
     if blend_alpha < 1.0 and n_examples > 0:
         rank_weight = getattr(evaluator, "terminal_rank_weight", 0.5)
         rank_tau = getattr(evaluator, "terminal_rank_tau", 0.0)
+        margin_scale = getattr(evaluator, "terminal_margin_scale", 0.0)
         terminal_values = compute_terminal_values(
-            net_worths, num_players, rank_weight, rank_tau,
+            net_worths, num_players, rank_weight, rank_tau, margin_scale,
         )
         if td_lambda < 1.0:
             td_returns = _compute_td_returns(
@@ -827,6 +828,7 @@ def self_play_worker(
         profile=config.profile,
         terminal_rank_weight=config.terminal_blend,
         terminal_rank_tau=config.terminal_rank_tau,
+        terminal_margin_scale=config.terminal_margin_scale,
     )
 
     total_size = game.state_size(config.effective_max_players)

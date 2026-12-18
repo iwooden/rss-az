@@ -380,6 +380,10 @@ class TrainingConfig:
     # is each player's mean tanh((nw - opponent's nw) / (tau * mean nw)) over
     # opponents. 0 keeps the hard rank, where any gap decides a place.
     terminal_rank_tau: float = 0.0
+    # Scale of the smooth tanh net-worth margin, as a share of mean net worth:
+    # raw = tanh((nw - mean_nw) / (scale * mean_nw)), zero-centered and scaled
+    # to [-1, 1] if max(|m|) > 1. 0 keeps the legacy linear margin.
+    terminal_margin_scale: float = 0.0
 
     # --- Replay Buffer ---
     buffer_capacity: int = 500_000
@@ -400,6 +404,8 @@ class TrainingConfig:
     batch_size: int = 256
     optimizer: str = "muon"         # "adamw" or "muon"
     learning_rate: float = 1e-3
+    # LR multiplier applied to value_head parameters (1.0 keeps shared groups).
+    value_head_lr_scale: float = 1.0
     weight_decay: float = 1e-2
     grad_clip: float = 1.0          # global-norm clip; 0 disables
     training_steps_per_epoch: int = 1000
@@ -420,6 +426,8 @@ class TrainingConfig:
     # --- Loss ---
     value_loss_weight: float = 1.0
     policy_loss_weight: float = 1.0
+    # Training-only auxiliary dense net-worth margin head weight; 0 disables.
+    aux_nw_loss_weight: float = 0.0
 
     # --- Checkpointing ---
     checkpoint_dir: str = "checkpoints"
@@ -758,6 +766,16 @@ class TrainingConfig:
             raise ValueError(
                 f"terminal_rank_tau must be >= 0, got {self.terminal_rank_tau}"
             )
+        if (
+            isinstance(self.terminal_margin_scale, bool)
+            or not isinstance(self.terminal_margin_scale, (int, float))
+            or not math.isfinite(self.terminal_margin_scale)
+            or self.terminal_margin_scale < 0.0
+        ):
+            raise ValueError(
+                "terminal_margin_scale must be finite and >= 0, "
+                f"got {self.terminal_margin_scale!r}"
+            )
         if not 0.0 <= self.terminal_blend <= 1.0:
             raise ValueError(
                 f"terminal_blend must be in [0, 1], got {self.terminal_blend}"
@@ -767,6 +785,26 @@ class TrainingConfig:
         if self.optimizer not in ("adamw", "muon"):
             raise ValueError(
                 f"optimizer must be 'adamw' or 'muon', got {self.optimizer!r}"
+            )
+        if (
+            isinstance(self.value_head_lr_scale, bool)
+            or not isinstance(self.value_head_lr_scale, (int, float))
+            or not math.isfinite(self.value_head_lr_scale)
+            or self.value_head_lr_scale <= 0.0
+        ):
+            raise ValueError(
+                "value_head_lr_scale must be finite and > 0, "
+                f"got {self.value_head_lr_scale!r}"
+            )
+        if (
+            isinstance(self.aux_nw_loss_weight, bool)
+            or not isinstance(self.aux_nw_loss_weight, (int, float))
+            or not math.isfinite(self.aux_nw_loss_weight)
+            or self.aux_nw_loss_weight < 0.0
+        ):
+            raise ValueError(
+                "aux_nw_loss_weight must be finite and >= 0, "
+                f"got {self.aux_nw_loss_weight!r}"
             )
         if self.grad_clip < 0:
             raise ValueError(

@@ -404,6 +404,7 @@ def _append_mcts_stats_summary(
     total_vbackups: int,
     terminal_rank_weight: float,
     terminal_rank_tau: float,
+    terminal_margin_scale: float = 0.0,
 ) -> None:
     """Append compact end-of-game aggregates for stats-only mode."""
     lines.append("")
@@ -457,7 +458,10 @@ def _append_mcts_stats_summary(
     lines.append(f"Net worths: {nw_str}")
     lines.append(f"Winner: P{winner} (${net_worths[winner]})")
 
-    terminal_values = compute_terminal_values(net_worths, num_players, terminal_rank_weight, terminal_rank_tau)
+    terminal_values = compute_terminal_values(
+        net_worths, num_players, terminal_rank_weight,
+        terminal_rank_tau, terminal_margin_scale,
+    )
     tv_parts = [f"P{i}={terminal_values[i]:+.3f}" for i in range(num_players)]
     lines.append(f"Terminal values (blend={terminal_rank_weight}): {', '.join(tv_parts)}")
 
@@ -624,6 +628,7 @@ def analyze_game(
         game, model, device, num_players=max_players,
         terminal_rank_weight=terminal_rank_weight,
         terminal_rank_tau=config.terminal_rank_tau,
+        terminal_margin_scale=config.terminal_margin_scale,
         eval_dtype=_resolve_eval_dtype_override(config, eval_dtype),
         input_spec=get_model_input_spec(config),
     )
@@ -877,6 +882,7 @@ def analyze_game(
         _append_mcts_stats_summary(
             lines, per_move_stats, num_players, state,
             total_vbackups, terminal_rank_weight, config.terminal_rank_tau,
+            config.terminal_margin_scale,
         )
     else:
         # Game over summary
@@ -898,6 +904,7 @@ def analyze_game(
         # Terminal reward values
         terminal_values = compute_terminal_values(
             net_worths, num_players, terminal_rank_weight, config.terminal_rank_tau,
+            config.terminal_margin_scale,
         )
         tv_parts = [f"P{i}={terminal_values[i]:+.3f}" for i in range(num_players)]
         lines.append(f"Terminal values (blend={terminal_rank_weight}): {', '.join(tv_parts)}")

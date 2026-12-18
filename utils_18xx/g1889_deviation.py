@@ -352,7 +352,10 @@ def continue_game(game: Game, evaluator: Any, config: TrainingConfig, epoch_conf
         )
     stats = record.game_stats
     net_worths = [int(v) for v in record.net_worths]
-    values = compute_terminal_values(net_worths, num_players, config.terminal_blend, config.terminal_rank_tau)
+    values = compute_terminal_values(
+        net_worths, num_players, config.terminal_blend,
+        config.terminal_rank_tau, config.terminal_margin_scale,
+    )
     return {
         "net_worths": net_worths,
         "values": [round(float(v), 4) for v in values],
@@ -435,6 +438,7 @@ class Player:
         self.evaluator = NNEvaluator(
             self.game, model, device, num_players=max_players, terminal_rank_weight=self.config.terminal_blend,
             terminal_rank_tau=self.config.terminal_rank_tau,
+            terminal_margin_scale=self.config.terminal_margin_scale,
             eval_dtype=None, input_spec=get_model_input_spec(self.config),
         )
         self.root = self.game.new_game(max_players, max_players, 0)  # carries the config's runtime flags

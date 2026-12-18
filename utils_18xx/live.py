@@ -2160,6 +2160,7 @@ class _SearchEngine:
             num_players=self.max_players,
             terminal_rank_weight=self.config.terminal_blend,
             terminal_rank_tau=self.config.terminal_rank_tau,
+            terminal_margin_scale=self.config.terminal_margin_scale,
             eval_dtype=self.eval_dtype,
             input_spec=input_spec,
         )
