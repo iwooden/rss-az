@@ -476,3 +476,41 @@ def test_value_head_lr_scale_aux_nw_and_terminal_margin_scale_validation() -> No
             TrainingConfig(aux_nw_loss_weight=bad)  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="terminal_margin_scale"):
             TrainingConfig(terminal_margin_scale=bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["1889-v2b.json", "1889-v2b-smoke.json"])
+def test_1889_v2b_configs_load_and_validate(name: str) -> None:
+    path = Path("train_configs") / name
+    config = TrainingConfig.from_json(path.read_text())
+    assert config.game == "1889"
+    assert config.model_path == "nn/transformer-1889-v2.py"
+    assert (
+        config.private_sale_same_president,
+        config.train_sale_same_president,
+        config.auction_pass_payout_cap,
+        config.auction_no_self_raise,
+        config.no_voluntary_bankruptcy,
+    ) == (True, True, 1, True, True)
+    assert config.policy_target_pruning == "forced"
+    assert config.forced_playouts_k == pytest.approx(2.0)
+    assert config.fpu_reduction == pytest.approx(0.2)
+    assert config.fpu_reduction_root == pytest.approx(0.0)
+    assert config.min_real_sims_fraction == pytest.approx(0.5)
+    assert config.playout_cap_full_prob < 1.0
+    assert config.check_nonfinite_mcts is False
+    assert config.td_lambda_final < 1.0
+    assert config.value_head_lr_scale == pytest.approx(0.25)
+    assert config.aux_nw_loss_weight == pytest.approx(0.25)
+    assert config.terminal_margin_scale == pytest.approx(0.25)
+    assert config.start_positions_path == "g1889/data/human_starts_v2b.npz"
+    assert config.human_start_fractions is not None and len(config.human_start_fractions) == 3
+    run_name = name.removesuffix(".json")
+    assert config.checkpoint_dir == f"checkpoints/{run_name}"
+    assert config.tensorboard_dir == f"runs/{run_name}"
+    if Path(config.start_positions_path).exists():
+        game = get_game(config)
+        assert game.load_start_positions is not None
+        starts = game.load_start_positions(config.start_positions_path)
+        assert len(starts.rows) > 0
+        assert int(starts.start_moves.min()) >= 20
+

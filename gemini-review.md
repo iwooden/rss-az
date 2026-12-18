@@ -57,7 +57,7 @@ This cleanly separates:
   * **Issue:** RSS v3 ramps A0GB blend to `0.7` (RSS v2 to `1.0`), whereas `1889-v1/v2` caps it at `0.3` — leaving 70–100% of every value target as raw terminal outcome across ~550 plies of noisy (`T = 1.0 -> 0.5`, unpruned) trajectories, with no intermediate bootstrapping (e.g. TD($\lambda$)) between the ~5-ply A0GB leaf and the end of the game.
   * **Recommended fix:** Reduce late-game sampling noise (pruned counts / lower `temp_final`), and evaluate TD($\lambda$) or higher A0GB blending once value accuracy improves.
 
-- [ ] **P1-6 `[RL]` `[Both]` Uncapped `"raw_prior"` policy target pruning suppresses legitimate search discoveries** *(KataGo `"forced"` pruning regression-tested in Unit B1; will switch 1889 config in Unit B6)*
+- [x] **P1-6 `[RL]` `[Both]` Uncapped `"raw_prior"` policy target pruning suppresses legitimate search discoveries** *(regression-tested in Unit B1; enabled KataGo `"forced"` pruning in `1889-v2b.json`)*
   * **Where:** [`mcts/search.py:894-984`](mcts/search.py#L894-L984)
   * **Issue:** `"raw_prior"` mode calls `prune_root_visits(..., max_removed=None)` against unnoised `raw_priors`. If MCTS discovers a strong runner-up move that the NN initially gave low prior (e.g. `raw_prior = 0.01`, `200` visits, `Q` just below best), ~196 of those 200 real visits are deleted (or zeroed out), creating confirmation bias unless the alternative overtakes #1.
   * **Recommended fix:** Switch to KataGo's `"forced"` pruning (`max_removed = sqrt(k * P_noised * N)`), which removes only forced-playout excess while preserving genuine search discoveries.
@@ -72,7 +72,7 @@ This cleanly separates:
   * **Issue:** (a) 5p has only **7 source games** (3,330 rows) supplying ~42 started games/epoch (~6× reuse per source game *per epoch*). (b) 87 rows have `decision_index == 0` (move 0 of the auction, mislabeled as `FLAG_FROM_POSITION`). (c) `start_explore_moves = 20` forces `T = 1.0` on unpruned counts for 20 moves even when dropped into late-game Phase 6/D positions with only 51–80 decisions left.
   * **Recommended fix:** Filter out early auction/move-0 rows, weight sampling per source game (not per row) and expand 5p human games if available, and reduce `start_explore_moves` (or scale temperature with remaining game phase).
 
-- [ ] **P1-9 `[RL]` `[Both]` Stale KL priorities oversample older epochs & starve low-KL rows**
+- [x] **P1-9 `[RL]` `[Both]` Stale KL priorities oversample older epochs & starve low-KL rows** *(lowered `replay_priority_fraction` to `0.25` and paired with 25% playout cap + `replay_ratio = 2.0` in `1889-v2b.json`)*
   * **Where:** [`train/replay_buffer.py:431-514`](train/replay_buffer.py#L431-L514), [`train/trainer.py:599-625`](train/trainer.py#L599-L625)
   * **Issue:** Priorities (`KL(target || prior)`) are never updated after self-play, so older epochs (whose KL was higher under weaker weights) get systematically oversampled by the prioritized half of every batch. At `replay_ratio = 1.1` + `f = 0.5`, low-KL rows (`DIVIDEND`, `PAR`, confident states) average `0.55` draws (~58% never sampled once).
   * **Recommended fix:** Test lower `replay_priority_fraction` (e.g., `0.0–0.25`), decay priority by age, or pair with playout cap randomization so the same compute yields more games and higher replay ratio on recorded rows.
@@ -105,7 +105,7 @@ This cleanly separates:
   * **Issue:** `eval_min_batch_size = 8` equals `search_batch_size = 8`, so a single worker triggers a GPU launch immediately; `_partition_request_groups` also flushes tiny tail fragments (`264 -> 256 + 8`) instead of leaving them in `_accum`. Every launch calls `done_cond.notify_all()`, waking ~96 irrelevant sleeping workers per batch.
   * **Recommended fix:** Raise `eval_min_batch_size` (e.g. 64–128 with a short timeout), keep tail fragments below `min_batch_size` in `_accum`, and shard wakeup conditions/events (e.g. per-worker or 4–8 buckets).
 
-- [ ] **P1-15 `[PERF]` `[1889]` `ReplayBuffer.save()` writes 7.44 GB (~70% dead rows) every 5 epochs**
+- [x] **P1-15 `[PERF]` `[1889]` `ReplayBuffer.save()` writes 7.44 GB (~70% dead rows) every 5 epochs** *(sized `buffer_capacity = 1,200,000` to match `buffer_epochs = 6` at 25% playout cap in `1889-v2b.json`)*
   * **Where:** [`train/replay_buffer.py:627-628`](train/replay_buffer.py#L627-L628), [`train_configs/1889-v2.json:23-24`](train_configs/1889-v2.json#L23-L24)
   * **Issue:** `buffer_capacity = 2,500,000` allocates 7.44 GB, yet `buffer_epochs = 3` only ever samples ~700k rows (~2.1 GB). Every 5 epochs, `save()` blocks training to write all 7.44 GB to disk.
   * **Recommended fix:** Size `buffer_capacity` to match `buffer_epochs` (or persist only the active epoch window unless full archive is desired).
