@@ -15,6 +15,7 @@ from __future__ import annotations
 import queue
 import signal
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -124,11 +125,20 @@ def _active_temp_anneal_window(
     num_players: int,
     epoch_config: EpochConfig | None = None,
 ) -> tuple[int, int] | None:
-    """Return the active action-sampling anneal window, or None if not yet set."""
+    """Return the active action-sampling anneal window, or None if unset.
+
+    When ``epoch_config.temp_anneal_windows`` has an entry for ``num_players``
+    (derived from ``temp_anneal_*_pcts`` and the prior epoch's mean game
+    length), that dynamic window applies. Otherwise (including Epoch 0 before
+    any game lengths exist), falls back to ``config.temp_anneal_window(num_players)``
+    unless it is ``(0, 0)``, in which case returns ``None`` (playing at
+    ``temp_initial``).
+    """
     windows = epoch_config.temp_anneal_windows if epoch_config is not None else None
-    if windows is None:
-        return config.temp_anneal_window(num_players)
-    return windows.get(num_players)
+    if windows is not None and num_players in windows:
+        return windows[num_players]
+    fallback = config.temp_anneal_window(num_players)
+    return None if fallback == (0, 0) else fallback
 
 
 def _compute_temperature(
@@ -141,7 +151,8 @@ def _compute_temperature(
 
     The epoch's windows (``temp_anneal_*_pcts`` of the last epoch's game
     length) replace the config's move numbers; a player count they leave out
-    has no length yet and plays at the initial temperature.
+    falls back to the config's static move-number window, or plays at the
+    initial temperature if that static window is ``(0, 0)``.
     """
     window = _active_temp_anneal_window(config, num_players, epoch_config)
     if window is None:
@@ -165,12 +176,37 @@ def _stage_anneal_window(
 
     Uses the policy-target temperature window when target temperature anneals;
     otherwise follows the active action-sampling temperature window (including
-    ``temp_anneal_*_pcts`` epoch windows, returning None on an opening epoch
-    before any game-length window exists).
+    ``temp_anneal_*_pcts`` epoch windows and their static fallback, returning
+    None only when no static fallback window is configured).
     """
     if config.policy_target_temp_initial != config.policy_target_temp_final:
         return config.policy_target_temp_anneal_window(num_players)
     return _active_temp_anneal_window(config, num_players, epoch_config)
+
+
+def _compute_td_returns(
+    step_root_values: list[np.ndarray],
+    terminal_values: np.ndarray,
+    td_lambda: float,
+) -> np.ndarray:
+    """Compute backward TD(lambda) trajectory returns with gamma = 1.0.
+
+    For a trajectory of length T with canonical MCTS root values
+    ``V_root(s_t) = step_root_values[t]`` and canonical ``terminal_values``:
+      - ``td_returns[T - 1] = terminal_values``
+      - ``td_returns[t] = (1 - lam) * V_root(s_{t+1}) + lam * td_returns[t + 1]``
+    Weights sum to 1.0 at every step (zero time discounting), preserving the
+    zero-sum property whenever root and terminal values are zero-sum.
+    """
+    num_steps = len(step_root_values)
+    num_players = len(terminal_values)
+    G = np.asarray(terminal_values, dtype=np.float64).copy()
+    td_returns = np.empty((num_steps, num_players), dtype=np.float32)
+    one_minus_lam = 1.0 - td_lambda
+    for t in range(num_steps - 1, -1, -1):
+        td_returns[t] = G
+        G = one_minus_lam * step_root_values[t] + td_lambda * G
+    return td_returns
 
 
 def _compute_policy_target_temperature(
@@ -236,34 +272,75 @@ _START_DRAW_STREAM = 0x57A27  # keeps the start draws apart from other uses of t
 def build_epoch_start_schedule(
     player_count_schedule: list[int],
     start_num_players: np.ndarray | None,
-    fraction: float,
+    fraction: float | Mapping[int, float],
     seed: int,
     epoch: int,
+    start_source_games: np.ndarray | None = None,
 ) -> list[int]:
     """Per game of the epoch's schedule, the index of the start position it
     plays from, or -1 for the opening.
 
-    ``start_num_players`` is each available position's player count. Of a
-    player count's G games, ``fraction * G`` rounded to the nearest (halves
-    up) start from a position: evenly spaced through its games, the last of
-    every 1 / fraction, each drawn uniformly and independently from that
-    count's positions. A count with no position plays from the opening.
+    ``start_num_players`` is each available position's player count. ``fraction``
+    is either a scalar share applied to every player count or a mapping
+    ``{num_players: share}``. Of a player count's G games, ``share * G`` rounded
+    to the nearest (halves up) start from a position: evenly spaced through its
+    games, the last of every ``1 / share``. A count with no position plays from
+    the opening.
+
+    When ``start_source_games`` is provided (mapping each row to its source game
+    id) and a player count has more than one source game, each draw selects a
+    source game uniformly first and then a position uniformly within that game,
+    eliminating length bias toward longer games. Otherwise positions are drawn
+    uniformly over that player count's rows.
 
     The draws are a function of ``(seed, epoch, player count)`` alone, so the
     run's other random streams are as they are without starts, and an epoch
     replayed after a resume draws what it drew before.
     """
     starts = [-1] * len(player_count_schedule)
-    if start_num_players is None or fraction <= 0:
+    if start_num_players is None:
         return starts
+    if not isinstance(fraction, Mapping) and fraction <= 0:
+        return starts
+    if start_source_games is not None and len(start_source_games) != len(start_num_players):
+        raise ValueError(
+            f"start_source_games length ({len(start_source_games)}) must match "
+            f"start_num_players length ({len(start_num_players)})"
+        )
     for num_players in sorted(set(player_count_schedule)):
+        frac = (
+            float(fraction.get(num_players, 0.0))
+            if isinstance(fraction, Mapping)
+            else float(fraction)
+        )
+        if frac <= 0:
+            continue
         pool = np.flatnonzero(start_num_players == num_players)
         games = [i for i, n in enumerate(player_count_schedule) if n == num_players]
-        started = int(fraction * len(games) + 0.5)
+        started = int(frac * len(games) + 0.5)
         if len(pool) == 0 or started == 0:
             continue
         rng = np.random.default_rng((seed, epoch, num_players, _START_DRAW_STREAM))
-        picks = pool[rng.integers(len(pool), size=started)]
+        if start_source_games is not None:
+            pool_games = start_source_games[pool]
+            order = np.argsort(pool_games, kind="stable")
+            sorted_pool = pool[order]
+            sorted_games = pool_games[order]
+            _, splits = np.unique(sorted_games, return_index=True)
+            if len(splits) > 1:
+                game_pools = np.split(sorted_pool, splits[1:])
+                chosen_games = rng.integers(len(game_pools), size=started)
+                picks = np.array(
+                    [
+                        int(game_pools[int(g)][rng.integers(len(game_pools[int(g)]))])
+                        for g in chosen_games
+                    ],
+                    dtype=np.intp,
+                )
+            else:
+                picks = pool[rng.integers(len(pool), size=started)]
+        else:
+            picks = pool[rng.integers(len(pool), size=started)]
         for j, game_idx in enumerate(games):
             k = j * started // len(games)
             if (j + 1) * started // len(games) > k:
@@ -443,7 +520,13 @@ def play_game(
         if hasattr(evaluator, "reset_profile_stats"):
             evaluator.reset_profile_stats()
 
+    blend_alpha = epoch_config.value_blend_alpha if epoch_config is not None else 1.0
+    td_lambda = epoch_config.td_lambda if epoch_config is not None else 1.0
+    use_td_lambda = blend_alpha < 1.0 and td_lambda < 1.0
+
     examples: list[SelfPlayExample] = []
+    step_root_values: list[np.ndarray] = []
+    example_step_indices: list[int] = []
     target_entropy_sum = 0.0
     target_top1_sum = 0.0
     sample_entropy_sum = 0.0
@@ -517,6 +600,11 @@ def play_game(
         counts = root.visit_counts.astype(np.float32)
         counts_sum = float(counts.sum())
         assert counts_sum > 0.0, "run_search produced zero total visits"
+        if use_td_lambda:
+            assert root.visit_count > 0, "run_search produced zero root visit_count"
+            step_root_values.append(
+                (root.value_sum / float(root.visit_count)).astype(np.float32)
+            )
         temperature = (
             config.temp_initial if move_count < explore_moves
             else _compute_temperature(move_number, config, num_players, epoch_config)
@@ -586,6 +674,8 @@ def play_game(
                     policy_priority=kl_to_prior(policy_target_sparse, root_priors[0]),
                 )
             )
+            if use_td_lambda:
+                example_step_indices.append(move_count)
         else:
             sample_probs = scale_visit_counts_by_temperature(counts, temperature)
 
@@ -647,18 +737,25 @@ def play_game(
         stacked_value_targets[i] = ex.value_target
         stacked_policy_priorities[i] = ex.policy_priority
 
-    # Blend A0GB value targets with canonical game outcome if configured.
-    # No rotation — compute_terminal_values already returns canonical order.
-    blend_alpha = epoch_config.value_blend_alpha if epoch_config is not None else 1.0
+    # Blend A0GB value targets with canonical game outcome (or backward
+    # TD(lambda) trajectory returns when td_lambda < 1.0) if configured.
+    # No rotation — compute_terminal_values and root.value_sum are canonical.
     if blend_alpha < 1.0 and n_examples > 0:
         rank_weight = getattr(evaluator, "terminal_rank_weight", 0.5)
         rank_tau = getattr(evaluator, "terminal_rank_tau", 0.0)
         terminal_values = compute_terminal_values(
             net_worths, num_players, rank_weight, rank_tau,
         )
+        if td_lambda < 1.0:
+            td_returns = _compute_td_returns(
+                step_root_values, terminal_values, td_lambda,
+            )
+            outcome_targets = td_returns[example_step_indices]
+        else:
+            outcome_targets = terminal_values[None, :]
         stacked_value_targets = (
             blend_alpha * stacked_value_targets
-            + (1.0 - blend_alpha) * terminal_values[None, :]
+            + (1.0 - blend_alpha) * outcome_targets
         ).astype(np.float32)
 
     game_profile: GameProfileData | None = None

@@ -318,3 +318,135 @@ def test_playout_cap_config_validation_json_and_cli() -> None:
     for bad in (-1, True, False, 1.5, "10"):
         with pytest.raises(ValueError, match="playout_cap_fast_sims"):
             TrainingConfig(playout_cap_fast_sims=bad)  # type: ignore[arg-type]
+
+
+def test_td_lambda_config_validation_schedule_json_and_cli() -> None:
+    default = TrainingConfig()
+    assert default.td_lambda_initial == 1.0
+    assert default.td_lambda_final == 1.0
+    assert default.td_lambda_start_epoch == 10
+    assert default.td_lambda_end_epoch == 200
+    assert default.compute_epoch_config(0).td_lambda == 1.0
+    assert default.compute_epoch_config(500).td_lambda == 1.0
+
+    # Linear schedule before start, during ramp, and at/after end.
+    cfg = TrainingConfig(
+        td_lambda_initial=1.0,
+        td_lambda_final=0.6,
+        td_lambda_start_epoch=10,
+        td_lambda_end_epoch=50,
+    )
+    assert [cfg.compute_epoch_config(e).td_lambda for e in (0, 9, 10, 30, 50, 100)] == pytest.approx(
+        [1.0, 1.0, 1.0, 0.8, 0.6, 0.6]
+    )
+
+    # Step jump when start == end.
+    step_cfg = TrainingConfig(
+        td_lambda_initial=1.0,
+        td_lambda_final=0.7,
+        td_lambda_start_epoch=15,
+        td_lambda_end_epoch=15,
+    )
+    assert step_cfg.compute_epoch_config(14).td_lambda == pytest.approx(1.0)
+    assert step_cfg.compute_epoch_config(15).td_lambda == pytest.approx(0.7)
+
+    # JSON round-trip.
+    rt = TrainingConfig.from_json(cfg.to_json())
+    assert rt.td_lambda_initial == pytest.approx(1.0)
+    assert rt.td_lambda_final == pytest.approx(0.6)
+    assert rt.td_lambda_start_epoch == 10
+    assert rt.td_lambda_end_epoch == 50
+
+    # CLI overrides round-trip.
+    parser = _build_parser()
+    args = parser.parse_args([
+        "--td-lambda-initial", "0.95",
+        "--td-lambda-final", "0.75",
+        "--td-lambda-start-epoch", "5",
+        "--td-lambda-end-epoch", "100",
+    ])
+    cli_cfg = TrainingConfig()
+    _apply_overrides(cli_cfg, args)
+    cli_cfg.validate()
+    assert cli_cfg.td_lambda_initial == pytest.approx(0.95)
+    assert cli_cfg.td_lambda_final == pytest.approx(0.75)
+    assert cli_cfg.td_lambda_start_epoch == 5
+    assert cli_cfg.td_lambda_end_epoch == 100
+
+    # Validation errors.
+    for bad in (-0.1, 1.1, float("nan"), float("inf"), True, False, "0.5"):
+        with pytest.raises(ValueError, match="td_lambda_initial"):
+            TrainingConfig(td_lambda_initial=bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="td_lambda_final"):
+            TrainingConfig(td_lambda_final=bad)  # type: ignore[arg-type]
+    for bad in (-1, True, False, 1.5, "10"):
+        with pytest.raises(ValueError, match="td_lambda_start_epoch"):
+            TrainingConfig(td_lambda_start_epoch=bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="td_lambda_end_epoch"):
+            TrainingConfig(td_lambda_end_epoch=bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="td_lambda_end_epoch"):
+        TrainingConfig(
+            td_lambda_initial=1.0,
+            td_lambda_final=0.8,
+            td_lambda_start_epoch=50,
+            td_lambda_end_epoch=10,
+        )
+    # When initial == final, start > end is harmless and allowed.
+    const_cfg = TrainingConfig(
+        td_lambda_initial=0.8,
+        td_lambda_final=0.8,
+        td_lambda_start_epoch=50,
+        td_lambda_end_epoch=10,
+    )
+    assert const_cfg.compute_epoch_config(0).td_lambda == pytest.approx(0.8)
+
+
+def test_human_start_fractions_config_validation_and_json() -> None:
+    default = TrainingConfig(num_players=0, min_players=3, max_players=5)
+    assert default.human_start_fractions is None
+    assert default.human_start_fraction_map() == {3: 0.0, 4: 0.0, 5: 0.0}
+
+    cfg = TrainingConfig(
+        game="1889",
+        num_players=0,
+        min_players=3,
+        max_players=5,
+        start_positions_path="g1889/data/human_starts.npz",
+        human_start_fractions=[0.25, 0.25, 0.10],
+    )
+    assert cfg.human_start_fraction_for(3) == pytest.approx(0.25)
+    assert cfg.human_start_fraction_for(4) == pytest.approx(0.25)
+    assert cfg.human_start_fraction_for(5) == pytest.approx(0.10)
+    assert cfg.human_start_fraction_map() == {
+        3: pytest.approx(0.25),
+        4: pytest.approx(0.25),
+        5: pytest.approx(0.10),
+    }
+    rt = TrainingConfig.from_json(cfg.to_json())
+    assert rt.human_start_fractions == pytest.approx([0.25, 0.25, 0.10])
+
+    # All-zero list does not require start_positions_path.
+    zero_cfg = TrainingConfig(
+        num_players=0, min_players=3, max_players=5,
+        human_start_fractions=[0.0, 0.0, 0.0],
+    )
+    assert zero_cfg.human_start_fraction_map() == {3: 0.0, 4: 0.0, 5: 0.0}
+
+    with pytest.raises(ValueError, match="requires start_positions_path"):
+        TrainingConfig(
+            num_players=0, min_players=3, max_players=5,
+            human_start_fractions=[0.25, 0.0, 0.1],
+        )
+    with pytest.raises(ValueError, match="list of 3 floats"):
+        TrainingConfig(
+            num_players=0, min_players=3, max_players=5,
+            start_positions_path="x.npz",
+            human_start_fractions=[0.25, 0.25],
+        )
+    for bad in (-0.1, 1.5, float("nan"), True, "0.2"):
+        with pytest.raises(ValueError, match="human_start_fractions entries"):
+            TrainingConfig(
+                num_players=0, min_players=3, max_players=5,
+                start_positions_path="x.npz",
+                human_start_fractions=[0.25, bad, 0.1],  # type: ignore[list-item]
+            )

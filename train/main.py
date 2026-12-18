@@ -223,6 +223,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="A0GB share of value targets after the blend ramp (default: 1.0)",
     )
     parser.add_argument(
+        "--td-lambda-initial", type=float,
+        help="Initial TD(lambda) for trajectory value targets (gamma=1.0, default: 1.0)",
+    )
+    parser.add_argument(
+        "--td-lambda-final", type=float,
+        help="Final TD(lambda) for trajectory value targets (gamma=1.0, default: 1.0)",
+    )
+    parser.add_argument("--td-lambda-start-epoch", type=int)
+    parser.add_argument("--td-lambda-end-epoch", type=int)
+    parser.add_argument(
         "--terminal-blend", type=float,
         help="Rank vs margin weight for terminal rewards (0=margin, 1=rank, default 0.5)",
     )
@@ -376,6 +386,8 @@ _CLI_FIELDS = (
     "policy_target_temp_final",
     "c_puct_initial", "c_puct_final", "c_puct_anneal_epochs",
     "value_blend_start_epoch", "value_blend_end_epoch", "value_blend_final",
+    "td_lambda_initial", "td_lambda_final",
+    "td_lambda_start_epoch", "td_lambda_end_epoch",
     "terminal_blend", "lr_min", "warmup_epochs", "lr_decay_end_epoch",
     "optimizer", "weight_decay", "grad_clip",
     "dirichlet_alpha", "dirichlet_epsilon",
@@ -677,8 +689,9 @@ class _EpochSelfPlayMetrics:
 
 
 def _load_start_positions(config: TrainingConfig, game: Game) -> StartRows | None:
-    """The positions ``human_start_fraction`` of the games start from, loaded
-    once for the main process to hand out; None with the feature off."""
+    """The positions ``human_start_fraction`` (or ``human_start_fractions``) of
+    the games start from, loaded once for the main process to hand out; None
+    with the feature off."""
     path = config.start_positions_path
     if path is None:
         return None
@@ -686,14 +699,25 @@ def _load_start_positions(config: TrainingConfig, game: Game) -> StartRows | Non
         raise ValueError(
             f"start_positions_path is set, but game {game.name!r} has no start positions"
         )
-    if config.human_start_fraction <= 0:
+    fractions = config.human_start_fraction_map()
+    if not any(f > 0 for f in fractions.values()):
         return None
     starts = game.load_start_positions(path)
     by_count = {n: int((starts.num_players == n).sum()) for n in config.iter_player_counts()}
+    if config.human_start_fractions is not None:
+        frac_desc = (
+            ", ".join(f"{n}p {f:.0%}" for n, f in fractions.items())
+            + " of games start from one"
+        )
+    else:
+        frac_desc = (
+            f"{config.human_start_fraction:.0%} of each player count's games "
+            "start from one"
+        )
     print(
         f"Start positions: {path}, {len(starts.rows):,} rows ("
         + ", ".join(f"{n}p {count:,}" for n, count in by_count.items())
-        + f"); {config.human_start_fraction:.0%} of each player count's games start from one"
+        + f"); {frac_desc}"
     )
     for n, count in by_count.items():
         if count == 0:
@@ -1181,7 +1205,8 @@ def main() -> None:
         if config.temp_anneal_start_pcts and "game_lengths" not in cp:
             print(
                 "  Checkpoint has no game lengths for temp_anneal_*_pcts: the "
-                "next epoch plays at temp_initial throughout"
+                "next epoch falls back to static temp_anneal windows "
+                "(or temp_initial if unset)"
             )
 
     # --- Components (model-independent) ---
@@ -1548,7 +1573,16 @@ def main() -> None:
             start_schedule = build_epoch_start_schedule(
                 player_count_schedule,
                 start_positions.num_players if start_positions is not None else None,
-                config.human_start_fraction, config.seed, epoch,
+                (
+                    config.human_start_fraction_map()
+                    if config.human_start_fractions is not None
+                    else config.human_start_fraction
+                ),
+                config.seed,
+                epoch,
+                start_source_games=(
+                    start_positions.source_game if start_positions is not None else None
+                ),
             )
             buffer.begin_epoch(epoch)
 
@@ -1716,6 +1750,11 @@ def main() -> None:
                     },
                     "schedule/c_puct": epoch_cfg.c_puct,
                     "schedule/value_blend_alpha": epoch_cfg.value_blend_alpha,
+                    **(
+                        {"schedule/td_lambda": epoch_cfg.td_lambda}
+                        if config.td_lambda_initial != 1.0 or config.td_lambda_final != 1.0
+                        else {}
+                    ),
                     "schedule/num_simulations": epoch_cfg.num_simulations,
                     **{
                         f"schedule/temp_anneal_{edge}_{num_players}p": float(move)

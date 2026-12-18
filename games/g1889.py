@@ -147,7 +147,12 @@ def make_game(config: TrainingConfig) -> Game:
 
     def load_starts(path: str) -> StartRows:
         positions = load_start_positions(Path(path), config.effective_max_players, engine_options(config))
-        return StartRows(positions.rows, positions.num_players, positions.decision_index)
+        return StartRows(
+            positions.rows,
+            positions.num_players,
+            positions.decision_index,
+            positions.source_game,
+        )
 
     return Game(
         name="1889",

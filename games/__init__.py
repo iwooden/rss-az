@@ -89,6 +89,10 @@ class StartRows:
     # (N,) decisions before the row in its game, counted as play_game counts
     # moves: the move number a game started there begins at
     start_moves: np.ndarray
+    # Optional (N,) source-game index per row; when present, start sampling
+    # draws uniformly across source games before drawing a position within the
+    # game, removing length bias toward longer games.
+    source_game: np.ndarray | None = None
 
 
 @dataclass(frozen=True)

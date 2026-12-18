@@ -154,9 +154,13 @@ class EpochConfig:
     value_blend_alpha: float  # 0.0 = pure game outcome, 1.0 = pure A0GB
     num_simulations: int = 0  # 0 = use config default
     # Action-temperature anneal windows in moves, by player count, from
-    # temp_anneal_*_pcts; a count without one plays at temp_initial. None =
-    # use the config's move-number windows.
+    # temp_anneal_*_pcts; a count without one falls back to the config's static
+    # move-number window (or plays at temp_initial if that window is (0, 0)).
+    # None = use the config's move-number windows.
     temp_anneal_windows: dict[int, tuple[int, int]] | None = None
+    # TD(lambda) parameter for the outcome component of value targets (gamma=1.0).
+    # 1.0 = pure terminal outcome (no trajectory bootstrapping).
+    td_lambda: float = 1.0
 
 
 @dataclass
@@ -264,6 +268,10 @@ class TrainingConfig:
     # temp_initial, so games from one position part ways early.
     start_positions_path: str | None = None
     human_start_fraction: float = 0.0
+    # Optional per-player-count start fractions, aligned with
+    # effective_min_players..effective_max_players (e.g. [0.25, 0.25, 0.10]).
+    # When set, overrides scalar human_start_fraction per player count.
+    human_start_fractions: list[float] | None = None
     start_explore_moves: int = 20
     num_workers: int = 4
     num_eval_servers: int = 1
@@ -307,7 +315,9 @@ class TrainingConfig:
     # The window as shares (0-1) of a game's length, one per player count as
     # above. When set they replace the move numbers: each epoch's windows are
     # these shares of the last finished epoch's mean game length at that
-    # count, and a count with no length yet plays at temp_initial throughout.
+    # count. A count with no length yet (e.g. Epoch 0) falls back to the
+    # config's static move-number window, or plays at temp_initial throughout
+    # when that static window is explicitly (0, 0).
     temp_anneal_start_pcts: list[float] = field(default_factory=list)
     temp_anneal_end_pcts: list[float] = field(default_factory=list)
 
@@ -349,6 +359,17 @@ class TrainingConfig:
     value_blend_start_epoch: int = 10
     value_blend_end_epoch: int = 200
     value_blend_final: float = 1.0
+
+    # --- TD(lambda) trajectory value targets (gamma = 1.0, zero discounting) ---
+    # Replaces the terminal-outcome term of value_target with backward
+    # TD(lambda) returns over the game's MCTS root values (weights always sum
+    # to 1.0). Ramps linearly from td_lambda_initial (for epochs < start) to
+    # td_lambda_final (at and after end). Defaults (1.0 -> 1.0) disable TD
+    # bootstrapping completely (exact terminal outcome).
+    td_lambda_initial: float = 1.0
+    td_lambda_final: float = 1.0
+    td_lambda_start_epoch: int = 10
+    td_lambda_end_epoch: int = 200
 
     # --- Terminal reward blending ---
     # Blend between rank-based rewards (1.0) and net-worth-margin rewards (0.0).
@@ -657,9 +678,10 @@ class TrainingConfig:
                 f"got {self.playout_cap_fast_sims!r}"
             )
 
-        # Temperature schedules. Scalar start/end fields are global overrides
-        # unless both are 0, in which case the per-player-count arrays are
-        # required and validated.
+        # Temperature schedules. Validate pcts first so action-temperature move
+        # windows may explicitly use (0, 0) entries to disable the Epoch-0
+        # static fallback when temp_anneal_*_pcts are active.
+        self._validate_temp_anneal_pcts()
         self.temp_anneal_starts, self.temp_anneal_ends = (
             self._resolve_move_schedule(
                 self.temp_anneal_start,
@@ -670,6 +692,7 @@ class TrainingConfig:
                 "temp_anneal_end",
                 "temp_anneal_starts",
                 "temp_anneal_ends",
+                allow_zero=bool(self.temp_anneal_start_pcts),
             )
         )
         (
@@ -685,7 +708,6 @@ class TrainingConfig:
             "policy_target_temp_anneal_starts",
             "policy_target_temp_anneal_ends",
         )
-        self._validate_temp_anneal_pcts()
 
         # c_puct annealing
         if self.c_puct_initial < 0:
@@ -706,6 +728,29 @@ class TrainingConfig:
         if not 0.0 <= self.value_blend_final <= 1.0:
             raise ValueError(
                 f"value_blend_final must be in [0, 1], got {self.value_blend_final}"
+            )
+
+        # TD(lambda) schedule
+        for name in ("td_lambda_initial", "td_lambda_final"):
+            val = getattr(self, name)
+            if (
+                isinstance(val, bool)
+                or not isinstance(val, (int, float))
+                or not math.isfinite(val)
+                or not 0.0 <= val <= 1.0
+            ):
+                raise ValueError(f"{name} must be finite and in [0, 1], got {val!r}")
+        for name in ("td_lambda_start_epoch", "td_lambda_end_epoch"):
+            val = getattr(self, name)
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+                raise ValueError(f"{name} must be an integer >= 0, got {val!r}")
+        if (
+            self.td_lambda_initial != self.td_lambda_final
+            and self.td_lambda_end_epoch < self.td_lambda_start_epoch
+        ):
+            raise ValueError(
+                f"td_lambda_end_epoch ({self.td_lambda_end_epoch}) must be >= "
+                f"td_lambda_start_epoch ({self.td_lambda_start_epoch})"
             )
 
         # Terminal blend
@@ -824,11 +869,45 @@ class TrainingConfig:
             raise ValueError(
                 f"start_positions_path must be a path string or None, got {self.start_positions_path!r}"
             )
-        if not 0.0 <= self.human_start_fraction <= 1.0:
+        if (
+            isinstance(self.human_start_fraction, bool)
+            or not isinstance(self.human_start_fraction, (int, float))
+            or not math.isfinite(self.human_start_fraction)
+            or not 0.0 <= self.human_start_fraction <= 1.0
+        ):
             raise ValueError(
                 f"human_start_fraction must be in [0, 1], got {self.human_start_fraction}"
             )
-        if self.human_start_fraction > 0 and not self.start_positions_path:
+        if self.human_start_fractions is not None:
+            counts = self.iter_player_counts()
+            if (
+                not isinstance(self.human_start_fractions, (list, tuple))
+                or len(self.human_start_fractions) != len(counts)
+            ):
+                raise ValueError(
+                    f"human_start_fractions must be a list of {len(counts)} floats for "
+                    f"player counts {counts[0]}-{counts[-1]}, got {self.human_start_fractions!r}"
+                )
+            resolved_fracs: list[float] = []
+            for num_players, val in zip(counts, self.human_start_fractions):
+                if (
+                    isinstance(val, bool)
+                    or not isinstance(val, (int, float))
+                    or not math.isfinite(val)
+                    or not 0.0 <= val <= 1.0
+                ):
+                    raise ValueError(
+                        f"human_start_fractions entries must be in [0, 1]; "
+                        f"{num_players}p has {val!r}"
+                    )
+                resolved_fracs.append(float(val))
+            self.human_start_fractions = resolved_fracs
+        active_start_fractions = (
+            self.human_start_fractions
+            if self.human_start_fractions is not None
+            else [self.human_start_fraction]
+        )
+        if any(f > 0 for f in active_start_fractions) and not self.start_positions_path:
             raise ValueError(
                 "human_start_fraction > 0 requires start_positions_path: the "
                 "file the games' start positions are drawn from"
@@ -911,6 +990,8 @@ class TrainingConfig:
         scalar_end_name: str,
         starts_name: str,
         ends_name: str,
+        *,
+        allow_zero: bool = False,
     ) -> tuple[list[int], list[int]]:
         """Resolve scalar-or-array move schedule fields to per-count arrays."""
         if isinstance(scalar_start, bool) or not isinstance(scalar_start, int):
@@ -949,6 +1030,8 @@ class TrainingConfig:
 
         for idx, (start, end) in enumerate(zip(resolved_starts, resolved_ends)):
             num_players = self.effective_min_players + idx
+            if allow_zero and start == 0 and end == 0:
+                continue
             if start <= 0 or end <= 0:
                 raise ValueError(
                     f"{starts_name}/{ends_name} entries must be > 0; "
@@ -1032,6 +1115,20 @@ class TrainingConfig:
             self.policy_target_temp_anneal_ends[idx],
         )
 
+    def human_start_fraction_for(self, num_players: int) -> float:
+        """Start-position game fraction for ``num_players``."""
+        idx = self._temperature_schedule_index(num_players)
+        if self.human_start_fractions is not None:
+            return float(self.human_start_fractions[idx])
+        return float(self.human_start_fraction)
+
+    def human_start_fraction_map(self) -> dict[int, float]:
+        """Per-player-count start-position fractions for all configured counts."""
+        return {
+            num_players: self.human_start_fraction_for(num_players)
+            for num_players in self.iter_player_counts()
+        }
+
     def _validate_player_count_mode(self) -> None:
         """Validate single-count and mixed-count game configuration modes."""
         for name in ("num_players", "min_players", "max_players"):
@@ -1111,6 +1208,21 @@ class TrainingConfig:
                 (epoch - self.value_blend_start_epoch) / max(span, 1)
             )
 
+        # TD(lambda) schedule for trajectory value targets (gamma = 1.0)
+        if self.td_lambda_initial == self.td_lambda_final:
+            td_lambda = float(self.td_lambda_initial)
+        elif epoch < self.td_lambda_start_epoch:
+            td_lambda = float(self.td_lambda_initial)
+        elif epoch >= self.td_lambda_end_epoch:
+            td_lambda = float(self.td_lambda_final)
+        else:
+            span = self.td_lambda_end_epoch - self.td_lambda_start_epoch
+            t = (epoch - self.td_lambda_start_epoch) / max(span, 1)
+            td_lambda = float(
+                self.td_lambda_initial
+                + t * (self.td_lambda_final - self.td_lambda_initial)
+            )
+
         # MCTS simulation count ramp
         if (self.mcts_sims_start is not None and self.mcts_sims_end is not None
                 and self.mcts_ramp_start_epoch is not None
@@ -1133,6 +1245,7 @@ class TrainingConfig:
             value_blend_alpha=value_blend_alpha,
             num_simulations=num_sims,
             temp_anneal_windows=self.temp_anneal_windows(game_lengths or {}),
+            td_lambda=td_lambda,
         )
 
     def to_mcts_config(

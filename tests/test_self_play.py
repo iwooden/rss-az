@@ -29,7 +29,9 @@ from nn.policy_layout import UNIFIED_LOGIT_DIM, build_action_lut
 from train.config import EpochConfig, TrainingConfig
 from train.policy_metrics import kl_to_prior
 from train.self_play import (
+    _active_temp_anneal_window,
     _compute_policy_target_temperature,
+    _compute_td_returns,
     _compute_temperature,
     _stage_anneal_window,
     build_epoch_player_count_schedule,
@@ -585,7 +587,8 @@ def test_stage_anneal_window_and_pct_stage_bucketing(evaluator):
     assert _stage_anneal_window(annealing_target, 3) == (5, 15)
 
     # Constant policy-target temp follows the active action-temp window,
-    # including temp_anneal_*_pcts epoch windows (and None before epoch 1).
+    # including temp_anneal_*_pcts epoch windows, falling back on epoch 0 to
+    # static temp_anneal_starts/_ends (or None when those are explicitly (0, 0)).
     pct_cfg = TrainingConfig(
         num_players=3,
         num_simulations=2,
@@ -601,7 +604,7 @@ def test_stage_anneal_window_and_pct_stage_bucketing(evaluator):
     )
     ep0 = pct_cfg.compute_epoch_config(0, game_lengths={})
     ep1 = pct_cfg.compute_epoch_config(1, game_lengths={3: 10.0})
-    assert _stage_anneal_window(pct_cfg, 3, ep0) is None
+    assert _stage_anneal_window(pct_cfg, 3, ep0) == (100, 200)
     assert _stage_anneal_window(pct_cfg, 3, ep1) == (3, 6)
     assert _stage_anneal_window(pct_cfg, 3, None) == (100, 200)
 
@@ -615,9 +618,26 @@ def test_stage_anneal_window_and_pct_stage_bucketing(evaluator):
     assert s1.get("policy/stage/anneal/decision_count", 0) + s1.get("policy/stage/anneal/forced_count", 0) == 2
     assert s1.get("policy/stage/post_anneal/decision_count", 0) + s1.get("policy/stage/post_anneal/forced_count", 0) == rec1.total_moves - 6
 
-    # On epoch 0 (no game-length window yet), all moves are pre_anneal.
+    # When static window is explicitly (0, 0), epoch 0 has no fallback window
+    # and all moves stay pre_anneal at temp_initial.
+    no_fallback_cfg = TrainingConfig(
+        num_players=3,
+        num_simulations=2,
+        search_batch_size=2,
+        dirichlet_epsilon=0.0,
+        temp_initial=1.0, temp_final=0.5,
+        temp_anneal_start=0, temp_anneal_end=0,
+        temp_anneal_starts=[0], temp_anneal_ends=[0],
+        temp_anneal_start_pcts=[0.3], temp_anneal_end_pcts=[0.6],
+        policy_target_temp_initial=1.0, policy_target_temp_final=1.0,
+        policy_target_temp_anneal_start=0, policy_target_temp_anneal_end=0,
+        policy_target_temp_anneal_starts=[100], policy_target_temp_anneal_ends=[200],
+    )
+    ep0_none = no_fallback_cfg.compute_epoch_config(0, game_lengths={})
+    assert _stage_anneal_window(no_fallback_cfg, 3, ep0_none) is None
     rec0 = play_game(
-        evaluator, pct_cfg, game_seed=5, rng=np.random.default_rng(5), epoch_config=ep0,
+        evaluator, no_fallback_cfg, game_seed=5, rng=np.random.default_rng(5),
+        epoch_config=ep0_none,
     )
     s0 = rec0.policy_metrics.scalars()
     assert s0.get("policy/stage/pre_anneal/decision_count", 0) + s0.get("policy/stage/pre_anneal/forced_count", 0) == rec0.total_moves
@@ -899,3 +919,191 @@ def test_analysis_helpers_force_full_playout_cap():
     )
     assert strict_config(cfg).playout_cap_full_prob == 1.0
     assert continuation_config(cfg).playout_cap_full_prob == 1.0
+
+
+def test_td_returns_exact_backward_formula_and_zero_discounting():
+    """Backward TD(lambda) with gamma=1.0 sums weights to 1 and preserves zero-sum."""
+    root_vals = [
+        np.array([0.2, -0.1, -0.1], dtype=np.float32),
+        np.array([0.5, -0.2, -0.3], dtype=np.float32),
+        np.array([-0.4, 0.1, 0.3], dtype=np.float32),
+        np.array([0.8, -0.3, -0.5], dtype=np.float32),
+    ]
+    terminal = np.array([1.0, 0.0, -1.0], dtype=np.float32)
+
+    lam = 0.8
+    returns = _compute_td_returns(root_vals, terminal, lam)
+    assert returns.shape == (4, 3)
+    assert returns.dtype == np.float32
+    # Last move before terminal receives exact terminal_values.
+    np.testing.assert_allclose(returns[3], terminal, atol=1e-6)
+    # Previous steps follow exact backward recursion with gamma = 1.0.
+    expected_2 = (1.0 - lam) * root_vals[3] + lam * terminal
+    expected_1 = (1.0 - lam) * root_vals[2] + lam * expected_2
+    expected_0 = (1.0 - lam) * root_vals[1] + lam * expected_1
+    np.testing.assert_allclose(returns[2], expected_2, atol=1e-6)
+    np.testing.assert_allclose(returns[1], expected_1, atol=1e-6)
+    np.testing.assert_allclose(returns[0], expected_0, atol=1e-6)
+    # Zero-sum is preserved at every step (weights sum to 1.0, zero discounting).
+    np.testing.assert_allclose(returns.sum(axis=1), np.zeros(4), atol=1e-6)
+
+    # Constant value trajectory is invariant under any lambda (weights sum to 1.0).
+    const_v = np.array([0.7, -0.3, 0.1], dtype=np.float32)
+    const_returns = _compute_td_returns([const_v] * 25, const_v, 0.65)
+    np.testing.assert_allclose(const_returns, np.tile(const_v, (25, 1)), atol=1e-6)
+
+    # Boundary values: lambda=1.0 -> pure terminal; lambda=0.0 -> 1-step TD(0).
+    lam1 = _compute_td_returns(root_vals, terminal, 1.0)
+    np.testing.assert_allclose(lam1, np.tile(terminal, (4, 1)), atol=1e-6)
+    lam0 = _compute_td_returns(root_vals, terminal, 0.0)
+    np.testing.assert_allclose(lam0[3], terminal, atol=1e-6)
+    np.testing.assert_allclose(lam0[2], root_vals[3], atol=1e-6)
+    np.testing.assert_allclose(lam0[1], root_vals[2], atol=1e-6)
+    np.testing.assert_allclose(lam0[0], root_vals[1], atol=1e-6)
+
+
+def test_play_game_td_lambda_parity_and_playout_cap_interplay(evaluator, monkeypatch):
+    """play_game applies exact TD(lambda) using both full and fast root values."""
+    import train.self_play as sp_mod
+    from mcts.evaluator import compute_terminal_values
+
+    config = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        num_simulations=4,
+        search_batch_size=2,
+        dirichlet_epsilon=0.0,
+    )
+    # Exact parity at td_lambda=1.0 vs default EpochConfig.
+    ep_default = EpochConfig(c_puct=2.5, value_blend_alpha=0.25, num_simulations=4)
+    ep_lam1 = EpochConfig(
+        c_puct=2.5, value_blend_alpha=0.25, num_simulations=4, td_lambda=1.0,
+    )
+    rec_default = play_game(
+        evaluator, config, game_seed=9, rng=np.random.default_rng(9),
+        epoch_config=ep_default,
+    )
+    rec_lam1 = play_game(
+        evaluator, config, game_seed=9, rng=np.random.default_rng(9),
+        epoch_config=ep_lam1,
+    )
+    np.testing.assert_array_equal(rec_default.value_targets, rec_lam1.value_targets)
+
+    # Pure A0GB (blend_alpha=1.0) is unaffected by td_lambda < 1.0.
+    ep_a0gb = EpochConfig(c_puct=2.5, value_blend_alpha=1.0, num_simulations=4, td_lambda=0.5)
+    ep_a0gb_ref = EpochConfig(c_puct=2.5, value_blend_alpha=1.0, num_simulations=4, td_lambda=1.0)
+    rec_a0gb = play_game(
+        evaluator, config, game_seed=9, rng=np.random.default_rng(9),
+        epoch_config=ep_a0gb,
+    )
+    rec_a0gb_ref = play_game(
+        evaluator, config, game_seed=9, rng=np.random.default_rng(9),
+        epoch_config=ep_a0gb_ref,
+    )
+    np.testing.assert_array_equal(rec_a0gb.value_targets, rec_a0gb_ref.value_targets)
+
+    # Playout cap randomization: fast moves must still feed step_root_values[t]
+    # into the backward TD(lambda) pass, and recorded examples get blended targets.
+    real_run_search = sp_mod.run_search
+    real_get_greedy = sp_mod.get_greedy_leaf_value
+    captured_root_vals: list[np.ndarray] = []
+    captured_full_steps: list[int] = []
+    captured_a0gb: list[np.ndarray] = []
+
+    def spy_run_search(game, state, ev, mcts_cfg, rng, **kwargs):
+        root = real_run_search(game, state, ev, mcts_cfg, rng, **kwargs)
+        captured_root_vals.append(
+            (root.value_sum / float(root.visit_count)).astype(np.float32)
+        )
+        return root
+
+    def spy_get_greedy(root, num_players):
+        val = real_get_greedy(root, num_players)
+        captured_full_steps.append(len(captured_root_vals) - 1)
+        captured_a0gb.append(val.copy())
+        return val
+
+    monkeypatch.setattr(sp_mod, "run_search", spy_run_search)
+    monkeypatch.setattr(sp_mod, "get_greedy_leaf_value", spy_get_greedy)
+
+    cap_cfg = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        num_simulations=6,
+        search_batch_size=2,
+        dirichlet_epsilon=0.0,
+        playout_cap_full_prob=0.4,
+        playout_cap_fast_sims=2,
+    )
+    alpha, lam = 0.3, 0.75
+    ep_td = EpochConfig(
+        c_puct=2.5, value_blend_alpha=alpha, num_simulations=6, td_lambda=lam,
+    )
+    rec_td = play_game(
+        evaluator, cap_cfg, game_seed=5, rng=np.random.default_rng(5),
+        epoch_config=ep_td,
+    )
+
+    assert len(captured_root_vals) == rec_td.total_moves
+    assert 0 < len(captured_full_steps) < rec_td.total_moves
+    assert len(captured_full_steps) == rec_td.num_examples
+
+    terminal = compute_terminal_values(
+        rec_td.net_worths, NUM_PLAYERS,
+        getattr(evaluator, "terminal_rank_weight", 0.5),
+        getattr(evaluator, "terminal_rank_tau", 0.0),
+    )
+    expected_td = _compute_td_returns(captured_root_vals, terminal, lam)
+    expected_targets = (
+        alpha * np.stack(captured_a0gb)
+        + (1.0 - alpha) * expected_td[captured_full_steps]
+    ).astype(np.float32)
+    np.testing.assert_allclose(rec_td.value_targets, expected_targets, atol=1e-6)
+    # Confirm TD(lambda) actually changed targets relative to pure terminal blend.
+    pure_terminal_targets = (
+        alpha * np.stack(captured_a0gb) + (1.0 - alpha) * terminal[None, :]
+    ).astype(np.float32)
+    assert not np.allclose(rec_td.value_targets, pure_terminal_targets)
+
+
+def test_epoch0_temp_fallback_uses_static_window_unless_zero():
+    """When temp_anneal_*_pcts has no length yet (Epoch 0), fall back to static window."""
+    with_static = TrainingConfig(
+        num_players=0,
+        min_players=3,
+        max_players=5,
+        temp_initial=1.0,
+        temp_final=0.5,
+        temp_anneal_start=0,
+        temp_anneal_end=0,
+        temp_anneal_starts=[100, 120, 140],
+        temp_anneal_ends=[200, 240, 280],
+        temp_anneal_start_pcts=[0.3, 0.3, 0.3],
+        temp_anneal_end_pcts=[0.6, 0.6, 0.6],
+    )
+    ep0 = with_static.compute_epoch_config(0, game_lengths={})
+    assert ep0.temp_anneal_windows == {}
+    assert _active_temp_anneal_window(with_static, 3, ep0) == (100, 200)
+    assert _active_temp_anneal_window(with_static, 5, ep0) == (140, 280)
+    assert _compute_temperature(150, with_static, 3, ep0) == pytest.approx(0.75)
+
+    # Once lengths exist for a player count, dynamic pct window wins over static.
+    ep1 = with_static.compute_epoch_config(1, game_lengths={3: 500.0})
+    assert _active_temp_anneal_window(with_static, 3, ep1) == (150, 300)
+    assert _active_temp_anneal_window(with_static, 4, ep1) == (120, 240)
+
+    # Explicit (0, 0) static window disables fallback -> None (plays at temp_initial).
+    no_static = TrainingConfig(
+        num_players=0,
+        min_players=3,
+        max_players=5,
+        temp_initial=1.0,
+        temp_final=0.5,
+        temp_anneal_start=0,
+        temp_anneal_end=0,
+        temp_anneal_starts=[0, 0, 0],
+        temp_anneal_ends=[0, 0, 0],
+        temp_anneal_start_pcts=[0.3, 0.3, 0.3],
+        temp_anneal_end_pcts=[0.6, 0.6, 0.6],
+    )
+    ep0_no_static = no_static.compute_epoch_config(0, game_lengths={})
+    assert _active_temp_anneal_window(no_static, 3, ep0_no_static) is None
+    assert _compute_temperature(500, no_static, 3, ep0_no_static) == pytest.approx(1.0)

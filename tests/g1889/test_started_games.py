@@ -293,6 +293,72 @@ def test_the_starts_follow_the_seed_and_epoch_and_nothing_else():
     assert [s for s, n in zip(without_5, schedule) if n != 5] == [s for s, n in zip(draw(42, 7), schedule) if n != 5]
 
 
+def test_source_game_balanced_sampling_eliminates_length_bias():
+    """A 2x longer source game is drawn at the same ~50% rate as a shorter one."""
+    # Game 0 has 200 rows; Game 1 has 100 rows (both 3-player).
+    counts = np.full(300, 3, dtype=np.int8)
+    source_games = np.array([0] * 200 + [1] * 100, dtype=np.int16)
+    schedule = [3] * 100
+
+    balanced_game0 = 0
+    unbalanced_game0 = 0
+    total_draws = 0
+    for epoch in range(200):
+        bal = build_epoch_start_schedule(
+            schedule, counts, 0.25, seed=17, epoch=epoch, start_source_games=source_games,
+        )
+        unbal = build_epoch_start_schedule(
+            schedule, counts, 0.25, seed=17, epoch=epoch,
+        )
+        bal_picks = [s for s in bal if s >= 0]
+        unbal_picks = [s for s in unbal if s >= 0]
+        assert len(bal_picks) == len(unbal_picks) == 25
+        balanced_game0 += sum(source_games[p] == 0 for p in bal_picks)
+        unbalanced_game0 += sum(source_games[p] == 0 for p in unbal_picks)
+        total_draws += len(bal_picks)
+
+    # 5,000 draws: balanced should be ~0.50 (std ~0.007), unbalanced ~0.667.
+    bal_rate = balanced_game0 / total_draws
+    unbal_rate = unbalanced_game0 / total_draws
+    assert abs(bal_rate - 0.50) < 0.03, f"expected ~0.50, got {bal_rate:.4f}"
+    assert abs(unbal_rate - 2 / 3) < 0.03, f"expected ~0.667, got {unbal_rate:.4f}"
+
+    # Length mismatch between start_num_players and start_source_games raises.
+    with pytest.raises(ValueError, match="start_source_games length"):
+        build_epoch_start_schedule(
+            schedule, counts, 0.25, seed=0, epoch=0, start_source_games=source_games[:-1],
+        )
+
+
+def test_per_player_count_human_start_fractions_schedule_and_loader(positions, starts_path, capsys):
+    """human_start_fractions applies an independent share to each player count."""
+    counts = np.repeat(np.array([3, 4, 5], np.int8), 20)
+    source_games = np.repeat(np.arange(6, dtype=np.int16), 10)
+    schedule = _schedule(120)  # 40 games per player count
+    starts = build_epoch_start_schedule(
+        schedule, counts, {3: 0.25, 4: 0.0, 5: 0.10}, seed=9, epoch=3,
+        start_source_games=source_games,
+    )
+    started_by_count = {
+        n: sum(s >= 0 for s, p in zip(starts, schedule) if p == n)
+        for n in (3, 4, 5)
+    }
+    assert started_by_count == {3: 10, 4: 0, 5: 4}
+
+    cfg = replace(
+        CONFIG,
+        start_positions_path=str(starts_path),
+        human_start_fraction=0.0,
+        human_start_fractions=[0.25, 0.25, 0.10],
+    )
+    loaded = main_module._load_start_positions(cfg, GAME)
+    assert loaded is not None
+    assert loaded.source_game is not None
+    assert np.array_equal(loaded.source_game, positions.source_game)
+    out = capsys.readouterr().out
+    assert "3p 25%, 4p 25%, 5p 10%" in out
+
+
 # =============================================================================
 # A RUN
 # =============================================================================

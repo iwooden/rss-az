@@ -4,8 +4,9 @@
 - ``temp_anneal_start_pcts`` / ``_end_pcts`` become move numbers each epoch
   from the last finished epoch's mean game length at each player count, and
   reach ``play_game`` in ``EpochConfig``.
-- A count without a length, as every count in a run's first epoch, plays at
-  the initial temperature throughout.
+- A count without a length, as every count in a run's first epoch, falls back
+  to the config's static move-number window, or plays at the initial
+  temperature throughout when that static window is explicitly ``(0, 0)``.
 - Lengths are over the games played from the opening.
 - Unset, the config's move numbers apply as before, and the policy-target
   temperature keeps its own move numbers either way.
@@ -58,22 +59,40 @@ def test_shares_of_the_last_epochs_length_become_the_window() -> None:
     assert _compute_policy_target_temperature(90, config, 3) == pytest.approx(0.75)
 
 
-def test_each_player_count_reads_its_own_length_and_none_means_the_initial_temperature() -> None:
+def test_each_player_count_reads_its_own_length_and_falls_back_when_missing() -> None:
+    # With a static move-number window configured (defaults 60-120), a count
+    # with no length yet (Epoch 0 or missing from game_lengths) falls back to
+    # the static bootstrap window instead of staying at temp_initial all game.
     config = _mixed(temp_initial=1.2, temp_final=0.4)
-    # The first epoch has no lengths: every count plays at the initial temperature.
     for first in (config.compute_epoch_config(0), config.compute_epoch_config(0, {})):
         assert first.temp_anneal_windows == {}
         for num_players in (3, 4, 5):
-            assert _temperatures(config, first, num_players, (0, 50, 5000)) == [1.2, 1.2, 1.2]
+            assert _temperatures(config, first, num_players, (0, 60, 90, 120, 5000)) == pytest.approx(
+                [1.2, 1.2, 0.8, 0.4, 0.4]
+            )
 
-    # 4 players has had no game from the opening yet.
+    # 4 players has had no game from the opening yet -> falls back to (60, 120).
     epoch_config = config.compute_epoch_config(3, {3: 400.0, 5: 801.0})
     assert epoch_config.temp_anneal_windows == {3: (120, 240), 5: (200, 601)}
     assert _temperatures(config, epoch_config, 3, (120, 180, 240)) == pytest.approx([1.2, 0.8, 0.4])
-    assert _temperatures(config, epoch_config, 4, (0, 180, 5000)) == [1.2, 1.2, 1.2]
+    assert _temperatures(config, epoch_config, 4, (60, 90, 120)) == pytest.approx([1.2, 0.8, 0.4])
     assert _temperatures(config, epoch_config, 5, (200, 601)) == pytest.approx([1.2, 0.4])
     # The windows survive the trip to a worker.
     assert pickle.loads(pickle.dumps(epoch_config)) == epoch_config
+
+    # With static windows explicitly disabled via (0, 0), a missing count plays
+    # at temp_initial throughout.
+    no_fallback = _mixed(
+        temp_initial=1.2, temp_final=0.4,
+        temp_anneal_start=0, temp_anneal_end=0,
+        temp_anneal_starts=[0, 0, 0], temp_anneal_ends=[0, 0, 0],
+    )
+    ep0_no_fb = no_fallback.compute_epoch_config(0, {})
+    assert ep0_no_fb.temp_anneal_windows == {}
+    for num_players in (3, 4, 5):
+        assert _temperatures(no_fallback, ep0_no_fb, num_players, (0, 50, 5000)) == [1.2, 1.2, 1.2]
+    ep3_no_fb = no_fallback.compute_epoch_config(3, {3: 400.0, 5: 801.0})
+    assert _temperatures(no_fallback, ep3_no_fb, 4, (0, 180, 5000)) == [1.2, 1.2, 1.2]
 
 
 def test_a_window_may_be_empty_or_start_at_the_first_move() -> None:

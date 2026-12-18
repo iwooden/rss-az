@@ -1,7 +1,8 @@
 """Start positions for 1889 self-play from the scraped human games (1889/v1-design.md §2.1).
 
     python -m utils_18xx.g1889_start_positions --out g1889/data/human_starts.npz \\
-        [--games DIR] [--config CFG] [--min-left 50] [--workers N] [--seed 0]
+        [--games DIR] [--config CFG] [--min-left 50] [--min-index 0] \\
+        [--skip-auction] [--workers N] [--seed 0]
 
 Each game in ``--games`` at the config's player counts replays through the
 differential-replay harness (``tests/g1889/replay/harness.py``): its Ruby extract
@@ -22,7 +23,9 @@ it in its game, the ``move_count`` a started game begins at, and
 ``decisions_left`` those from it to the game's end, itself included.
 
 **A position is kept** if its game has 3-5 players, its bank is not broken,
-more than ``--min-left`` decisions are left, and a uniformly random policy
+its ``decision_index`` is at least ``--min-index``, it is not in the initial
+auction when ``--skip-auction`` is set, more than ``--min-left`` decisions are
+left, and a uniformly random policy
 playout from it, under the flags, reaches the game's end without an error. Rows
 are normalised first: at DIVIDEND the revenue is the engine's best, as
 ``utils_18xx/g1889_deviation.py`` sets it for human positions, and the
@@ -182,7 +185,13 @@ def _init_worker(config: TrainingConfig) -> None:
     _WORKER = (game, game.new_game(max_players, max_players, 0), max_players)
 
 
-def game_positions(path: Path, min_left: int, seed: int) -> GameResult:
+def game_positions(
+    path: Path,
+    min_left: int,
+    seed: int,
+    min_index: int = 0,
+    skip_auction: bool = False,
+) -> GameResult:
     """The kept positions of one game, with the run's flags (``_init_worker``)."""
     assert _WORKER is not None
     game, root, max_players = _WORKER
@@ -205,6 +214,12 @@ def game_positions(path: Path, min_left: int, seed: int) -> GameResult:
         if BANK.broken(state):
             drops["bank broken"] += 1
             continue
+        if index < min_index:
+            drops[f"decision index < {min_index}"] += 1
+            continue
+        if skip_auction and TURN.round(state) == K.ROUND_AUCTION:
+            drops["in initial auction"] += 1
+            continue
         if total - index <= min_left:
             drops[f"{min_left} or fewer decisions left"] += 1
             continue
@@ -218,11 +233,15 @@ def game_positions(path: Path, min_left: int, seed: int) -> GameResult:
                       len(rests), total, drops, failures)
 
 
-def _run(task: tuple[Path, int, int]) -> GameResult:
+def _run(task: tuple[Path, int, int, int, bool]) -> GameResult:
     return game_positions(*task)
 
 
-def _results(tasks: list[tuple[Path, int, int]], config: TrainingConfig, workers: int) -> Iterator[GameResult]:
+def _results(
+    tasks: list[tuple[Path, int, int, int, bool]],
+    config: TrainingConfig,
+    workers: int,
+) -> Iterator[GameResult]:
     if workers == 1:
         _init_worker(config)
         yield from map(_run, tasks)
@@ -232,14 +251,23 @@ def _results(tasks: list[tuple[Path, int, int]], config: TrainingConfig, workers
         yield from pool.map(_run, tasks)
 
 
-def build(paths: list[Path], config: TrainingConfig, min_left: int = MIN_LEFT, seed: int = 0,
-          workers: int = 1) -> tuple[StartPositions, dict[str, Any]]:
+def build(
+    paths: list[Path],
+    config: TrainingConfig,
+    min_left: int = MIN_LEFT,
+    seed: int = 0,
+    workers: int = 1,
+    min_index: int = 0,
+    skip_auction: bool = False,
+) -> tuple[StartPositions, dict[str, Any]]:
     """The positions of the games in ``paths`` at the config's player counts, and a report."""
+    if min_index < 0:
+        raise ValueError(f"min_index must be >= 0, got {min_index}")
     counts = set(config.iter_player_counts())
     used = [p for p in sorted(paths) if len(json.loads(p.read_text())["players"]) in counts]
     if not used:
         raise ValueError(f"none of the {len(paths)} games has {sorted(counts)} players")
-    tasks = [(p, min_left, seed) for p in used]
+    tasks = [(p, min_left, seed, min_index, skip_auction) for p in used]
     results = list(_results(tasks, config, workers))
     rows = np.concatenate([r.rows for r in results])
     meta = np.concatenate([r.meta for r in results])
@@ -310,16 +338,25 @@ def main(argv: list[str] | None = None) -> None:
                         help=f"the training config whose engine flags and player counts apply (default {CONFIG})")
     parser.add_argument("--min-left", type=int, default=MIN_LEFT,
                         help=f"keep positions with more decisions left than this (default {MIN_LEFT})")
+    parser.add_argument("--min-index", type=int, default=0,
+                        help="drop positions with decision index below this (default 0)")
+    parser.add_argument("--skip-auction", action="store_true", default=False,
+                        help="drop positions in the initial private auction (ROUND_AUCTION)")
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--seed", type=int, default=0, help="the playouts' seed")
     args = parser.parse_args(argv)
     if args.out.suffix != ".npz":
         parser.error("--out must end in .npz")
+    if args.min_index < 0:
+        parser.error("--min-index must be >= 0")
     config = TrainingConfig.from_json(args.config.read_text())
     if config.game != "1889":
         parser.error(f"{args.config} is a {config.game} config")
     start = time.perf_counter()
-    positions, report = build(sorted(args.games.glob("*.json")), config, args.min_left, args.seed, args.workers)
+    positions, report = build(
+        sorted(args.games.glob("*.json")), config, args.min_left, args.seed,
+        args.workers, min_index=args.min_index, skip_auction=args.skip_auction,
+    )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     save_start_positions(args.out, positions)
     print(format_report(positions, report, args.out))

@@ -100,18 +100,25 @@ Notes below name RSS's implementations where they matter
   epoch and sends them in `EpochConfig`; `schedule/temp_anneal_*` logs them.
   Lengths count only games played from the opening, and a player count with
   none in an epoch keeps its last length. A count with no length yet, as every
-  count in a run's first epoch, plays at `temp_initial` throughout. The
-  config's move numbers then apply only to `play_game` calls whose
-  `EpochConfig` carries no windows; the target temperature keeps its own.
+  count in a run's first epoch, falls back to the config's static
+  `temp_anneal_starts`/`ends` (or scalar `temp_anneal_start`/`end`) window as
+  a bootstrap schedule; set the static window entries to `(0, 0)` to disable
+  the fallback and play at `temp_initial` throughout. The target temperature
+  keeps its own static move numbers.
 - **Optional starts from supplied positions.** With `start_positions_path` and
-  `human_start_fraction` f > 0 (default 0; 1889 only), the main process loads
-  the game's start-position file once (`Game.load_start_positions`), which
-  refuses one built for another state layout, player capacity, or set of
-  engine options. Each epoch, `build_epoch_start_schedule` starts f of each
-  player count's games, to the nearest game, from a position: the last of
-  every 1/f of that count's games, so they are spread through the epoch, each
-  drawn uniformly with replacement from that count's positions. A count with
-  none plays from the opening. The draw is seeded by `seed`, the epoch, and
+  `human_start_fraction` f > 0 (or per-player-count `human_start_fractions`,
+  aligned with `min_players..max_players`; default 0, 1889 only), the main
+  process loads the game's start-position file once
+  (`Game.load_start_positions`), which refuses one built for another state
+  layout, player capacity, or set of engine options. Each epoch,
+  `build_epoch_start_schedule` starts f of each player count's games, to the
+  nearest game, from a position: the last of every 1/f of that count's games,
+  so they are spread through the epoch. When the file supplies `source_game`
+  ids with multiple source games for a player count, each draw selects a source
+  game uniformly first and then a position uniformly within that game
+  (eliminating length bias toward longer games); otherwise positions are drawn
+  uniformly with replacement from that count's rows. A count with none plays
+  from the opening. The draw is seeded by `seed`, the epoch, and
   the player count, apart from the run's generator, so game seeds are the same
   with starts or without. The worker's task carries the row and its decision
   index in its source game. `play_game` plays from a copy of the row
@@ -161,13 +168,23 @@ Notes below name RSS's implementations where they matter
   logging tools (`g1889_selfplay_log.strict_config`,
   `g1889_deviation.continuation_config`, `train/strategy_data.py`) force
   `playout_cap_full_prob = 1.0`.
-- **Outcome/A0GB blend by epoch.** `compute_epoch_config` gives
-  `value_blend_alpha = 0` before zero-indexed epoch `value_blend_start_epoch`
-  (10), rising linearly to `value_blend_final` (default 1) at
-  `value_blend_end_epoch` (200). Targets are
-  `alpha * A0GB + (1 - alpha) * terminal_values`, frozen per replay row.
+- **Outcome/A0GB blend and optional TD($\lambda$) trajectory targets.**
+  `compute_epoch_config` gives `value_blend_alpha = 0` before zero-indexed
+  epoch `value_blend_start_epoch` (10), rising linearly to `value_blend_final`
+  (default 1) at `value_blend_end_epoch` (200). Targets are
+  `alpha * A0GB + (1 - alpha) * outcome_target`, frozen per replay row.
   Without an `EpochConfig`, they are pure A0GB. The v2 config ramps over epochs
-  100-300; the v3 config over 10-200.
+  100-300; the v3 config over 10-200. When `td_lambda < 1.0` (ramped linearly
+  from `td_lambda_initial` to `td_lambda_final` over
+  `td_lambda_start_epoch..td_lambda_end_epoch`, both defaulting to `1.0` and
+  logged as `schedule/td_lambda` when non-default), `outcome_target` at step
+  `t` is the backward TD($\lambda$) return with $\gamma = 1.0$ (zero time
+  discounting): `G[T - 1] = terminal_values` and
+  `G[t] = (1 - lam) * V_root(s_{t+1}) + lam * G[t + 1]`, where `V_root(s_k) =
+  root.value_sum / root.visit_count` is recorded on every searched decision
+  (both full and fast moves under playout cap randomization). Weights sum to
+  `1.0` at every step, preserving zero-sum targets, and `td_lambda = 1.0`
+  recovers exact `terminal_values`.
 - **Blended terminal reward.** `compute_terminal_values` (`mcts/evaluator.py`)
   returns `terminal_blend * rank + (1 - terminal_blend) * margin`, default
   0.75. Rank spaces +1..-1 evenly with averaged ties. Margin is
@@ -368,7 +385,8 @@ Notes below name RSS's implementations where they matter
   one replayed after a shutdown, plays in the windows it would have. A
   replayed epoch's own lengths, which set the next epoch's windows, and its
   `self_play_*` scalars cover the games played after the resume alone. A
-  checkpoint saved without them plays its next epoch at `temp_initial`. An
+  checkpoint saved without them falls back to static `temp_anneal` windows (or
+  plays at `temp_initial` when those windows are `(0, 0)`). An
   epoch's start positions follow from `seed`, the epoch, and the file, not
   from the restored RNG state, so a resumed epoch draws the starts it would
   have. An epoch replayed after a shutdown draws them again for the same

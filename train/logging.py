@@ -499,10 +499,17 @@ class TrainingLogger:
                 f"{config.replay_priority_fraction:g} of batch by "
                 f"policy KL^{config.replay_priority_exponent:g}",
             )
-        if config.human_start_fraction > 0:
+        start_fractions = config.human_start_fraction_map()
+        if any(f > 0 for f in start_fractions.values()):
+            if config.human_start_fractions is not None:
+                frac_desc = ", ".join(
+                    f"{n}p={f:g}" for n, f in start_fractions.items()
+                )
+            else:
+                frac_desc = f"{config.human_start_fraction:g} of each player count's"
             table.add_row(
                 "Started games",
-                f"{config.human_start_fraction:g} of each player count's from "
+                f"{frac_desc} from "
                 f"{config.start_positions_path}, exploring "
                 f"{config.start_explore_moves} moves",
             )
@@ -532,6 +539,12 @@ class TrainingLogger:
             f"game outcome \u2192 {config.value_blend_final:g} A0GB "
             f"(blend epochs {config.value_blend_start_epoch}\u2013{config.value_blend_end_epoch})",
         )
+        if config.td_lambda_initial != 1.0 or config.td_lambda_final != 1.0:
+            table.add_row(
+                "TD(lambda)",
+                f"{config.td_lambda_initial:g} \u2192 {config.td_lambda_final:g} "
+                f"(epochs {config.td_lambda_start_epoch}\u2013{config.td_lambda_end_epoch}, gamma=1)",
+            )
         table.add_row("Epochs", str(config.num_epochs))
         table.add_row("Checkpoint interval", f"every {config.checkpoint_interval} epochs")
         table.add_row("Device", device)

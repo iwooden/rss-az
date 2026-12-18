@@ -13,7 +13,7 @@ import pytest
 
 import g1889.constants as K
 from g1889.actions import enumerate_legal_actions_py
-from g1889.driver import DRIVER
+from g1889.driver import DRIVER, STATUS_GAME_OVER
 from g1889.entities.bank import BANK
 from g1889.entities.phase import PHASE
 from g1889.entities.turn import TURN
@@ -173,3 +173,43 @@ def test_the_checked_in_file_loads_and_plays_out():
     for i in rng.choice(len(positions.rows), 20, replace=False).tolist():
         assert not BANK.broken(_state(positions.rows[i]))
         assert playout(GAME, ROOT, positions.rows[i], rng) is None, i
+
+
+def test_min_index_and_skip_auction_filters(tmp_path, monkeypatch):
+    """min_index drops early decisions and skip_auction drops ROUND_AUCTION rows."""
+    import json
+    from tests.g1889.phases.test_random_playouts import _choose
+
+    # Build one short synthetic 3p playout (starts in ROUND_AUCTION, then moves
+    # into stock/operating rounds) and feed it via monkeypatched human_rests.
+    rng = np.random.default_rng(7)
+    state = GAME.new_game(3, 3, 7)
+    raw_rows: list[np.ndarray] = []
+    while True:
+        raw_rows.append(state._array.copy())
+        if DRIVER.apply_action(state, _choose(state, rng, True)) == STATUS_GAME_OVER:
+            break
+
+    fake_game = tmp_path / "synthetic.json"
+    fake_game.write_text(json.dumps({"players": ["A", "B", "C"]}))
+    monkeypatch.setattr(S, "human_rests", lambda path: raw_rows)
+
+    full, full_report = build([fake_game], CONFIG, min_left=50, seed=0)
+    assert full.decision_index[0] == 0
+    assert (full.round_type == K.ROUND_AUCTION).any()
+
+    # min_index=20 drops decision_index < 20.
+    trimmed, trimmed_report = build([fake_game], CONFIG, min_left=50, seed=0, min_index=20)
+    assert (trimmed.decision_index >= 20).all()
+    assert trimmed_report["drops"]["decision index < 20"] == 20
+    assert len(trimmed.rows) == len(full.rows) - 20
+
+    # skip_auction drops all ROUND_AUCTION positions without dropping post-auction ones.
+    no_auc, no_auc_report = build([fake_game], CONFIG, min_left=50, seed=0, skip_auction=True)
+    assert not (no_auc.round_type == K.ROUND_AUCTION).any()
+    expected_auc = int((full.round_type == K.ROUND_AUCTION).sum())
+    assert no_auc_report["drops"]["in initial auction"] == expected_auc
+    assert len(no_auc.rows) == len(full.rows) - expected_auc
+
+    with pytest.raises(ValueError, match="min_index must be >= 0"):
+        build([fake_game], CONFIG, min_index=-1)
