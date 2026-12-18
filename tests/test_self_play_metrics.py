@@ -185,11 +185,34 @@ def test_self_play_tensorboard_scalar_prefixes_for_mixed_counts() -> None:
     scalars = _build_epoch_self_play_scalars(metrics)
 
     assert "self_play_aggregate/game_length_mean" in scalars
+    assert "self_play_aggregate/full_search_fraction" in scalars
     assert "self_play_aggregate/corps_in_receivership" in scalars
     assert "self_play_3p/policy_target_entropy_mean" in scalars
     assert "self_play_5p/net_worth_5th" in scalars
     assert not any(key.startswith("self_play/") for key in scalars)
     assert not any(key.startswith("self_play_4p/") for key in scalars)
+
+
+def test_self_play_metrics_full_search_fraction_and_zero_example_games() -> None:
+    metrics = _SelfPlayMetricAccumulator()
+    metrics.add_record(_fake_record(
+        3, [100, 300, 200], examples=3, moves=10,
+        target_entropy=1.2, target_top1=0.7, sample_entropy=0.8, sample_top1=0.5,
+    ))
+    metrics.add_record(_fake_record(
+        3, [200, 100, 300], examples=0, moves=10,
+        target_entropy=0.0, target_top1=0.0, sample_entropy=0.4, sample_top1=0.9,
+    ))
+
+    scalars = _build_epoch_self_play_scalars(metrics)
+    assert scalars["self_play_aggregate/game_length_mean"] == pytest.approx(10.0)
+    assert scalars["self_play_aggregate/total_examples"] == pytest.approx(3.0)
+    assert scalars["self_play_aggregate/full_search_fraction"] == pytest.approx(3.0 / 20.0)
+    # 0-example game does not dilute target entropy/top1, while sample stats include all games.
+    assert scalars["self_play_aggregate/policy_target_entropy_mean"] == pytest.approx(1.2)
+    assert scalars["self_play_aggregate/policy_target_top1_fraction"] == pytest.approx(0.7)
+    assert scalars["self_play_aggregate/sample_policy_entropy_mean"] == pytest.approx(0.6)
+    assert scalars["self_play_aggregate/sample_top1_action_fraction"] == pytest.approx(0.7)
 
 
 def test_self_play_panel_formats_net_worth_by_player_count(tmp_path) -> None:

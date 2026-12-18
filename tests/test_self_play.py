@@ -693,3 +693,209 @@ def test_play_game_with_fpu_reduction_and_min_real_sims_fraction(evaluator):
     )
     assert record.num_examples > 10
     _assert_dense_policy_invariants(record)
+
+
+def test_playout_cap_disabled_bit_exact_and_zero_rng_perturbation(evaluator):
+    """At playout_cap_full_prob=1.0, play_game never calls rng.random() and is bit-exact."""
+    class _NoRandomRNG:
+        def __init__(self, seed: int) -> None:
+            self._rng = np.random.default_rng(seed)
+
+        def random(self, *args, **kwargs):
+            raise AssertionError("rng.random() must not be called when playout_cap_full_prob == 1.0")
+
+        def __getattr__(self, name: str):
+            return getattr(self._rng, name)
+
+    config_default = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        num_simulations=4,
+        search_batch_size=2,
+        dirichlet_epsilon=0.25,
+    )
+    config_explicit = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        num_simulations=4,
+        search_batch_size=2,
+        dirichlet_epsilon=0.25,
+        playout_cap_full_prob=1.0,
+        playout_cap_fast_ratio=0.2,
+        playout_cap_fast_sims=1,
+    )
+
+    rec_a = play_game(
+        evaluator, config_default, game_seed=19,
+        rng=_NoRandomRNG(19),  # type: ignore[arg-type]
+    )
+    rec_b = play_game(
+        evaluator, config_explicit, game_seed=19,
+        rng=np.random.default_rng(19),
+    )
+
+    assert rec_a.total_moves == rec_b.total_moves == rec_a.num_examples == rec_b.num_examples
+    assert rec_a.net_worths == rec_b.net_worths
+    np.testing.assert_array_equal(rec_a.states, rec_b.states)
+    np.testing.assert_array_equal(rec_a.phase_ids, rec_b.phase_ids)
+    np.testing.assert_array_equal(rec_a.legal_masks, rec_b.legal_masks)
+    np.testing.assert_array_equal(rec_a.policy_targets, rec_b.policy_targets)
+    np.testing.assert_array_equal(rec_a.value_targets, rec_b.value_targets)
+    np.testing.assert_array_equal(rec_a.policy_priorities, rec_b.policy_priorities)
+    assert rec_a.policy_target_entropy_mean == rec_b.policy_target_entropy_mean
+    assert rec_a.policy_target_top1_fraction == rec_b.policy_target_top1_fraction
+    assert rec_a.sample_policy_entropy_mean == rec_b.sample_policy_entropy_mean
+    assert rec_a.sample_top1_action_fraction == rec_b.sample_top1_action_fraction
+
+
+def test_playout_cap_randomization_splits_full_and_fast_searches(evaluator, monkeypatch):
+    """Playout cap runs full searches for recorded targets and noise-free fast searches otherwise."""
+    import train.self_play as sp_mod
+
+    real_run_search = sp_mod.run_search
+    seen_configs = []
+
+    def spy_run_search(game, state, ev, mcts_cfg, rng, **kwargs):
+        seen_configs.append(mcts_cfg)
+        return real_run_search(game, state, ev, mcts_cfg, rng, **kwargs)
+
+    monkeypatch.setattr(sp_mod, "run_search", spy_run_search)
+
+    config = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        num_simulations=8,
+        search_batch_size=4,
+        dirichlet_epsilon=0.25,
+        forced_playouts_k=2.0,
+        policy_target_pruning="forced",
+        min_real_sims_fraction=0.5,
+        playout_cap_full_prob=0.3,
+        playout_cap_fast_sims=2,
+    )
+    record = play_game(
+        evaluator, config, game_seed=5, rng=np.random.default_rng(5),
+    )
+
+    assert len(seen_configs) == record.total_moves
+    full_calls = [c for c in seen_configs if c.num_simulations == 8]
+    fast_calls = [c for c in seen_configs if c.num_simulations == 2]
+    assert len(full_calls) + len(fast_calls) == record.total_moves
+    assert len(full_calls) > 0 and len(fast_calls) > 0
+    assert record.num_examples == len(record.states) == len(full_calls)
+    assert record.num_examples < record.total_moves
+
+    for c in full_calls:
+        assert c.dirichlet_epsilon == pytest.approx(0.25)
+        assert c.forced_playouts_k == pytest.approx(2.0)
+        assert c.min_real_sims_fraction == pytest.approx(0.5)
+    for c in fast_calls:
+        assert c.dirichlet_epsilon == 0.0
+        assert c.forced_playouts_k == 0.0
+        assert c.min_real_sims_fraction == 0.0
+
+    # PolicyMetrics only observes full (recorded) searches.
+    pm = record.policy_metrics.scalars()
+    observed = pm.get("policy/all/decision_count", 0) + pm.get("policy/all/forced_count", 0)
+    assert observed == record.num_examples
+
+    _assert_dense_policy_invariants(record)
+    # Target entropy/top1 mean is over recorded rows, not diluted by fast moves.
+    nonzero_entropies = []
+    for row in record.policy_targets:
+        nz = row[row > 0]
+        nonzero_entropies.append(float(-np.sum(nz * np.log(nz))))
+    assert record.policy_target_entropy_mean == pytest.approx(
+        float(np.mean(nonzero_entropies)), abs=1e-5,
+    )
+    assert record.policy_target_top1_fraction == pytest.approx(
+        float(np.mean(record.policy_targets.max(axis=1))), abs=1e-5,
+    )
+
+    # Ratio mode (fast_sims == 0) and clamping (fast_sims > full_sims).
+    seen_configs.clear()
+    ratio_cfg = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        num_simulations=8,
+        search_batch_size=4,
+        playout_cap_full_prob=0.3,
+        playout_cap_fast_ratio=0.25,
+        playout_cap_fast_sims=0,
+    )
+    play_game(evaluator, ratio_cfg, game_seed=5, rng=np.random.default_rng(5))
+    assert {c.num_simulations for c in seen_configs} == {2, 8}
+
+    seen_configs.clear()
+    clamp_cfg = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        num_simulations=4,
+        search_batch_size=2,
+        playout_cap_full_prob=0.3,
+        playout_cap_fast_sims=20,
+    )
+    play_game(evaluator, clamp_cfg, game_seed=5, rng=np.random.default_rng(5))
+    assert {c.num_simulations for c in seen_configs} == {4}
+
+
+def test_playout_cap_zero_recorded_examples_is_replay_safe(evaluator):
+    """A game where every move is fast returns a valid 0-row record that ReplayBuffer accepts."""
+    from train.replay_buffer import ReplayBuffer
+
+    config = TrainingConfig(
+        num_players=NUM_PLAYERS,
+        num_simulations=4,
+        search_batch_size=2,
+        dirichlet_epsilon=0.25,
+        playout_cap_full_prob=1e-9,
+        playout_cap_fast_sims=1,
+    )
+    epoch_cfg = EpochConfig(c_puct=2.5, value_blend_alpha=0.5, num_simulations=4)
+    record = play_game(
+        evaluator, config, game_seed=7, rng=np.random.default_rng(7),
+        epoch_config=epoch_cfg,
+    )
+
+    state_size = get_layout(NUM_PLAYERS).total_size
+    assert record.total_moves > 0
+    assert record.num_examples == 0
+    assert record.states.shape == (0, state_size)
+    assert record.states.dtype == np.int16
+    assert record.phase_ids.shape == (0,)
+    assert record.legal_masks.shape == (0, U_DIM)
+    assert record.policy_targets.shape == (0, U_DIM)
+    assert record.value_targets.shape == (0, NUM_PLAYERS)
+    assert record.value_targets.dtype == np.float32
+    assert record.policy_priorities.shape == (0,)
+    assert record.policy_target_entropy_mean == 0.0
+    assert record.policy_target_top1_fraction == 0.0
+    assert record.sample_policy_entropy_mean >= 0.0
+    assert 0.0 <= record.sample_top1_action_fraction <= 1.0
+    assert record.policy_metrics.scalars() == {}
+
+    buf = ReplayBuffer(
+        RSS_GAME, capacity=100, state_size_int16=state_size, num_players=NUM_PLAYERS,
+    )
+    buf.add_stacked(
+        record.states,
+        record.phase_ids,
+        record.legal_masks,
+        record.policy_targets,
+        record.value_targets,
+        num_players=record.num_players,
+        priorities=record.policy_priorities,
+        flags=record.flags,
+        net_worths=record.net_worths,
+    )
+    assert len(buf) == 0
+
+
+def test_analysis_helpers_force_full_playout_cap():
+    """Logging and deviation analysis helpers disable playout cap randomization."""
+    from utils_18xx.g1889_deviation import continuation_config
+    from utils_18xx.g1889_selfplay_log import strict_config
+
+    cfg = TrainingConfig(
+        game="1889",
+        playout_cap_full_prob=0.25,
+        playout_cap_fast_ratio=0.1,
+        playout_cap_fast_sims=50,
+    )
+    assert strict_config(cfg).playout_cap_full_prob == 1.0
+    assert continuation_config(cfg).playout_cap_full_prob == 1.0

@@ -282,6 +282,21 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Prune root visits before building policy targets (default: none)",
     )
     parser.add_argument(
+        "--playout-cap-full-prob", type=float,
+        help="Probability of a full (recorded) search per self-play decision; "
+             "1.0 disables playout cap randomization (default: 1.0)",
+    )
+    parser.add_argument(
+        "--playout-cap-fast-ratio", type=float,
+        help="Fast-search simulation ratio of full sims when "
+             "playout_cap_fast_sims is 0 (default: 0.2)",
+    )
+    parser.add_argument(
+        "--playout-cap-fast-sims", type=int,
+        help="Explicit fast-search simulation count; 0 uses "
+             "playout_cap_fast_ratio (default: 0)",
+    )
+    parser.add_argument(
         "--profile", action="store_true", default=None,
         help="Enable per-epoch self-play performance profiling",
     )
@@ -366,6 +381,7 @@ _CLI_FIELDS = (
     "dirichlet_alpha", "dirichlet_epsilon",
     "dirichlet_dynamic", "dirichlet_alpha_numerator",
     "forced_playouts_k", "policy_target_pruning",
+    "playout_cap_full_prob", "playout_cap_fast_ratio", "playout_cap_fast_sims",
     "replay_priority_fraction", "replay_priority_exponent",
 )
 
@@ -461,6 +477,7 @@ class _SelfPlayMetricBucket:
 
     def __init__(self) -> None:
         self.games = 0
+        self.target_games = 0
         self.examples = 0
         self.moves = 0
         self.duration = 0.0
@@ -489,8 +506,9 @@ class _SelfPlayMetricBucket:
         num_players = int(record.num_players)
         self._ensure_rank_capacity(num_players)
 
+        num_examples = int(record.num_examples)
         self.games += 1
-        self.examples += int(record.num_examples)
+        self.examples += num_examples
         self.moves += int(record.total_moves)
         self.duration += float(record.duration_secs)
         self.policy_metrics.add(record.policy_metrics)
@@ -498,8 +516,10 @@ class _SelfPlayMetricBucket:
             totals = self.game_stats.setdefault(name, [0.0, 0.0])
             totals[0] += numerator
             totals[1] += denominator
-        self.target_entropy += float(record.policy_target_entropy_mean)
-        self.target_top1 += float(record.policy_target_top1_fraction)
+        if num_examples > 0:
+            self.target_games += 1
+            self.target_entropy += float(record.policy_target_entropy_mean)
+            self.target_top1 += float(record.policy_target_top1_fraction)
         self.sample_entropy += float(record.sample_policy_entropy_mean)
         self.sample_top1 += float(record.sample_top1_action_fraction)
         self.total_net_worth += float(sum(record.net_worths[:num_players]))
@@ -528,6 +548,7 @@ class _SelfPlayMetricBucket:
                 "game_stats": {},
                 "examples": 0.0,
                 "avg_moves": 0.0,
+                "full_search_fraction": 0.0,
                 "avg_duration": 0.0,
                 "rank_net_worths": [],
                 "rank_net_worths_min": [],
@@ -556,6 +577,9 @@ class _SelfPlayMetricBucket:
             },
             "examples": float(self.examples),
             "avg_moves": self.moves / games,
+            "full_search_fraction": (
+                self.examples / self.moves if self.moves > 0 else 0.0
+            ),
             "avg_duration": self.duration / games,
             "rank_net_worths": rank_avg(self.rank_net_worths),
             "rank_net_worths_min": [
@@ -570,10 +594,16 @@ class _SelfPlayMetricBucket:
                     self.rank_net_worth_maxs, self.rank_counts,
                 )
             ],
-            "policy_entropy": self.target_entropy / games,
+            "policy_entropy": (
+                self.target_entropy / self.target_games if self.target_games > 0 else 0.0
+            ),
             "top1_visit_frac": self.sample_top1 / games,
-            "policy_target_entropy": self.target_entropy / games,
-            "policy_target_top1_frac": self.target_top1 / games,
+            "policy_target_entropy": (
+                self.target_entropy / self.target_games if self.target_games > 0 else 0.0
+            ),
+            "policy_target_top1_frac": (
+                self.target_top1 / self.target_games if self.target_games > 0 else 0.0
+            ),
             "sample_policy_entropy": self.sample_entropy / games,
             "sample_top1_frac": self.sample_top1 / games,
             "total_net_worth": self.total_net_worth / games,
@@ -705,6 +735,9 @@ def _build_self_play_scalars(
         f"{prefix}/game_length_mean": float(stats.get("avg_moves", 0.0)),
         f"{prefix}/duration_mean": float(stats.get("avg_duration", 0.0)),
         f"{prefix}/total_examples": float(stats.get("examples", 0.0)),
+        f"{prefix}/full_search_fraction": float(
+            stats.get("full_search_fraction", 0.0),
+        ),
         f"{prefix}/policy_entropy_mean": float(stats.get("policy_entropy", 0.0)),
         f"{prefix}/top1_visit_fraction": float(stats.get("top1_visit_frac", 0.0)),
         f"{prefix}/policy_target_entropy_mean": float(

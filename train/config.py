@@ -244,6 +244,16 @@ class TrainingConfig:
     # ceil(min_real_sims_fraction * num_simulations) genuine new leaf
     # evaluations (non-virtual-backup sims) per search. 0 disables.
     min_real_sims_fraction: float = 0.0
+    # KataGo-style playout cap randomization (self-play only): at each
+    # decision, run a full (recorded) search with probability
+    # playout_cap_full_prob, and otherwise a fast (unrecorded, noise-free,
+    # no forced playouts, no real-sim floor) search with either
+    # playout_cap_fast_sims (when > 0, clamped to full sims) or
+    # max(1, round(full_sims * playout_cap_fast_ratio)). 1.0 disables
+    # completely (zero overhead, zero extra RNG draws).
+    playout_cap_full_prob: float = 1.0
+    playout_cap_fast_ratio: float = 0.2
+    playout_cap_fast_sims: int = 0
     search_batch_size: int = 8
     check_nonfinite_mcts: bool = True
     # Games started from a supplied position: human_start_fraction of each
@@ -616,6 +626,35 @@ class TrainingConfig:
             raise ValueError(
                 "min_real_sims_fraction must be in [0, 1], "
                 f"got {self.min_real_sims_fraction}"
+            )
+        if (
+            isinstance(self.playout_cap_full_prob, bool)
+            or not isinstance(self.playout_cap_full_prob, (int, float))
+            or not math.isfinite(self.playout_cap_full_prob)
+            or not 0.0 < self.playout_cap_full_prob <= 1.0
+        ):
+            raise ValueError(
+                "playout_cap_full_prob must be in (0, 1], "
+                f"got {self.playout_cap_full_prob!r}"
+            )
+        if (
+            isinstance(self.playout_cap_fast_ratio, bool)
+            or not isinstance(self.playout_cap_fast_ratio, (int, float))
+            or not math.isfinite(self.playout_cap_fast_ratio)
+            or not 0.0 < self.playout_cap_fast_ratio <= 1.0
+        ):
+            raise ValueError(
+                "playout_cap_fast_ratio must be in (0, 1], "
+                f"got {self.playout_cap_fast_ratio!r}"
+            )
+        if (
+            isinstance(self.playout_cap_fast_sims, bool)
+            or not isinstance(self.playout_cap_fast_sims, int)
+            or self.playout_cap_fast_sims < 0
+        ):
+            raise ValueError(
+                "playout_cap_fast_sims must be an integer >= 0, "
+                f"got {self.playout_cap_fast_sims!r}"
             )
 
         # Temperature schedules. Scalar start/end fields are global overrides

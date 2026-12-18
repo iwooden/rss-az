@@ -410,6 +410,32 @@ def play_game(
     # to_mcts_config (shared with tournament/live/analysis) leaves them off.
     mcts_config = replace(mcts_config, forced_playouts_k=config.forced_playouts_k)
 
+    # KataGo-style playout cap randomization: fast searches skip root noise,
+    # forced playouts, and the reused-root real-sim floor, and are not
+    # recorded as training targets. Disabled at playout_cap_full_prob == 1.0
+    # with zero extra RNG draws.
+    use_playout_cap = config.playout_cap_full_prob < 1.0
+    fast_mcts_config = mcts_config
+    if use_playout_cap:
+        if collect_strategy_trace:
+            raise ValueError(
+                "collect_strategy_trace requires playout_cap_full_prob == 1.0"
+            )
+        full_sims = mcts_config.num_simulations
+        if config.playout_cap_fast_sims > 0:
+            fast_sims = min(config.playout_cap_fast_sims, full_sims)
+        else:
+            fast_sims = max(
+                1, min(full_sims, round(full_sims * config.playout_cap_fast_ratio))
+            )
+        fast_mcts_config = replace(
+            mcts_config,
+            num_simulations=fast_sims,
+            dirichlet_epsilon=0.0,
+            forced_playouts_k=0.0,
+            min_real_sims_fraction=0.0,
+        )
+
     # Profile stats (None when --profile not set → zero overhead)
     search_stats: SearchStats | None = None
     if config.profile:
@@ -447,9 +473,16 @@ def play_game(
         phase_id = decision_phase(state)
         n_legal = enumerate_policy_actions(state, legal_scratch)
         legal_actions = legal_scratch[:n_legal].copy()
-        slots = action_lut_np[phase_id, legal_actions]
+
+        is_full = (
+            True
+            if not use_playout_cap
+            else bool(rng.random() < config.playout_cap_full_prob)
+        )
+        slots = action_lut_np[phase_id, legal_actions] if is_full else None
 
         if trace_builder is not None:
+            assert slots is not None
             nn_priors, nn_values, nn_actions, nn_n_legal, nn_phase_id = (
                 evaluator.evaluate(state)
             )
@@ -469,96 +502,107 @@ def play_game(
         # The root's own enumerate inside run_search is deterministic against
         # the same state, so root.visit_counts aligns with legal_actions.
         root = run_search(
-            game, state, evaluator, mcts_config, rng,
+            game, state, evaluator,
+            mcts_config if is_full else fast_mcts_config,
+            rng,
             state_pool=state_pool, reuse_root=reuse_root,
             profile=search_stats,
             root_priors_out=root_priors,
         )
 
-        # Sparse policy target: temperature-shaped visit-count proportions
-        # over legal actions, after any policy-target pruning. Setting
-        # policy_target_temp_* to a constant 1.0 recovers raw visit-count
-        # targets (when pruning is "none"). Action sampling below uses the
-        # pruned visits as well, so forced-playout visits are not sampled.
+        # Temperature-scaled action sampling reads the move schedule for both
+        # full and fast searches. A started game's first decisions explore, so
+        # that games from one position part ways early.
         assert root.visit_counts is not None
         counts = root.visit_counts.astype(np.float32)
         counts_sum = float(counts.sum())
         assert counts_sum > 0.0, "run_search produced zero total visits"
-        target_counts = policy_target_visits(
-            root, mcts_config.c_puct, config.policy_target_pruning,
-            root_priors[0], mcts_config.forced_playouts_k,
-        )
-        assert float(target_counts.sum()) > 0.0, (
-            "policy_target_visits produced zero total visits"
-        )
-        target_temperature = _compute_policy_target_temperature(
-            move_number, config, num_players,
-        )
-        policy_target_sparse = scale_visit_counts_by_temperature(
-            target_counts, target_temperature,
-        )
-        policy_metrics.observe(
-            root_priors[0], counts, policy_target_sparse,
-            policy.phase_names[phase_id], move_number, stage_anneal_window,
-            target_counts=target_counts,
-        )
-
-        # A0GB value target — already canonical (no np.roll).
-        value_target = get_greedy_leaf_value(root, num_players)
-
-        # Temperature-scaled sampling distribution over the same sparse list.
-        # A started game's first decisions explore, so that games from one
-        # position part ways early.
         temperature = (
             config.temp_initial if move_count < explore_moves
             else _compute_temperature(move_number, config, num_players, epoch_config)
         )
-        sample_probs = scale_visit_counts_by_temperature(target_counts, temperature)
 
-        # Stats: keep target and action-sampling distributions separate.
-        target_nonzero = policy_target_sparse[policy_target_sparse > 0]
+        value_target: np.ndarray | None = None
+        target_temperature = 0.0
+        if is_full:
+            assert slots is not None
+            # Sparse policy target: temperature-shaped visit-count proportions
+            # over legal actions, after any policy-target pruning. Setting
+            # policy_target_temp_* to a constant 1.0 recovers raw visit-count
+            # targets (when pruning is "none"). Action sampling below uses the
+            # pruned visits as well, so forced-playout visits are not sampled.
+            target_counts = policy_target_visits(
+                root, mcts_config.c_puct, config.policy_target_pruning,
+                root_priors[0], mcts_config.forced_playouts_k,
+            )
+            assert float(target_counts.sum()) > 0.0, (
+                "policy_target_visits produced zero total visits"
+            )
+            target_temperature = _compute_policy_target_temperature(
+                move_number, config, num_players,
+            )
+            policy_target_sparse = scale_visit_counts_by_temperature(
+                target_counts, target_temperature,
+            )
+            policy_metrics.observe(
+                root_priors[0], counts, policy_target_sparse,
+                policy.phase_names[phase_id], move_number, stage_anneal_window,
+                target_counts=target_counts,
+            )
+
+            # A0GB value target — already canonical (no np.roll).
+            value_target = get_greedy_leaf_value(root, num_players)
+            sample_probs = scale_visit_counts_by_temperature(target_counts, temperature)
+
+            target_nonzero = policy_target_sparse[policy_target_sparse > 0]
+            target_entropy_sum += float(
+                -np.sum(target_nonzero * np.log(target_nonzero))
+            )
+            target_top1_sum += float(np.max(policy_target_sparse))
+
+            # Scatter sparse visit probs + legal set into dense unified-slot
+            # rows. The same LUT the model uses to collapse its dense forward
+            # back to phase-local ids gives us the inverse mapping here.
+            dense_legal_mask = np.zeros(u_dim, dtype=np.uint8)
+            dense_legal_mask[slots] = 1
+            dense_policy_target = np.zeros(u_dim, dtype=np.float32)
+            dense_policy_target[slots] = policy_target_sparse
+
+            # Save the pooled root row when available: its derived caches were
+            # refreshed when the root was evaluated (fresh or expanded for reuse),
+            # whereas ``state._array`` is left dirty across reused moves.
+            saved_state = (
+                state_pool.row(root.state_idx).copy()
+                if root.state_idx >= 0
+                else state._array.copy()
+            )
+            examples.append(
+                SelfPlayExample(
+                    state=saved_state,
+                    phase_id=phase_id,
+                    legal_mask=dense_legal_mask,
+                    policy_target=dense_policy_target,
+                    value_target=value_target,
+                    policy_priority=kl_to_prior(policy_target_sparse, root_priors[0]),
+                )
+            )
+        else:
+            sample_probs = scale_visit_counts_by_temperature(counts, temperature)
+
+        # Stats: keep target (recorded rows) and action-sampling (all moves)
+        # distributions separate.
         sample_nonzero = sample_probs[sample_probs > 0]
-        target_entropy_sum += float(
-            -np.sum(target_nonzero * np.log(target_nonzero))
-        )
-        target_top1_sum += float(np.max(policy_target_sparse))
         sample_entropy_sum += float(
             -np.sum(sample_nonzero * np.log(sample_nonzero))
         )
         sample_top1_sum += float(np.max(sample_probs))
-
-        # Scatter sparse visit probs + legal set into dense unified-slot
-        # rows. The same LUT the model uses to collapse its dense forward
-        # back to phase-local ids gives us the inverse mapping here.
-        dense_legal_mask = np.zeros(u_dim, dtype=np.uint8)
-        dense_legal_mask[slots] = 1
-        dense_policy_target = np.zeros(u_dim, dtype=np.float32)
-        dense_policy_target[slots] = policy_target_sparse
-
-        # Save the pooled root row when available: its derived caches were
-        # refreshed when the root was evaluated (fresh or expanded for reuse),
-        # whereas ``state._array`` is left dirty across reused moves.
-        saved_state = (
-            state_pool.row(root.state_idx).copy()
-            if root.state_idx >= 0
-            else state._array.copy()
-        )
-        examples.append(
-            SelfPlayExample(
-                state=saved_state,
-                phase_id=phase_id,
-                legal_mask=dense_legal_mask,
-                policy_target=dense_policy_target,
-                value_target=value_target,
-                policy_priority=kl_to_prior(policy_target_sparse, root_priors[0]),
-            )
-        )
 
         # Sample and apply action.
         chosen_idx = int(rng.choice(n_legal, p=sample_probs))
         action_idx = int(legal_actions[chosen_idx])
         observe_stats(state, legal_actions, chosen_idx, root_priors[0], counts)
         if trace_builder is not None:
+            assert slots is not None and value_target is not None
             trace_builder.append_search_result(
                 root=root,
                 slots=slots,
@@ -606,7 +650,7 @@ def play_game(
     # Blend A0GB value targets with canonical game outcome if configured.
     # No rotation — compute_terminal_values already returns canonical order.
     blend_alpha = epoch_config.value_blend_alpha if epoch_config is not None else 1.0
-    if blend_alpha < 1.0:
+    if blend_alpha < 1.0 and n_examples > 0:
         rank_weight = getattr(evaluator, "terminal_rank_weight", 0.5)
         rank_tau = getattr(evaluator, "terminal_rank_tau", 0.0)
         terminal_values = compute_terminal_values(
@@ -642,10 +686,10 @@ def play_game(
         policy_metrics=policy_metrics,
         net_worths=net_worths,
         duration_secs=time.perf_counter() - t0,
-        policy_entropy_mean=target_entropy_sum / max(move_count, 1),
+        policy_entropy_mean=target_entropy_sum / max(n_examples, 1),
         top1_visit_fraction=sample_top1_sum / max(move_count, 1),
-        policy_target_entropy_mean=target_entropy_sum / max(move_count, 1),
-        policy_target_top1_fraction=target_top1_sum / max(move_count, 1),
+        policy_target_entropy_mean=target_entropy_sum / max(n_examples, 1),
+        policy_target_top1_fraction=target_top1_sum / max(n_examples, 1),
         sample_policy_entropy_mean=sample_entropy_sum / max(move_count, 1),
         sample_top1_action_fraction=sample_top1_sum / max(move_count, 1),
         profile=game_profile,

@@ -90,7 +90,7 @@ This cleanly separates:
 
 ### Tier 2 — High-Impact Compute & Throughput Wins
 
-- [ ] **P1-12 `[PERF]` `[Both, huge for 1889]` Add KataGo playout cap randomization + early-epoch sim warmup**
+- [x] **P1-12 `[PERF]` `[Both, huge for 1889]` Add KataGo playout cap randomization + early-epoch sim warmup** *(implemented `playout_cap_full_prob` [default `1.0` = bit-exact], `playout_cap_fast_ratio`, `playout_cap_fast_sims`, `full_search_fraction` telemetry, and full-search overrides in analysis/log tools; early-epoch sim warmup goes in Unit B6 config)*
   * **Where:** [`train/self_play.py:445`](train/self_play.py#L445), [`train_configs/1889-v2.json:87-90`](train_configs/1889-v2.json#L87-L90)
   * **Issue:** Starting at 800 sims on Epoch 0 (vs `v3-09-20-26`'s `100 -> 800`) and running full 800–1600 sims on every micro-decision burns 3–5× more GPU inference than needed while packing ~570 correlated rows per game into the buffer.
   * **Recommended fix:** Implement playout cap randomization (e.g., 75% fast ~150-sim searches excluded from policy training, 25% full 800–1600-sim searches recorded) + `100–200 -> 800+` epoch warmup. Simultaneously gives **~3× faster games/hour** and **~4× more distinct games** in the same buffer row count.

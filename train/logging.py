@@ -512,6 +512,16 @@ class TrainingLogger:
                 f"k={config.forced_playouts_k:g}, "
                 f"target pruning={config.policy_target_pruning}",
             )
+        if config.playout_cap_full_prob < 1.0:
+            fast_desc = (
+                f"{config.playout_cap_fast_sims} sims"
+                if config.playout_cap_fast_sims > 0
+                else f"{config.playout_cap_fast_ratio:g}x sims"
+            )
+            table.add_row(
+                "Playout cap",
+                f"full prob={config.playout_cap_full_prob:g}, fast={fast_desc}",
+            )
         table.add_row(
             "c_puct",
             f"{config.c_puct_initial} \u2192 {config.c_puct_final} "

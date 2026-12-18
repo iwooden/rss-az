@@ -125,10 +125,18 @@ class PlayedGame:
 def strict_config(config: TrainingConfig) -> TrainingConfig:
     """``config`` for a game of the search's best moves, as ``train/analyze_game.py``
     plays one. Temperature 0 makes ``play_game`` take the most visited move. Root noise
-    stays. Forced playouts go, as in every search outside training: they exist for
-    pruned targets, and here they would spend simulations on the moves being compared.
+    stays. Forced playouts and playout cap randomization go, as in every search outside
+    training: forced playouts exist for pruned targets and would spend simulations on
+    the moves being compared, and every logged move should run a full search.
     """
-    return replace(config, temp_initial=0.0, temp_final=0.0, forced_playouts_k=0.0, policy_target_pruning="none")
+    return replace(
+        config,
+        temp_initial=0.0,
+        temp_final=0.0,
+        forced_playouts_k=0.0,
+        policy_target_pruning="none",
+        playout_cap_full_prob=1.0,
+    )
 
 
 def play(

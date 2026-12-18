@@ -318,8 +318,9 @@ def branch_state(game: Game, root: GameState, position: Position, branch: str) -
 def continuation_config(config: TrainingConfig) -> TrainingConfig:
     """``config`` at its late-game temperature from the first move: without a
     ``start_move``, ``play_game`` counts moves from its start, and every position is past
-    the temperature windows."""
-    return replace(config, temp_initial=config.temp_final)
+    the temperature windows. Forces full search on every move so continuations play at
+    full strength and record every OR."""
+    return replace(config, temp_initial=config.temp_final, playout_cap_full_prob=1.0)
 
 
 def _or_key(rows: np.ndarray) -> set[tuple[int, int]]:

@@ -182,6 +182,8 @@ def _collection_config(
         config.num_players = 0
         config.min_players = min_requested
         config.max_players = max_capacity
+    # Strategy traces record every searched decision, so disable playout cap.
+    config.playout_cap_full_prob = 1.0
     config.validate()
     return config
 

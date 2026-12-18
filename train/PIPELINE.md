@@ -141,6 +141,26 @@ Notes below name RSS's implementations where they matter
   since-revised Q estimates earned. Forced playouts require one of these.
   Action sampling uses the pruned visits; A0GB uses unpruned visits (whose
   argmax child at the root is unchanged by pruning).
+- **Optional playout cap randomization.** With `playout_cap_full_prob` p < 1
+  (default 1.0; Wu 2019 §3.1), each self-play decision draws a full (recorded)
+  search with probability p and otherwise a fast (unrecorded) search with
+  `min(playout_cap_fast_sims, full_sims)` simulations when
+  `playout_cap_fast_sims > 0`, or
+  `max(1, round(full_sims * playout_cap_fast_ratio))` (default ratio 0.2).
+  Fast searches turn off root Dirichlet noise, forced playouts, and
+  `min_real_sims_fraction`, skip policy-target pruning, `policy_metrics`, and
+  replay-example recording, and sample actions from raw visits under the same
+  move-indexed temperature schedule; subtree reuse stays active across both
+  full and fast moves. `GameRecord.total_moves` (and `_OpeningGameLengths` /
+  `game_length_mean`) counts every played decision, while
+  `GameRecord.num_examples` (and replay / `replay_ratio` / `min_buffer_size` /
+  target entropy & top-1 denominators) counts recorded full-search rows;
+  `self_play_*/full_search_fraction` logs their ratio. At the default
+  `playout_cap_full_prob = 1.0`, the coin flip is skipped completely (zero
+  extra RNG draws, bit-identical to runs without the feature). Analysis and
+  logging tools (`g1889_selfplay_log.strict_config`,
+  `g1889_deviation.continuation_config`, `train/strategy_data.py`) force
+  `playout_cap_full_prob = 1.0`.
 - **Outcome/A0GB blend by epoch.** `compute_epoch_config` gives
   `value_blend_alpha = 0` before zero-indexed epoch `value_blend_start_epoch`
   (10), rising linearly to `value_blend_final` (default 1) at

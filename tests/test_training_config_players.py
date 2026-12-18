@@ -277,3 +277,44 @@ def test_cli_can_disable_mcts_nonfinite_checks() -> None:
     config.validate()
 
     assert config.check_nonfinite_mcts is False
+
+
+def test_playout_cap_config_validation_json_and_cli() -> None:
+    default = TrainingConfig()
+    assert default.playout_cap_full_prob == 1.0
+    assert default.playout_cap_fast_ratio == 0.2
+    assert default.playout_cap_fast_sims == 0
+
+    cfg = TrainingConfig(
+        playout_cap_full_prob=0.25,
+        playout_cap_fast_ratio=0.15,
+        playout_cap_fast_sims=50,
+    )
+    rt = TrainingConfig.from_json(cfg.to_json())
+    assert rt.playout_cap_full_prob == pytest.approx(0.25)
+    assert rt.playout_cap_fast_ratio == pytest.approx(0.15)
+    assert rt.playout_cap_fast_sims == 50
+
+    # CLI overrides round-trip
+    parser = _build_parser()
+    args = parser.parse_args([
+        "--playout-cap-full-prob", "0.3",
+        "--playout-cap-fast-ratio", "0.25",
+        "--playout-cap-fast-sims", "16",
+    ])
+    cli_cfg = TrainingConfig()
+    _apply_overrides(cli_cfg, args)
+    cli_cfg.validate()
+    assert cli_cfg.playout_cap_full_prob == pytest.approx(0.3)
+    assert cli_cfg.playout_cap_fast_ratio == pytest.approx(0.25)
+    assert cli_cfg.playout_cap_fast_sims == 16
+
+    for bad in (0.0, -0.1, 1.1, float("nan"), float("inf"), True, False, "0.5"):
+        with pytest.raises(ValueError, match="playout_cap_full_prob"):
+            TrainingConfig(playout_cap_full_prob=bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="playout_cap_fast_ratio"):
+            TrainingConfig(playout_cap_fast_ratio=bad)  # type: ignore[arg-type]
+
+    for bad in (-1, True, False, 1.5, "10"):
+        with pytest.raises(ValueError, match="playout_cap_fast_sims"):
+            TrainingConfig(playout_cap_fast_sims=bad)  # type: ignore[arg-type]
