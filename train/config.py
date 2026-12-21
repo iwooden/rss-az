@@ -633,30 +633,6 @@ class TrainingConfig:
                 "set forced_playouts_k > 0"
             )
         if (
-            isinstance(self.fpu_reduction, bool)
-            or not math.isfinite(self.fpu_reduction)
-            or self.fpu_reduction < 0.0
-        ):
-            raise ValueError(
-                f"fpu_reduction must be finite and >= 0, got {self.fpu_reduction}"
-            )
-        if (
-            isinstance(self.fpu_reduction_root, bool)
-            or not math.isfinite(self.fpu_reduction_root)
-            or self.fpu_reduction_root < 0.0
-        ):
-            raise ValueError(
-                f"fpu_reduction_root must be finite and >= 0, got {self.fpu_reduction_root}"
-            )
-        if (
-            isinstance(self.min_real_sims_fraction, bool)
-            or not 0.0 <= self.min_real_sims_fraction <= 1.0
-        ):
-            raise ValueError(
-                "min_real_sims_fraction must be in [0, 1], "
-                f"got {self.min_real_sims_fraction}"
-            )
-        if (
             isinstance(self.playout_cap_full_prob, bool)
             or not isinstance(self.playout_cap_full_prob, (int, float))
             or not math.isfinite(self.playout_cap_full_prob)

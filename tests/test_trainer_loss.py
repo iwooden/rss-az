@@ -9,6 +9,7 @@ from core.state import GameState, get_layout
 from core.token_data import get_num_tokens, get_token_dim
 from entities.turn import TURN
 from games import get_game
+from nn import create_model
 from nn.policy_layout import PHASES_WITH_PASS_SLOT, UNIFIED_LOGIT_DIM
 from train.config import TrainingConfig
 from train.replay_buffer import ReplayBuffer
@@ -377,3 +378,12 @@ def test_train_step_detects_nan_loss_via_single_post_step_sync(
     with pytest.raises(RuntimeError, match=r"NaN loss at step 1:"):
         trainer.train_step(buffer, batch_size=1, rng=np.random.default_rng(0))
     assert trainer.global_step == 1
+
+
+def test_aux_nw_loss_needs_a_model_with_the_head():
+    config = TrainingConfig(
+        model_path="nn/transformer-v3.py", num_players=NUM_PLAYERS, d_model=32, num_heads=4, num_layers=1,
+        aux_nw_loss_weight=0.25,
+    )
+    with pytest.raises(ValueError, match=r"transformer-v3\.py has no aux_nw_head"):
+        Trainer(create_model(config), config, torch.device("cpu"))

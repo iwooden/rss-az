@@ -40,7 +40,6 @@
   "playout_cap_full_prob": 0.5,
   "playout_cap_fast_ratio": 0.2,
   "start_positions_path": "g1889/data/human_starts_v2b.npz",
-  "human_start_fraction": 0.2,
   "human_start_fractions": [
     0.25,
     0.25,

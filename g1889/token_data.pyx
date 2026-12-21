@@ -2153,7 +2153,12 @@ cdef int _fill_buy_preview3_nogil(GameState state, GameState a, GameState b, flo
 cdef int _fill_choices3_nogil(GameState state, GameState a, GameState b, float* table, const _Context* x,
                               const _Reach* reaches, int skip) except -1 nogil:
     """Fill every nogil-capable decision phase's choice table; return 1 if
-    handled, or 0 if the caller should run ``_fill_choices3_gil``."""
+    handled, or 0 if the caller should run ``_fill_choices3_gil``.
+
+    Where it doesn't apply the action, it repeats the engine's rules in closed
+    form (presidency, certificates, floats, treasury), so a rules change needs
+    making here too. tests/g1889/test_extraction_layout3_choices.py checks every
+    row against the applied action."""
     cdef uint16_t ids[46]           # MAX_ACTION_SIZE
     cdef int gains[9]               # ACTION_SIZE_SELECT_TRAIN
     cdef int shared_route[3]        # TRAIN_PRICE

@@ -36,6 +36,7 @@ from g1889.entities.private import PRIVATES, topmost
 from g1889.entities.trains import TRAINS
 from g1889.entities.turn import TURN
 from g1889.routes.solver import max_route_revenue, route_hypotheticals_py
+from g1889.state import GameState
 from g1889.token_data import ChoiceTable3
 
 from tests.g1889.test_extraction_layout3 import Sample, _states, copy_of, hex_slots, split, inputs_of
@@ -496,6 +497,34 @@ def test_every_row_is_its_actions_outcome(decisions):
     assert {(n, p) for _, n, p in phases} == {(3, 3), (3, 4), (3, 5), (4, 4), (4, 5), (5, 5)}
     assert seen >= {'auction preview', 'sale preview', 'private preview', 'track best', 'forced lay',
                     'emergency sale preview', 'source preview', 'corp train preview', 'phase start', 'contribution'}, seen
+
+
+def test_drs_exchange_that_floats_its_corp():
+    """Its row fills in the float, the treasury, and the certificates without
+    applying it, and the games above never reach it: one opening in dozens does."""
+    corp, found = CORPS[D.DR_EXCHANGE_CORP], 0
+    for seed in range(1000):
+        num_players = 3 + seed % 3
+        state = GameState(num_players, private_sale_same_president=True, train_sale_same_president=True,
+                          auction_pass_payout_cap=1)
+        state.initialize_game(num_players, seed=seed)
+        rng = np.random.default_rng(seed)
+        ids = np.empty(K.MAX_ACTION_SIZE, np.uint16)
+        while not corp.floated(state):
+            phase = A.get_decision_phase_py(state)
+            exchanges = [k for k in legal(state) if A.decode_action_py(phase, k).type == A.ACTION_DR_EXCHANGE]
+            if exchanges and corp.par_index(state) >= 0 and corp.ipo_shares(state) == 6:
+                k, = exchanges
+                assert corp.floated(alone(state, k))
+                np.testing.assert_allclose(table_of(state)[k], Expected(state, k, set()).compute(), rtol=2e-6, atol=1e-6)
+                found += 1
+                break
+            count = A.enumerate_policy_actions_py(state, ids)
+            if DRIVER.apply_action(state, int(rng.choice(ids[:count]))) != 0:
+                break
+        if found == 3:
+            return
+    raise AssertionError(f'{found} of 3 such positions in 1,000 games')
 
 
 def test_every_slot_is_exercised(decisions):

@@ -189,12 +189,13 @@ class Trainer:
             value_head.register_forward_hook(self._capture_raw_values)
 
         # Training-only auxiliary dense net-worth margin head (opt-in).
-        aux_nw_head = getattr(self._base_model, "aux_nw_head", None)
-        self._aux_nw_active = (
-            config.aux_nw_loss_weight > 0.0
-            and isinstance(aux_nw_head, torch.nn.Module)
-        )
+        self._aux_nw_active = config.aux_nw_loss_weight > 0.0
         if self._aux_nw_active:
+            if not isinstance(getattr(self._base_model, "aux_nw_head", None), torch.nn.Module):
+                raise ValueError(
+                    f"aux_nw_loss_weight is {config.aux_nw_loss_weight}, but "
+                    f"{config.model_path or 'the model'} has no aux_nw_head to train"
+                )
             setattr(self._base_model, "compute_aux_nw", True)
         self.last_aux_nw_mse: float | None = None
         self.last_aux_nw_scores: tuple[np.ndarray, np.ndarray] | None = None
