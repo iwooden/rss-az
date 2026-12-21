@@ -370,8 +370,12 @@ Notes below name RSS's implementations where they matter
   which is not: with fewer models than seats, the first models always take
   the extra seats.
 - **Rules.** Each checkpoint searches with its own model's input spec and
-  terminal value settings. RSS checkpoints may differ in engine rules
-  (`games/rss_tournament.py`); 1889 ones must share their engine options.
+  terminal value settings, and under the engine rules it was trained with. RSS
+  checkpoints may differ in any of them (`games/rss_tournament.py`), 1889 ones
+  only in `auction_no_self_raise` and `no_voluntary_bankruptcy`
+  (`games/g1889_tournament.py`): the game drops a move only if every checkpoint
+  was trained without it, and no search expects a move its own checkpoint can't
+  make.
 
 ## Operations (`train/main.py`)
 

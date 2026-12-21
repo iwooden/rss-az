@@ -39,9 +39,10 @@ The report adds a pairwise score to the per-place counts: the share of seat
 pairs in which one model's seat finished ahead of the other's, in the games
 both played (ties count half), with its standard error over those games.
 
-Checkpoints of RSS trained under different engine rules can share a game
-(``games/rss_tournament.py``). Every 1889 checkpoint must have been trained
-under the same engine options, which the games are played under.
+Checkpoints trained under different engine rules can share a game, each
+searching under its own: any of RSS's rules (``games/rss_tournament.py``), and
+1889's options that only take moves away from the player to act
+(``games/g1889_tournament.py``). 1889's other engine options must match.
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ from mcts.evaluator import NNEvaluator
 from mcts.search import StatePool, run_search
 from nn import get_model_input_spec
 from train.checkpoint import load_checkpoint, load_model_from_checkpoint
-from train.config import _ENGINE_OPTIONS, MCTSConfig, TrainingConfig
+from train.config import MCTSConfig, TrainingConfig
 
 
 # ---------------------------------------------------------------------------
@@ -157,58 +158,31 @@ class GameRules(Protocol):
         ...
 
 
-@dataclass(frozen=True)
-class SharedRules:
-    """Engine options every checkpoint was trained with: the games use them,
-    and each checkpoint searches the game's own state."""
-    options: tuple[tuple[str, Any], ...]
-
-    def describe(self) -> str:
-        return ", ".join(f"{name}={value}" for name, value in self.options)
-
-    def game_config(self, config: TrainingConfig) -> TrainingConfig:
-        return config
-
-    def seat(
-        self, config: TrainingConfig, evaluator: Any, num_players: int, max_players: int,
-    ) -> tuple[Any, Callable[[Any], Any], str]:
-        del config, num_players, max_players
-        return evaluator, _same_state, ""
-
-
 def _resolve_game_rules(
     entries: list[ModelEntry],
     v3_behavior: bool | None = None,
     acq_same_president: bool | None = None,
 ) -> GameRules:
-    """The rules for one game's checkpoints. RSS checkpoints may differ in
-    rules (``games.rss_tournament``), and the overrides are RSS's; every other
-    game's checkpoints must share their engine options (``SharedRules``)."""
+    """The rules for one game's checkpoints (``games.rss_tournament``,
+    ``games.g1889_tournament``). The overrides are RSS's."""
     games = {e.config.game for e in entries}
     if len(games) > 1:
         played = ", ".join(f"{e.path.name} {e.config.game}" for e in entries)
         raise ValueError(f"checkpoints play different games: {played}")
     game = games.pop()
     if game == "rss":
-        from games.rss_tournament import resolve_game_rules
+        from games import rss_tournament
 
-        return resolve_game_rules(
+        return rss_tournament.resolve_game_rules(
             [e.config for e in entries], v3_behavior, acq_same_president,
         )
     if v3_behavior is not None or acq_same_president is not None:
         raise ValueError("--v3-behavior and --acq-same-president are RSS options")
-    names = _ENGINE_OPTIONS[game]
-    differences = [
-        f"{name}: " + ", ".join(f"{e.path.name} {getattr(e.config, name)}" for e in entries)
-        for name in names
-        if len({getattr(e.config, name) for e in entries}) > 1
-    ]
-    if differences:
-        raise ValueError(
-            f"checkpoints were trained under different {game} engine options, "
-            f"which a tournament does not mix: {'; '.join(differences)}"
-        )
-    return SharedRules(tuple((name, getattr(entries[0].config, name)) for name in names))
+    from games import g1889_tournament
+
+    return g1889_tournament.resolve_game_rules(
+        [e.path.name for e in entries], [e.config for e in entries],
+    )
 
 
 @dataclass

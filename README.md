@@ -368,8 +368,10 @@ games and mean score by seat.
 RSS checkpoints trained under different engine rules (e.g. v2 and v3) can play
 together. Games default to the most permissive checkpoint rules, and each
 checkpoint searches under the rules stored in its own config; the startup
-output lists both. 1889 checkpoints must share their engine options
-(same-president sale flags and the auction pass cap), and the games use them.
+output lists both. 1889 checkpoints work the same way for
+`auction_no_self_raise` and `no_voluntary_bankruptcy`, so v2b can play v1 and v2.
+They must share the other engine options (the same-president sale flags and the
+auction pass cap).
 
 ## Live 18xx.games Play
 

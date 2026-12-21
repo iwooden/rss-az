@@ -1,9 +1,9 @@
 """1889 tournaments (``train/tournament.py``; 1889/v1-design.md §8): games through the
 ``Game`` adapter on a seat-balanced schedule, seats counted from the player who acts
-first, a pairwise score with its standard error, and checkpoints of one game and one
-set of engine options; v0 and v1, on their two token layouts, in one game; and v1 and
-v2, on layout 2's tokens and records and layout 3's packed vectors (1889/v2-design.md
-§7.2)."""
+first, a pairwise score with its standard error, and checkpoints of one game, each
+searching under its own move filters (``games/g1889_tournament.py``); v0 and v1, on
+their two token layouts, in one game; and v1 and v2, on layout 2's tokens and records
+and layout 3's packed vectors (1889/v2-design.md §7.2)."""
 
 from __future__ import annotations
 
@@ -20,11 +20,12 @@ import torch
 
 from g1889.entities.turn import TURN
 from games import get_game
+from games.g1889_tournament import SEAT_OPTIONS, EngineRules
 from nn import create_model
 from train import tournament
 from train.checkpoint import save_checkpoint
 from train.config import MCTSConfig, TrainingConfig
-from train.tournament import ModelEntry, ModelPlayer, SharedRules, _resolve_game_rules
+from train.tournament import ModelEntry, ModelPlayer, _resolve_game_rules
 
 CONFIG = TrainingConfig(
     game="1889", model_path="nn/transformer-1889.py", num_players=0, min_players=3, max_players=5,
@@ -33,6 +34,7 @@ CONFIG = TrainingConfig(
 GAME = get_game(CONFIG)
 V1_CONFIG = dataclasses.replace(CONFIG, model_path="nn/transformer-1889-v1.py", terminal_rank_tau=0.05)
 V2_CONFIG = dataclasses.replace(V1_CONFIG, model_path="nn/transformer-1889-v2.py")
+V2B_CONFIG = dataclasses.replace(V2_CONFIG, auction_no_self_raise=True, no_voluntary_bankruptcy=True)
 
 
 @pytest.fixture(scope="module")
@@ -44,6 +46,7 @@ def checkpoints(tmp_path_factory) -> dict[str, Path]:
         "uncapped": dataclasses.replace(CONFIG, auction_pass_payout_cap=0),
         "v1": V1_CONFIG,
         "v2": V2_CONFIG,
+        "v2b": V2B_CONFIG,
     }
     for seed, (name, config) in enumerate(configs.items()):
         torch.manual_seed(seed)
@@ -258,7 +261,7 @@ def test_seats_count_from_the_player_who_acts_first(monkeypatch, num_players):
         assert scores == [canonical[-1][(seat + first) % num_players] for seat in range(num_players)]
 
 
-def test_checkpoints_of_two_games_or_two_sets_of_engine_options_are_refused(
+def test_checkpoints_of_two_games_or_unlike_engine_options_are_refused(
     checkpoints, monkeypatch, capsys,
 ):
     def entry(name: str, config: TrainingConfig) -> ModelEntry:
@@ -266,13 +269,13 @@ def test_checkpoints_of_two_games_or_two_sets_of_engine_options_are_refused(
 
     a, b = entry("a.pt", CONFIG), entry("b.pt", dataclasses.replace(CONFIG, terminal_rank_tau=0.05))
     rules = _resolve_game_rules([a, b])
-    assert rules == SharedRules(tuple(
-        (name, getattr(CONFIG, name))
+    assert rules == EngineRules({
+        name: getattr(CONFIG, name)
         for name in (
             "private_sale_same_president", "train_sale_same_president", "auction_pass_payout_cap",
             "auction_no_self_raise", "no_voluntary_bankruptcy",
         )
-    ))
+    })
     assert rules.describe() == (
         "private_sale_same_president=True, train_sale_same_president=True, auction_pass_payout_cap=1, "
         "auction_no_self_raise=False, no_voluntary_bankruptcy=False"
@@ -281,7 +284,9 @@ def test_checkpoints_of_two_games_or_two_sets_of_engine_options_are_refused(
         _resolve_game_rules([a, entry("rss.pt", TrainingConfig())])
     with pytest.raises(ValueError, match="RSS options"):
         _resolve_game_rules([a, b], acq_same_president=True)
-    unlike = dataclasses.replace(CONFIG, train_sale_same_president=False, auction_pass_payout_cap=2)
+    unlike = dataclasses.replace(
+        CONFIG, train_sale_same_president=False, auction_pass_payout_cap=2, auction_no_self_raise=True,
+    )
     with pytest.raises(ValueError, match=(
         r"different 1889 engine options, which a tournament does not mix: "
         r"train_sale_same_president: a.pt True, c.pt False; auction_pass_payout_cap: a.pt 1, c.pt 2$"
@@ -291,3 +296,88 @@ def test_checkpoints_of_two_games_or_two_sets_of_engine_options_are_refused(
     with pytest.raises(SystemExit):
         _tournament(monkeypatch, capsys, f"{checkpoints['a']},{checkpoints['uncapped']}", "--device", "cpu")
     assert "auction_pass_payout_cap: a.pt 1, uncapped.pt 0" in capsys.readouterr().out
+
+
+def test_a_game_drops_only_the_moves_every_checkpoint_was_trained_without():
+    entries = {
+        name: ModelEntry(
+            Path(name), 0, None,
+            TrainingConfig.from_json(Path(f"train_configs/1889-{name}.json").read_text()), name,
+        )
+        for name in ("v1", "v2", "v2b")
+    }
+
+    def rules(*names: str) -> tuple[bool, ...]:
+        resolved = _resolve_game_rules([entries[name] for name in names])
+        assert isinstance(resolved, EngineRules)
+        return tuple(resolved.options[name] for name in SEAT_OPTIONS)
+
+    assert rules("v1", "v2", "v2b") == rules("v2b", "v2") == (False, False)
+    assert rules("v2b", "v2b") == (True, True)
+    mixed = _resolve_game_rules([entries["v2"], entries["v2b"]])
+    assert [mixed.seat(entries[name].config, None, 4, 5)[2] for name in ("v2", "v2b")] == [
+        "", "searches with auction_no_self_raise=True, no_voluntary_bankruptcy=True",
+    ]
+
+
+def _policy_actions(state) -> list[int]:
+    legal = np.empty(GAME.policy.max_action_size, dtype=np.uint16)
+    return legal[:GAME.enumerate_policy_actions(state, legal)].tolist()
+
+
+@pytest.mark.parametrize("num_players", [3, 4, 5])
+def test_each_seat_searches_under_its_own_move_filters(monkeypatch, num_players):
+    """Random games of v2, free to raise its own bid and go bankrupt, and v2b."""
+    entries = [ModelEntry(Path(n), 0, None, c, n) for n, c in (("v2", V2_CONFIG), ("v2b", V2B_CONFIG))]
+    rules = _resolve_game_rules(entries)
+    game = get_game(rules.game_config(V2B_CONFIG))
+    config = MCTSConfig(num_simulations=1, num_players=num_players)
+    v2b_view = rules.seat(V2B_CONFIG, None, num_players, 5)[1]
+    removed = {"v2": 0, "v2b": 0}  # decisions at which v2b's filters take moves away
+
+    def player(entry: ModelEntry) -> ModelPlayer:
+        evaluator, view, _ = rules.seat(entry.config, entry.label, num_players, 5)
+
+        def checked(state):
+            seen = view(state)
+            assert not state.auction_no_self_raise and not state.no_voluntary_bankruptcy
+            filtered = entry.label == "v2b"
+            assert (seen.auction_no_self_raise, seen.no_voluntary_bankruptcy) == (filtered, filtered)
+            assert seen.auction_pass_payout_cap == 1
+            assert seen.private_sale_same_president and seen.train_sale_same_president
+            np.testing.assert_array_equal(seen._array, state._array)
+            allowed, offered = _policy_actions(state), _policy_actions(seen)
+            assert set(offered) <= set(allowed) and (filtered or offered == allowed)
+            removed[entry.label] += len(_policy_actions(v2b_view(state))) < len(allowed)
+            return seen
+
+        return ModelPlayer(evaluator, config, checked)
+
+    def fake_run_search(game, state, evaluator, mcts_config, rng, *, state_pool=None):
+        del game, mcts_config, state_pool
+        assert state.auction_no_self_raise == (evaluator == "v2b")
+        legal = np.array(_policy_actions(state))
+        return SimpleNamespace(legal_actions=legal, visit_counts=rng.random(len(legal)))
+
+    monkeypatch.setattr(tournament, "run_search", fake_run_search)
+    players = [player(entry) for entry in entries]
+    for seed in range(6):
+        tournament._play_game(
+            game, players, [seat % 2 for seat in range(num_players)], num_players, 5, seed,
+            np.random.default_rng(seed), None,  # type: ignore[arg-type]
+        )
+    # Both met decisions where the filters matter.
+    assert min(removed.values()) > 0
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("workers", [1, 2])
+def test_v2b_plays_v1_and_v2(checkpoints, monkeypatch, capsys, workers):
+    out = _tournament(
+        monkeypatch, capsys, ",".join(str(checkpoints[name]) for name in ("v1", "v2", "v2b")), "--device", "cpu",
+        "--simulations", "1", "--games-per-pair", "1", "--num-players", "3",
+        "--sample-moves", "10", "--workers", str(workers),
+    )
+    assert "All 6 games completed" in out
+    assert "auction_no_self_raise=False, no_voluntary_bankruptcy=False" in out
+    assert out.count("; searches with auction_no_self_raise=True, no_voluntary_bankruptcy=True") == 1
