@@ -3,7 +3,7 @@ and §10, step 4), on the CPU at a small size. ``test_packed_transport.py`` has
 the transport's own tests, ``test_tournament.py`` v1 against v2 in one game.
 
 - **A run.** ``train.main`` on the v2 smoke config: an epoch of self-play by
-  two worker processes through an eval server, a quarter of its games started
+  two worker processes through an eval server, half of its games started
   from the human positions, training by ``replay_ratio``, its held-out rows
   scored, and a checkpoint; ``--resume latest`` runs the next epoch in-process
   (``NNEvaluator``). Each epoch's held-out tags are what the checkpoint before
@@ -34,6 +34,7 @@ import torch
 from games import get_game
 from nn import create_model, get_model_input_spec
 from train import analyze_game as analyze_game_module
+from train import main as main_module
 from train.checkpoint import load_checkpoint, load_model_from_checkpoint
 from train.config import TrainingConfig
 from train.profile_stats import STAGES
@@ -49,16 +50,6 @@ from tests.g1889.test_training_run import SMALL, _train
 MODEL_PATH = "nn/transformer-1889-v2.py"
 MAX_PLAYERS = 5
 INPUT_SIZE = 5108
-
-
-@pytest.fixture(autouse=True)
-def few_math_threads():
-    """Models this small gain nothing from a thread a core, and on a shared
-    machine the threads' contention multiplies these tests' time."""
-    before = torch.get_num_threads()
-    torch.set_num_threads(min(before, 4))
-    yield
-    torch.set_num_threads(before)
 
 
 def _vectors(states: np.ndarray) -> np.ndarray:
@@ -97,14 +88,16 @@ def _direct(model: torch.nn.Module, config: TrainingConfig, rows: dict[str, np.n
 
 def _fields(tmp_path: Path) -> dict[str, object]:
     """v2's smoke config at a size for the CPU, writing under ``tmp_path``:
-    twelve games an epoch by two workers, every row of an epoch held out."""
+    six games an epoch by two workers, one of each player count's two started from
+    a position, every row of an epoch held out."""
     fields = json.loads(Path("train_configs/1889-v2-smoke.json").read_text())
     assert fields["model_path"] == MODEL_PATH and fields["human_start_fraction"] == 0.25
     assert fields["eval_batch_shape_mode"] == "bucketed" and fields["replay_ratio"] == 1.1
     return {
         **fields,
         **SMALL,
-        "games_per_epoch": 12,
+        "games_per_epoch": 6,
+        "human_start_fraction": 0.5,
         "num_workers": 2,
         "eval_min_batch_size": 2,
         "eval_max_batch_size": 4,  # the partition's: 2 workers' 2 leaves
@@ -123,12 +116,14 @@ def run(tmp_path_factory) -> Path:
     config_path = tmp_path / "config.json"
     config_path.write_text(json.dumps(fields))
     with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(main_module, "PROCIDS_PATH", str(tmp_path / "procids.txt"))  # not a live run's
         _train(monkeypatch, "--config", str(config_path))
         _train(monkeypatch, "--config", str(config_path), "--resume", "latest", "--num-epochs", "2",
                "--num-workers", "0")
     return tmp_path
 
 
+@pytest.mark.slow
 def test_a_v2_run_plays_trains_scores_checkpoints_resumes_and_loads(run, monkeypatch):
     checkpoints = run / "checkpoints"
     device = torch.device("cpu")
@@ -142,14 +137,14 @@ def test_a_v2_run_plays_trains_scores_checkpoints_resumes_and_loads(run, monkeyp
     steps: list[Any] = [checkpoint["trainer_state"]["global_step"] for checkpoint in (first, second)]
     assert 0 < steps[0] < steps[1]
 
-    # --- Replay: both epochs' rows, a quarter of each player count's games started ---
+    # --- Replay: both epochs' rows, half of each player count's games started ---
     buffer = _buffer(config)
     assert buffer.load(checkpoints / "replay_buffer") == second["buffer_stats"]["size"] > 0
     rows = buffer.rows_oldest_first()
     second_epoch = buffer.epochs[1][1]  # its first game id
-    assert set(rows["game_ids"].tolist()) == set(range(24)) and second_epoch == 12
+    assert set(rows["game_ids"].tolist()) == set(range(12)) and second_epoch == 6
     started = sorted(set(rows["game_ids"][(rows["flags"] & FLAG_FROM_POSITION) != 0].tolist()))
-    assert [sum(game < 12 for game in started), len(started)] == [3, 6]
+    assert [sum(game < 6 for game in started), len(started)] == [3, 6]
     assert set(rows["player_counts"].tolist()) == {3, 4, 5}
 
     # --- TensorBoard: the run trained by its rows, and scored each epoch before training on it ---
@@ -219,6 +214,7 @@ def test_a_v2_run_plays_trains_scores_checkpoints_resumes_and_loads(run, monkeyp
         assert not torch.equal(before[name], after[name]), name
 
 
+@pytest.mark.slow
 def test_the_game_log_plays_a_v2_checkpoint_and_ruby_replays_it(run, monkeypatch):
     path = run / "checkpoints" / "checkpoint_epoch_0002.pt"
     model, config, cp = load_model_from_checkpoint(path, torch.device("cpu"))

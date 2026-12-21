@@ -48,6 +48,8 @@ from train.self_play import (
 )
 from train.trainer import Trainer, average_training_metrics, summarize_scores
 
+PROCIDS_PATH = "procids.txt"
+
 
 def _parse_int_list(value: str) -> list[int]:
     """Parse a comma-separated integer list for per-player-count schedules."""
@@ -1398,13 +1400,13 @@ def main() -> None:
         )
 
         # Write process IDs for external profiling tools.
-        with open("procids.txt", "w") as f:
+        with open(PROCIDS_PATH, "w") as f:
             f.write(f"main {os.getpid()}\n")
             for i, server in enumerate(eval_servers):
                 f.write(f"eval_server_{i} {server._process.pid}\n")  # type: ignore[union-attr]
             for i, w in enumerate(workers):
                 f.write(f"worker_{i} {w.pid}\n")
-        print("Wrote procids.txt")
+        print(f"Wrote {PROCIDS_PATH}")
     else:
         # Single-process: compile for both training and self-play evaluation.
         if not args.no_compile and device.type == "cuda":

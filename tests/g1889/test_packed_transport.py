@@ -91,8 +91,7 @@ CONFIG = TrainingConfig(
 )
 GAME = get_game(CONFIG)
 
-CUDA = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
-DEVICES = ["cpu", pytest.param("cuda", marks=CUDA)]
+DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)]
 
 # fp32 against fp32 on the same inputs, whose batches may differ in size.
 TOLERANCE = 2e-5
@@ -287,11 +286,14 @@ def test_held_out_scores_are_a_direct_forward_s(samples):
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_the_trainer_overfits_a_fixed_batch(samples, device):
-    """A buffer of one batch's rows: every step trains on all of them."""
+    """A buffer of one batch's rows: every step trains on all of them, until both
+    losses are low, within 250 steps."""
     fixed = samples[::5]
     trainer = Trainer(_model(device), CONFIG, torch.device(device))
     buffer, rng = _buffer(fixed), np.random.default_rng(3)
-    steps = [trainer.train_step(buffer, len(fixed), rng) for _ in range(250)]
+    steps = [trainer.train_step(buffer, len(fixed), rng)]
+    while len(steps) < 250 and not (steps[-1]["policy_kl"] < 0.05 and steps[-1]["value_loss"] < 0.02):
+        steps.append(trainer.train_step(buffer, len(fixed), rng))
     assert steps[-1]["policy_kl"] < 0.05 < steps[0]["policy_kl"]
     assert steps[-1]["value_loss"] < 0.02 < steps[0]["value_loss"]
 
@@ -500,13 +502,14 @@ def _assert_the_model_received_what_workers_sent(
     assert (short > 0) == (mode == "bucketed")
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("device", "mode", "leaves"),
     [
         ("cpu", "dynamic", 8),
         ("cpu", "bucketed", 8),
         # Launches of up to 120 rows in a bucket of 128.
-        pytest.param("cuda", "bucketed", 40, marks=CUDA),
+        pytest.param("cuda", "bucketed", 40, marks=pytest.mark.gpu),
     ],
 )
 def test_eval_server_round_trip_gives_nn_evaluator_s_outputs(samples, device, mode, leaves):
@@ -553,6 +556,7 @@ def test_a_worker_s_single_state_fill_is_its_batch_fill(samples):
         assert single.astype(np.float16).tobytes() == batched.astype(np.float16).tobytes()
 
 
+@pytest.mark.slow
 def test_eval_server_stats_count_real_and_launched_rows_and_split_the_loop_s_time(samples):
     """Each launch's real rows are the states workers sent, its launched rows
     what the model saw; the stages and idle time make up the server's time."""
@@ -575,6 +579,7 @@ def test_eval_server_stats_count_real_and_launched_rows_and_split_the_loop_s_tim
 # THE EVAL SERVER'S WARMUP
 # =============================================================================
 
+@pytest.mark.slow
 def test_warmup_leaves_every_bucket_on_its_graphs(samples):
     """After the bucketed warmup every launch runs on its graphs, whatever its
     bucket and real count, with the serve loop's two arguments and fp16
@@ -674,6 +679,7 @@ def test_one_model_plays_with_nn_evaluator_and_trains():
     _assert_records_train(config, model, [record])
 
 
+@pytest.mark.slow
 def test_a_worker_plays_through_the_eval_server_and_its_rows_train():
     config = replace(SMOKE_CONFIG, num_workers=1)
     ctx = mp.get_context("spawn")

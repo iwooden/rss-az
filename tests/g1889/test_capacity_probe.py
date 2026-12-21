@@ -386,7 +386,7 @@ def test_every_model_gets_the_one_schedule_across_the_probes_steps() -> None:
 
 def _saved_run(tmp_path: Path) -> Path:
     """A checkpoint and buffer as a run leaves them: 3 games an epoch, 8 epochs' worth."""
-    fields = {**_smoke_config(tmp_path), "games_per_epoch": 3, "training_steps_per_epoch": 700}
+    fields = {**_smoke_config(tmp_path), "games_per_epoch": 3, "training_steps_per_epoch": 70}
     config = TrainingConfig.from_json(json.dumps(fields))
     rows = _games(24, max_decisions=25)
     run_dir = Path(config.checkpoint_dir)
@@ -413,6 +413,7 @@ def _probe_args(checkpoint: Path, out: Path, *extra: str) -> list[str]:
     ]
 
 
+@pytest.mark.slow
 def test_a_probe_runs_skips_finished_models_and_warm_starts_training(tmp_path, monkeypatch, capsys):
     checkpoint = _saved_run(tmp_path)
     out = tmp_path / "probe"
@@ -439,7 +440,7 @@ def test_a_probe_runs_skips_finished_models_and_warm_starts_training(tmp_path, m
         model, config, cp = load_model_from_checkpoint(path, torch.device("cpu"))
         assert model.relation_bias_mult.shape[:2] == (model_spec.num_layers, model_spec.num_heads)  # type: ignore[union-attr]
         assert (config.d_model, config.training_steps_per_epoch, config.lr_decay_end_epoch) == (
-            model_spec.d_model, 700, CONFIG.lr_decay_end_epoch,
+            model_spec.d_model, 70, CONFIG.lr_decay_end_epoch,
         )
         assert cp["epoch"] == 49
         assert cp["trainer_state"]["global_step"] == 5_000

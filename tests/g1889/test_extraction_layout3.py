@@ -506,6 +506,7 @@ def expected(state):
     return Facts(state).parts(state.max_players)
 
 
+@pytest.mark.slow
 def test_rows_and_pair_blocks_are_the_entity_facts(samples):
     seen = set()
     for s in samples:

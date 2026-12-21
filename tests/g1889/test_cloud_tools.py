@@ -504,6 +504,7 @@ class _StubCuda:
         pass
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("config_file", [profile.V0_CONFIG, profile.V1_CONFIG, profile.DEFAULT_CONFIG])
 def test_the_graph_timing_runs_through_on_a_stubbed_cuda(config_file: str, monkeypatch) -> None:
     """``graph_timing`` can't run here on a real CUDA; this catches its typos and

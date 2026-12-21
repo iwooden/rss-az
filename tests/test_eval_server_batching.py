@@ -228,6 +228,7 @@ def test_evaluation_server_threads_batch_shape_mode_and_max_batch_size_into_proc
     assert server._process_kwargs["max_batch_size"] == 64
 
 
+@pytest.mark.slow
 def test_evaluation_server_sync_weights_updates_remote_eval_outputs() -> None:
     ctx = mp.get_context("spawn")
     model = SyncValueModel()
@@ -279,6 +280,7 @@ def test_evaluation_server_sync_weights_updates_remote_eval_outputs() -> None:
         server.stop()
 
 
+@pytest.mark.slow
 def test_wait_ready_returns_when_server_dies_during_startup() -> None:
     server, _shared_bufs = _cpu_server(StartupFailureModel())
     try:
@@ -293,6 +295,7 @@ def test_wait_ready_returns_when_server_dies_during_startup() -> None:
         server.stop()
 
 
+@pytest.mark.slow
 def test_worker_result_wait_fails_fast_when_server_dies_after_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -457,6 +460,7 @@ def test_materialize_relation_coords_fills_dense_planes_and_clears_padding() -> 
     assert int(dense.sum().item()) == 8
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("min_batch_size", [0, 2])
 def test_eval_server_record_idle_includes_idle_wait_sleep(min_batch_size: int) -> None:
     """record_idle measures the full idle interval including _idle_wait() sleep."""
@@ -548,6 +552,7 @@ def test_select_launch_groups_retains_sub_floor_tail_unless_flushing() -> None:
     assert tail_single is None
 
 
+@pytest.mark.slow
 def test_eval_server_retains_tail_fragment_until_coalesced_or_timeout() -> None:
     """Draining 18 states with cap=16, min=8 launches 16 and retains the 2-state
     tail until more work coalesces it (or timeout flushes it)."""
@@ -635,6 +640,7 @@ def test_eval_server_retains_tail_fragment_until_coalesced_or_timeout() -> None:
         server.stop()
 
 
+@pytest.mark.slow
 def test_eval_server_per_worker_done_events_targeted_and_concurrent() -> None:
     """Per-worker done events wake only served workers and complete concurrent
     multi-worker traffic with zero lost wakeups."""
@@ -706,6 +712,7 @@ def test_eval_server_per_worker_done_events_targeted_and_concurrent() -> None:
         server.stop()
 
 
+@pytest.mark.slow
 def test_sync_eval_servers_pushes_cpu_snapshot_for_cpu_replicas() -> None:
     """CPU eval servers do not share CUDA IPC and must receive CPU snapshots."""
     model = SyncValueModel()
@@ -731,7 +738,7 @@ def test_sync_eval_servers_pushes_cpu_snapshot_for_cpu_replicas() -> None:
         server.stop()
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+@pytest.mark.gpu
 def test_sync_eval_servers_skips_cpu_snapshot_for_same_device_cuda_ipc(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

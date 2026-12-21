@@ -154,6 +154,7 @@ def test_brute_force_agrees_at_every_or_snapshot(fixture):
 RANDOM_NETWORKS = 40
 
 
+@pytest.mark.slow
 def test_brute_force_agrees_on_random_networks():
     """Dense networks (``test_network_oracles.random_map``: phase D colors,
     junctions and loops, several corps' tokens), each corp with a token given

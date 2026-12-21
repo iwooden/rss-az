@@ -75,6 +75,7 @@ def games() -> dict[tuple[int, int], tuple[PlayedGame, dict[str, Any], list[dict
     return {key: (played := random_game(*key), *compose(played, created_at=1)) for key in GAMES}
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("key", GAMES, ids=[f"{n}p-{seed}" for n, seed in GAMES])
 def test_a_random_game_round_trips_through_ruby(games, key):
     played, log, notes = games[key]
@@ -150,6 +151,7 @@ def test_the_composer_checks_what_a_load_does_not():
     assert refusals
 
 
+@pytest.mark.slow
 def test_recording_a_game_leaves_it_as_play_game_plays_it(tmp_path, monkeypatch):
     """The tool's game with a real model is ``play_game``'s at ``strict_config``, decision
     for decision; it round-trips with its real chat lines, and converts again from its

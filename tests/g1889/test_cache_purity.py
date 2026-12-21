@@ -143,6 +143,7 @@ def play(spec, calls, label, seen=None):
     return len(calls) + 1
 
 
+@pytest.mark.slow
 def test_inputs_and_caches_do_not_depend_on_how_a_state_was_reached():
     seen, states = set(), 0
     for label, spec, calls in games():

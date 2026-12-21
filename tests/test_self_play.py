@@ -47,9 +47,10 @@ NUM_PLAYERS = 3
 
 @pytest.fixture(scope="module")
 def model():
-    """Random-init transformer shared across tests in this module."""
+    """Random-init transformer shared across tests in this module, tiny: they play
+    whole games, and check the game loop, not the network."""
     torch.manual_seed(0)
-    cfg = TransformerConfig(num_players=NUM_PLAYERS)
+    cfg = TransformerConfig(num_players=NUM_PLAYERS, d_model=32, num_heads=4, num_layers=1)
     return RSSTransformerNet(cfg).to(torch.device("cpu"))
 
 
@@ -244,7 +245,7 @@ def test_play_game_pruned_policy_targets(evaluator, pruning, forced_k):
     """Pruning only removes non-best visits, so targets keep the visit winner."""
     config = TrainingConfig(
         num_players=NUM_PLAYERS,
-        num_simulations=8,
+        num_simulations=32,  # enough for raw_prior to prune a tiny model's searches
         forced_playouts_k=forced_k,
         policy_target_pruning=pruning,
     )
@@ -454,6 +455,7 @@ def test_play_game_mixed_config_runs_3p_4p_5p_with_one_max_pool():
         num_simulations=2,
         search_batch_size=2,
         dirichlet_epsilon=0.0,
+        d_model=32, num_heads=4, num_layers=1,
     )
     model = create_model(config).to(torch.device("cpu"))
     evaluator = NNEvaluator(

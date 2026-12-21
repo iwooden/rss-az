@@ -247,6 +247,7 @@ def test_checkpoint_reload_uses_model_path(tmp_path) -> None:
 
 # A model_path file loads on first use, so spawned eval servers and workers
 # import it through nn's model-path finder.
+@pytest.mark.slow
 def test_model_path_class_pickles_across_spawn() -> None:
     config = TrainingConfig(
         model_type="transformer",

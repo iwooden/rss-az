@@ -7,7 +7,7 @@ where there is one.
   ``tests/g1889/test_relation_transport.py``'s own tests with v1 as their
   model: tokens 109 wide, E = 4,096, and a trunk of 80 rows under an input of
   95.
-- **A run.** ``train.main`` plays an epoch with a quarter of its games started
+- **A run.** ``train.main`` plays an epoch with half of its games started
   from the human positions, trains by ``replay_ratio``, scores its held-out
   rows, and checkpoints; ``--resume latest`` runs the next epoch. Each epoch's
   held-out tags are what the checkpoint before it, loaded through
@@ -47,18 +47,7 @@ from tests.g1889.test_training_run import SMALL, _train
 MODEL_PATH = "nn/transformer-1889-v1.py"
 MAX_PLAYERS = 5
 TOKEN_DIM = 109
-CUDA = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
-DEVICES = ["cpu", pytest.param("cuda", marks=CUDA)]
-
-
-@pytest.fixture(autouse=True)
-def few_math_threads():
-    """Models this small gain nothing from a thread a core, and on a shared
-    machine the threads' contention multiplies these tests' time."""
-    before = torch.get_num_threads()
-    torch.set_num_threads(min(before, 4))
-    yield
-    torch.set_num_threads(before)
+DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)]
 
 
 @pytest.fixture
@@ -94,9 +83,10 @@ def test_nn_evaluator_gives_the_same_outputs_on_records_as_on_planes(transport, 
     transport.test_nn_evaluator_gives_the_same_outputs_on_records_as_on_planes(samples, device)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("device", "mode", "leaves"),
-    [("cpu", "dynamic", 8), ("cpu", "bucketed", 8), pytest.param("cuda", "bucketed", 40, marks=CUDA)],
+    [("cpu", "dynamic", 8), ("cpu", "bucketed", 8), pytest.param("cuda", "bucketed", 40, marks=pytest.mark.gpu)],
 )
 def test_eval_server_round_trip_gives_nn_evaluator_s_outputs(transport, samples, device, mode, leaves):
     """Real workers fill shared buffers 109 wide, and launches carry the
@@ -104,6 +94,7 @@ def test_eval_server_round_trip_gives_nn_evaluator_s_outputs(transport, samples,
     transport.test_eval_server_round_trip_gives_nn_evaluator_s_outputs(samples, device, mode, leaves)
 
 
+@pytest.mark.slow
 def test_warmup_leaves_n_dynamic_in_each_bucket(transport, samples):
     """Compiled, v1's forward takes every launch shape on the warmup's graphs."""
     transport.test_warmup_leaves_n_dynamic_in_each_bucket(samples)
@@ -113,6 +104,7 @@ def test_one_model_plays_with_nn_evaluator_and_trains(transport):
     transport.test_one_model_plays_with_nn_evaluator_and_trains()
 
 
+@pytest.mark.slow
 def test_a_worker_plays_through_the_eval_server_and_its_rows_train(transport):
     transport.test_a_worker_plays_through_the_eval_server_and_its_rows_train()
 
@@ -146,14 +138,16 @@ def test_filler_leaves_the_forward_exactly_unchanged(transport, samples):
 
 def _fields(tmp_path: Path) -> dict[str, object]:
     """v1's smoke config at a size for the CPU, writing under ``tmp_path``:
-    twelve games an epoch, every row of an epoch held out."""
+    six games an epoch, one of each player count's two started from a position,
+    every row of an epoch held out."""
     fields = json.loads(Path("train_configs/1889-v1-smoke.json").read_text())
     assert fields["model_path"] == MODEL_PATH and fields["human_start_fraction"] == 0.25
     assert fields["start_positions_path"] == "g1889/data/human_starts.npz" and fields["replay_ratio"] == 1.1
     return {
         **fields,
         **SMALL,
-        "games_per_epoch": 12,
+        "games_per_epoch": 6,
+        "human_start_fraction": 0.5,
         "buffer_capacity": 65_536,
         "heldout_rows": 1_000_000,
         "checkpoint_dir": str(tmp_path / "checkpoints"),
@@ -173,6 +167,7 @@ def _outputs(model: torch.nn.Module, config: TrainingConfig, states: np.ndarray,
         )
 
 
+@pytest.mark.slow
 def test_a_v1_run_plays_trains_scores_checkpoints_resumes_and_loads(tmp_path, monkeypatch, capsys):
     fields = _fields(tmp_path)
     config_path = tmp_path / "config.json"
@@ -182,7 +177,7 @@ def test_a_v1_run_plays_trains_scores_checkpoints_resumes_and_loads(tmp_path, mo
 
     _train(monkeypatch, "--config", str(config_path))
     output = capsys.readouterr().out
-    assert "Start positions: g1889/data/human_starts.npz" in output and "25% of each" in output
+    assert "Start positions: g1889/data/human_starts.npz" in output and "50% of each" in output
     _train(monkeypatch, "--config", str(config_path), "--resume", "latest", "--num-epochs", "2")
     assert "Resumed from epoch 0" in capsys.readouterr().out
 
@@ -195,14 +190,14 @@ def test_a_v1_run_plays_trains_scores_checkpoints_resumes_and_loads(tmp_path, mo
     steps: list[Any] = [checkpoint["trainer_state"]["global_step"] for checkpoint in (first, second)]
     assert 0 < steps[0] < steps[1]
 
-    # --- Replay: both epochs' rows, a quarter of each player count's games started ---
+    # --- Replay: both epochs' rows, half of each player count's games started ---
     buffer = _buffer(config)
     assert buffer.load(checkpoints / "replay_buffer") == second["buffer_stats"]["size"] > 0
     rows = buffer.rows_oldest_first()
     second_epoch = buffer.epochs[1][1]  # its first game id
-    assert set(rows["game_ids"].tolist()) == set(range(24)) and second_epoch == 12
+    assert set(rows["game_ids"].tolist()) == set(range(12)) and second_epoch == 6
     started = sorted(set(rows["game_ids"][(rows["flags"] & FLAG_FROM_POSITION) != 0].tolist()))
-    assert [sum(game < 12 for game in started), len(started)] == [3, 6]
+    assert [sum(game < 6 for game in started), len(started)] == [3, 6]
     positions = {row.tobytes() for row in load_start_positions(Path("g1889/data/human_starts.npz")).rows}
     for game in started:
         of_game = rows["game_ids"] == game

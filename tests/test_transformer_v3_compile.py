@@ -2,7 +2,9 @@
 
 CPU checks use AOTAutograd without GPU code generation. GPU checks use
 the vendor's production Inductor options, fp16 wire inputs, and bf16 eval
-autocast. The same eval tests run locally on ROCm and on NVIDIA in the cloud.
+autocast: on NVIDIA with ``--gpu``, on ROCm only with ``--rocm-compile`` too.
+Training runs uncompiled (``train/main.py``), so its backward is checked on the
+CPU alone.
 """
 
 import pytest
@@ -59,6 +61,7 @@ def _batch(model, size, *, sparse, device='cpu', wire=False):
     return x.half() if wire else x, legal, (coords if sparse else dense)[rows]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('sparse', [False, True])
 def test_dynamic_fullgraph_capture_without_recompilation(model, sparse):
     """Input values, phase masks, and batch sizes including one share a graph."""
@@ -115,7 +118,7 @@ def test_dense_fullgraph_training_backward(model):
     assert backend.frame_count == 1
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA/ROCm GPU required')
+@pytest.mark.gpu(compile=True)
 @pytest.mark.parametrize('shape_mode', ['bucketed', 'dynamic'])
 def test_gpu_sparse_eval_fullgraph(model, shape_mode):
     gpu = detect_gpu('cuda')
@@ -142,16 +145,7 @@ def test_gpu_sparse_eval_fullgraph(model, shape_mode):
         assert counters['stats']['unique_graphs'] == 1
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA/ROCm GPU required')
-def test_gpu_dense_training_fullgraph(model):
-    model = model.cuda().train()
-    gpu = detect_gpu('cuda')
-    gpu.apply_optimizations()
-    compiled = torch.compile(model, fullgraph=True, **gpu.get_compile_kwargs(for_training=True))
-    _assert_backward_parity(model, compiled, _batch(model, NUM_PHASES, sparse=False, device='cuda'))
-
-
-@pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA/ROCm GPU required')
+@pytest.mark.gpu(compile=True)
 def test_sparse_eval_explicit_graph_replay_with_changed_edges_and_weights(model):
     """Fullgraph is insufficient: replay one captured graph with fresh data."""
     model = model.cuda().eval()

@@ -524,6 +524,7 @@ def test_wait_for_posted_actions_downloads_when_echo_is_lost(tmp_path):
     assert len(api.fetches) == 2
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(shutil.which("ruby") is None, reason="requires ruby")
 def test_bus_replay_matches_18xx_server_fields(tmp_path):
     """Replaying a real RSS game's tail from the bus reproduces the server's

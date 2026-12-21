@@ -97,15 +97,16 @@ def _expected(
     return expected
 
 
+@pytest.mark.slow
 def test_a_run_logs_each_epochs_heldout_loss_and_trains_as_without_it(tmp_path, monkeypatch, capsys):
-    """Two epochs of four games, one started from a position, every row of an
+    """Two epochs of two games, one started from a position, every row of an
     epoch held out: each epoch's tags are the weights it began with, scored on
     its own rows."""
     def run(name: str, heldout_rows: int) -> tuple[Path, dict[str, list[tuple[int, float]]]]:
         out = tmp_path / name
         fields = {
-            **_smoke_config(out), "games_per_epoch": 4, "num_epochs": 2, "buffer_capacity": 65_536,
-            "start_positions_path": "g1889/data/human_starts.npz", "human_start_fraction": 0.25,
+            **_smoke_config(out), "games_per_epoch": 2, "num_epochs": 2, "buffer_capacity": 65_536,
+            "start_positions_path": "g1889/data/human_starts.npz", "human_start_fraction": 0.5,
             "heldout_rows": heldout_rows,
         }
         config_path = out / "config.json"

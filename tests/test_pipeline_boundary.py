@@ -15,6 +15,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ENGINE_PACKAGES = frozenset({"core", "entities", "phases", "g1889"})
 RSS_TOOLING = frozenset({
@@ -71,6 +73,7 @@ def test_generic_pipeline_imports_no_engine():
     assert not any(stale.values()), f"allowlisted imports no longer used: {stale}"
 
 
+@pytest.mark.slow
 def test_importing_the_pipeline_loads_no_game_or_model():
     """Engines load with their game (``games.get_game``) and model files with
     their config (``nn.create_model``). So a 1889 process never loads RSS's

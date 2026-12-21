@@ -237,11 +237,9 @@ def test_disabled_mixing_skips_messages_but_trains_type_embeddings_and_relation_
         assert torch.isfinite(parameter.grad).all() and parameter.grad.abs().sum() > 0
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_sparse_aggregation_isolated_batches_duplicates_and_padding(model, device):
     """Compare with an edge-by-edge definition, including duplicated quantities."""
-    if device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("CUDA required")
     model = model.to(device)
     n, d = model.cfg.num_tokens, model.cfg.d_model
     sources = torch.randn(3, n, d, device=device, requires_grad=True)
@@ -276,10 +274,8 @@ def test_sparse_aggregation_isolated_batches_duplicates_and_padding(model, devic
     torch.testing.assert_close(actual_grad, expected_grad)
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_forward_backward_and_sparse_parity(model, device):
-    if device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("CUDA required")
     model = model.to(device)
     with torch.no_grad():
         model.relation_bias_mult.normal_(std=0.3)
@@ -302,10 +298,9 @@ def test_forward_backward_and_sparse_parity(model, device):
         assert torch.isfinite(parameter.grad).all() and parameter.grad.abs().sum() > 0
 
 
+@pytest.mark.gpu(compile=True)
 @pytest.mark.parametrize("sparse", [False, True])
 def test_compiled_cuda_forward(model, sparse):
-    if not torch.cuda.is_available():
-        pytest.skip("CUDA required")
     model = model.cuda().eval()
     with torch.no_grad():
         model.relation_bias_mult.normal_(std=0.3)

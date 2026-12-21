@@ -48,7 +48,8 @@ pip install \
     'matplotlib>=3.0' \
     'tqdm>=4.0' \
     'scikit-learn>=1.0' \
-    'pytest>=8.0'
+    'pytest>=8.0' \
+    'pytest-xdist>=3.6'
 
 # captum declares numpy<2.0 but works fine with 2.x.
 # --no-deps prevents it from downgrading numpy.

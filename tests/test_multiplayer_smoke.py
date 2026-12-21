@@ -4,6 +4,7 @@ import multiprocessing as mp
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import torch
 
 from core.state import GameState, get_layout
@@ -203,6 +204,7 @@ def test_local_mixed_mini_epoch_runs_one_game_per_count_and_trains() -> None:
         assert all(np.isfinite(value) for value in values)
 
 
+@pytest.mark.slow
 def test_eval_server_worker_runs_mixed_player_count_games() -> None:
     config = _smoke_config(num_workers=1)
     ctx = mp.get_context("spawn")

@@ -35,15 +35,6 @@ V1_CONFIG = dataclasses.replace(CONFIG, model_path="nn/transformer-1889-v1.py", 
 V2_CONFIG = dataclasses.replace(V1_CONFIG, model_path="nn/transformer-1889-v2.py")
 
 
-@pytest.fixture(autouse=True)
-def one_thread():
-    """Tiny models search fastest on one thread."""
-    threads = torch.get_num_threads()
-    torch.set_num_threads(1)
-    yield
-    torch.set_num_threads(threads)
-
-
 @pytest.fixture(scope="module")
 def checkpoints(tmp_path_factory) -> dict[str, Path]:
     out = tmp_path_factory.mktemp("tournament")
@@ -78,6 +69,7 @@ def _even_arrangements(num_players: int) -> list[tuple[int, ...]]:
     return [s for s in itertools.product((0, 1), repeat=num_players) if abs(s.count(0) - s.count(1)) <= 1]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("num_players", "workers"), [(3, 1), (4, 1), (5, 3)])
 def test_two_models_play_every_even_arrangement_and_get_a_pairwise_score(
     checkpoints, monkeypatch, capsys, num_players, workers,
@@ -105,6 +97,7 @@ def test_two_models_play_every_even_arrangement_and_get_a_pairwise_score(
     assert np.mean([float(s) for s in seat_scores]) == pytest.approx(0.5, abs=1e-3)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("num_players", [3, 4, 5])
 def test_v0_and_v1_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch, capsys, num_players):
     """The evaluators of one game fill different layouts, under their own terminal
@@ -154,6 +147,7 @@ def test_v0_and_v1_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch,
     assert [(e.layout_version, e.token_dim, e.terminal_rank_tau) for e in evaluators] == [(1, 108, 0.0), (2, 109, 0.05)]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("num_players", [3, 4, 5])
 def test_v1_and_v2_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch, capsys, num_players):
     """v1's evaluator fills tokens and records and v2's packed vectors, in one
@@ -210,6 +204,7 @@ def test_v1_and_v2_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch,
     ]
 
 
+@pytest.mark.slow
 def test_worker_processes_play_the_games_the_seed_gives(checkpoints, monkeypatch):
     cpu = torch.device("cpu")
     entries = [

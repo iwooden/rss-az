@@ -183,6 +183,7 @@ def _ending(state):
 MIN_REACH = {D.GAME_PHASE_4: 90, D.GAME_PHASE_D: 15}
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('flags', [False, True], ids=['flags_off', 'flags_on'])
 def test_random_games_run_to_the_end(flags):
     """Every game gets into the ORs, buys trains through the phases, and

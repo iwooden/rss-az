@@ -485,6 +485,7 @@ def _row_view(row: np.ndarray, num_players: int) -> GameState:
     return GameState.from_array(row, num_players, max_players=MAX_PLAYERS)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("num_players", PLAYER_COUNTS)
 def test_a_self_play_record_reports_its_games_stats(games, num_players):
     record, terminal = games[num_players]

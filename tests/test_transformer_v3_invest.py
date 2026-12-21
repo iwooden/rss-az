@@ -106,7 +106,7 @@ def test_closing_candidate_permutation_and_pass_independence(model):
     assert torch.all(changed[:, 8] != baseline[:, 8])
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
 @pytest.mark.parametrize("phase", [
     DecisionPhase.DPHASE_INVEST, DecisionPhase.DPHASE_CLOSING, DecisionPhase.DPHASE_BID,
     DecisionPhase.DPHASE_IPO, DecisionPhase.DPHASE_PAR,
@@ -115,8 +115,6 @@ def test_closing_candidate_permutation_and_pass_independence(model):
     DecisionPhase.DPHASE_ACQ_SELECT_PRICE, DecisionPhase.DPHASE_ACQ_OFFER,
 ])
 def test_joint_policy_loss_reaches_all_scorers_and_trunk(model, phase, device):
-    if device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("CUDA required")
     model = model.to(device)
     x, _ = _inputs(model, 3)
     x = x.to(device)

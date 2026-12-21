@@ -22,3 +22,4 @@ scikit-learn>=1.0
 
 # Testing
 pytest>=8.0
+pytest-xdist>=3.6

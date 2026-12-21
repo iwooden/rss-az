@@ -69,6 +69,7 @@ def _train(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
     main_module.main()
 
 
+@pytest.mark.slow
 def test_a_run_checkpoints_and_resumes_with_its_scalars(tmp_path, monkeypatch, capsys):
     config_path = tmp_path / "config.json"
     config_path.write_text(json.dumps(_smoke_config(tmp_path)))
@@ -126,6 +127,7 @@ def test_a_run_checkpoints_and_resumes_with_its_scalars(tmp_path, monkeypatch, c
         assert all(np.isfinite(value) for _, value in scalars[f"epoch/{name}"])
 
 
+@pytest.mark.slow
 def test_a_run_with_buffer_epochs_trains_on_its_newest_epochs_across_resumes(tmp_path, monkeypatch, capsys):
     """Two games an epoch and a window of two epochs, through a graceful shutdown
     mid-epoch: the buffer records each epoch's first game, the epoch replayed on
@@ -186,6 +188,7 @@ def test_a_run_with_buffer_epochs_trains_on_its_newest_epochs_across_resumes(tmp
         assert (net_worths[0, players:] == -1).all()
 
 
+@pytest.mark.slow
 def test_a_run_set_by_a_replay_ratio_and_temperature_shares_resumes_where_it_was(tmp_path, monkeypatch, capsys):
     """One game a player count an epoch, through a graceful shutdown mid-epoch
     and its resume (1889/v1-design.md 2.4, 3.3, 3.4):
@@ -389,6 +392,7 @@ def test_a_resumed_trainer_continues_exactly(tmp_path):
         assert torch.equal(weights, resumed_model.state_dict()[name]), name
 
 
+@pytest.mark.slow
 def test_a_resume_takes_a_rescales_changes_and_keeps_the_rows(tmp_path, monkeypatch, capsys):
     """Section 7.1's epoch-20 rescale: every changed field reaches the resumed run,
     and a changed capacity keeps the newest rows. The file wins over the

@@ -141,7 +141,9 @@ python setup.py build_ext --inplace 2>&1 | grep -E "(warning|error)" || true
 # Tests that need the submodule skip. A failure stops nothing here, so the GPU check
 # below still runs: read any failures before launching.
 info "Running test suite"
-pytest tests/ -q || info "Tests failed: read the list above before launching."
+pytest tests/ -q -n "$(( ($(nproc) + 1) / 2 ))" || info "Tests failed: read the list above before launching."
+info "Running the GPU tests"
+pytest tests/ -q --gpu || info "GPU tests failed: read the list above before launching."
 
 # ============================================================================
 # 7. Verify GPU is visible

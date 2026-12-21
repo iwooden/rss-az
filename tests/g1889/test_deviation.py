@@ -145,6 +145,7 @@ def test_human_positions_are_the_same_and_play_out(tmp_path):
     assert result["started_at_start"] and len(result["net_worths"]) == human[0].num_players
 
 
+@pytest.mark.slow
 def test_a_branch_plays_to_the_end_and_leaves_its_start_alone(positions):
     torch.manual_seed(0)
     evaluator = NNEvaluator(GAME, create_model(CONFIG), torch.device("cpu"), num_players=MAX_PLAYERS,
@@ -174,6 +175,7 @@ def test_a_branch_plays_to_the_end_and_leaves_its_start_alone(positions):
             assert first["ors_left"] >= from_start["ors_left"]
 
 
+@pytest.mark.slow
 def test_play_resumes_and_the_report_pairs_branches_by_position(tmp_path, positions):
     torch.manual_seed(0)
     checkpoint = tmp_path / "checkpoint_epoch_0001.pt"

@@ -19,12 +19,9 @@ RSS_GAME = get_game(TrainingConfig())
 NUM_PLAYERS = 3
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_phase_policy_entropy_kl_counts_and_gradients(device):
     from nn.policy_layout import PHASE_OFFSETS
-
-    if device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("CUDA unavailable")
 
     class FixedPolicy(torch.nn.Module):
         def __init__(self):

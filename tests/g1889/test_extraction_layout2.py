@@ -255,6 +255,7 @@ def test_extraction_writes_only_the_caches(samples):
 # AGAINST LAYOUT 1
 # =============================================================================
 
+@pytest.mark.slow
 def test_the_slots_layout_2_keeps_are_layout_1s(samples):
     """GLOBAL 1-43 (39-40 only during the auction), PRICE, the DIVIDEND
     outcomes, CORP 1-37 and the moved 39-50, PRIVATE, TRAIN 1-9 and 12, HEX,

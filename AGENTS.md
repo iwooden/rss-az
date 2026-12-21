@@ -91,8 +91,7 @@ affected producers, consumers, tests, and documentation together.
   root, it reports zero errors; keep it that way.
 - Some agent sandboxes, including Codex's default, block GPU access. Request
   escalation for CUDA tests and other GPU workloads; a sandboxed CUDA
-  availability check does not establish that the host lacks CUDA. Rerun tests
-  skipped for unavailable CUDA with escalation to verify them on the GPU.
+  availability check does not establish that the host lacks CUDA.
 - Build missing or stale Cython extensions before imports/tests:
   `.venv/bin/python setup.py build_ext --inplace`.
 - Changes to `.pxd`, Cython signatures, or layouts require a clean rebuild:
@@ -100,8 +99,19 @@ affected producers, consumers, tests, and documentation together.
   from the extension packages and `build/`.
 - Run focused tests for affected behavior using
   `.venv/bin/pytest <relevant paths> -q`; include downstream integration checks
-  when changing pipeline contracts. The full suite (`.venv/bin/pytest -q`)
-  takes 2-4 minutes locally. Documentation-only changes need no build.
+  when changing pipeline contracts. Documentation-only changes need no build.
+- Then run the quick suite, `.venv/bin/pytest -q -n 16 -m "not slow"` (30 s
+  locally). The full suite, `.venv/bin/pytest -q -n 16` (1.5 minutes), runs once
+  for a piece of work, in the main session: subagents run their focused tests and
+  the quick suite. Two parallel runs at once slow each other down.
+- Tests marked `gpu` are skipped, with the GPU hidden, unless you pass `--gpu`,
+  which runs only them: `.venv/bin/pytest -q --gpu` (45 s; one process, so no
+  `-n`). Run it after changing a model, the trainer, `NNEvaluator`, or the eval
+  server. Its `torch.compile` tests run on NVIDIA; on local ROCm they are skipped
+  unless you add `--rocm-compile`, as they mostly test ROCm there.
+- Mark a new test `slow` if it takes over about 5 s, and `gpu` if it needs one.
+  Tests that play games or search should build a tiny model (`d_model=32`, one
+  layer): the default is a full-size network.
 - Judge tests against intended behavior; legacy compatibility expectations may
   need updating. Report unrelated failures without expanding the task to fix
   them. Prefer invariant and end-to-end checks over tests that mirror code.

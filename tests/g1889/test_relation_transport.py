@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import queue
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -96,7 +97,7 @@ DENSE_GAME = replace(GAME, relation_format="dense")
 DENSE_BATCH = 48
 DEVICES = [
     "cpu",
-    pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")),
+    pytest.param("cuda", marks=pytest.mark.gpu),
 ]
 
 # fp32 tolerance between a flat path and its twin. Losses after optimizer steps
@@ -206,13 +207,16 @@ def test_sample_returns_records_the_caller_flattens(samples):
 
 def _train(
     monkeypatch: pytest.MonkeyPatch, game: Game, samples: list[Sample], device: str,
-    batch: int, steps: int,
+    batch: int, steps: int, until: Callable[[dict[str, float]], bool] = lambda _step: False,
 ) -> list[dict[str, float]]:
     monkeypatch.setattr(trainer_module, "get_game", lambda _config: game)
     trainer = Trainer(_model(device), CONFIG, torch.device(device))
     buffer = _buffer(game, samples)
     rng = np.random.default_rng(3)
-    return [trainer.train_step(buffer, batch, rng) for _ in range(steps)]
+    results: list[dict[str, float]] = []
+    while len(results) < steps and not (results and until(results[-1])):
+        results.append(trainer.train_step(buffer, batch, rng))
+    return results
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -241,11 +245,16 @@ def test_trainer_scratch_holds_a_full_batch_of_records(monkeypatch):
     assert trainer._rel_d.shape == trainer._rel_h.shape
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("device", DEVICES)
 def test_trainer_overfits_a_fixed_batch(monkeypatch, samples, device):
-    """A buffer of one batch's rows: every step trains on all of them."""
+    """A buffer of one batch's rows: every step trains on all of them, until both
+    losses are low, within 250 steps."""
     fixed = samples[::5]
-    steps = _train(monkeypatch, GAME, fixed, device, batch=len(fixed), steps=250)
+    steps = _train(
+        monkeypatch, GAME, fixed, device, batch=len(fixed), steps=250,
+        until=lambda step: step["policy_kl"] < 0.05 and step["value_loss"] < 0.02,
+    )
     assert steps[-1]["policy_kl"] < 0.05 < steps[0]["policy_kl"]
     assert steps[-1]["value_loss"] < 0.02 < steps[0]["value_loss"]
 
@@ -446,16 +455,14 @@ def _assert_dynamic_launches(launches: list[tuple[int, np.ndarray]]) -> None:
     assert any(len(rows) % (launch_n * 256) for launch_n, rows in launches)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("device", "mode", "leaves"),
     [
         ("cpu", "dynamic", 8),
         ("cpu", "bucketed", 8),
         # Launches of up to 120 rows in a bucket of 128, the local GPU's limit.
-        pytest.param(
-            "cuda", "bucketed", 40,
-            marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable"),
-        ),
+        pytest.param("cuda", "bucketed", 40, marks=pytest.mark.gpu),
     ],
 )
 def test_eval_server_round_trip_gives_nn_evaluator_s_outputs(samples, device, mode, leaves):
@@ -490,6 +497,7 @@ def test_eval_server_round_trip_gives_nn_evaluator_s_outputs(samples, device, mo
             assert remote[3:] == local[3:]
 
 
+@pytest.mark.slow
 def test_eval_server_stats_count_real_and_launched_rows_and_split_the_loop_s_time(samples):
     """Each launch's real rows are the states workers sent, its launched rows
     what the model saw; the stages and idle time make up the server's time."""
@@ -681,6 +689,7 @@ def _record_count(row: np.ndarray) -> int:
     return len(flatten_relation_records(records))
 
 
+@pytest.mark.slow
 def test_warmup_leaves_n_dynamic_in_each_bucket(samples):
     """After the warmup every launch runs on its graphs, whatever its shape and
     real count: no graph breaks, and no recompile."""
@@ -789,6 +798,7 @@ def test_one_model_plays_with_nn_evaluator_and_trains():
     _assert_records_train(config, model, [record])
 
 
+@pytest.mark.slow
 def test_a_worker_plays_through_the_eval_server_and_its_rows_train():
     config = replace(SMOKE_CONFIG, num_workers=1)
     ctx = mp.get_context("spawn")

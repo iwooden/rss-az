@@ -175,6 +175,7 @@ def _edges(state):
 # DYNAMIC RELATIONS (§6.1)
 # =============================================================================
 
+@pytest.mark.slow
 def test_records_are_the_entity_relations(samples):
     """Each record is one of §6.1's edges, with its value, once, and every edge
     has its record; the tail is zero. Every relation occurs."""
@@ -205,6 +206,7 @@ def test_records_join_visible_tokens_within_their_bounds(samples):
     assert 0 < largest <= MAX_EDGES
 
 
+@pytest.mark.slow
 def test_dense_planes_match_the_records_whatever_the_caches(samples):
     """The dense planes of a copy with every cache stale hold the records, and
     the fill writes back the caches the token fill does, so the fills may come

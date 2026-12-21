@@ -61,6 +61,7 @@ def _assert_passed(outcomes: dict[str, Outcome], names) -> None:
     assert not failures, f'{sorted(failures)} failed:\n' + '\n'.join(dict.fromkeys(map(str, failures.values())))
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('game_id', game_ids)
 def test_whole_game_replays(results, game_id):
     _assert_passed(results[game_id], ['whole game'])

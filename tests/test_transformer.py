@@ -239,7 +239,7 @@ def test_v2_ignores_quantity_relations_and_loads_ten_relation_weights() -> None:
                     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+@pytest.mark.gpu(compile=True)
 def test_v2_compiled_cuda_ignores_sparse_quantity_records() -> None:
     torch.manual_seed(123)
     cfg = TransformerConfig(num_players=3, d_model=32, num_heads=4, num_layers=1)
@@ -1449,7 +1449,7 @@ def test_selected_entity_flags_are_projected_only_on_selected_rows(
     )
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required for device mismatch test")
+@pytest.mark.gpu
 def test_forward_rejects_legal_mask_on_different_device() -> None:
     model = RSSTransformerNet(TransformerConfig(num_players=NUM_PLAYERS)).to(torch.device("cuda"))
     cfg = model.cfg
@@ -1463,7 +1463,7 @@ def test_forward_rejects_legal_mask_on_different_device() -> None:
         model(x, legal_mask, relations)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required for device mismatch test")
+@pytest.mark.gpu
 def test_forward_rejects_relations_on_different_device() -> None:
     model = RSSTransformerNet(TransformerConfig(num_players=NUM_PLAYERS)).to(torch.device("cuda"))
     cfg = model.cfg

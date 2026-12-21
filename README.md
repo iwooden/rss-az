@@ -201,6 +201,22 @@ Run the phase test suite:
 .venv/bin/pytest tests/phases -q
 ```
 
+Run everything on 16 workers, or everything but the slow tests:
+
+```bash
+.venv/bin/pytest -q -n 16
+.venv/bin/pytest -q -n 16 -m "not slow"
+```
+
+Both skip the tests that need a GPU. Run those on their own:
+
+```bash
+.venv/bin/pytest -q --gpu
+```
+
+On ROCm that leaves out the `torch.compile` tests, unless you add
+`--rocm-compile`.
+
 Replay every scraped game on disk, where the default suite replays a few smoke
 games. RSS and 1889 keep their game files in gitignored `data/` directories, so
 the games aren't in the repo, and the 1889 tests skip without them:

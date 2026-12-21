@@ -364,6 +364,7 @@ def test_per_player_count_human_start_fractions_schedule_and_loader(positions, s
 # =============================================================================
 
 
+@pytest.mark.slow
 def test_a_run_starts_a_quarter_of_its_games_and_a_replayed_epoch_draws_the_same(
     tmp_path, monkeypatch, capsys, positions, starts_path,
 ):

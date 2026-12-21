@@ -310,7 +310,7 @@ def test_unsupported_layout_fails_before_extraction():
         get_token_dim(4)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+@pytest.mark.gpu
 def test_v3_cuda_forward_backward():
     config = _config(3, num_players=5)
     model = create_model(config).cuda()

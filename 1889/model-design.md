@@ -1269,7 +1269,8 @@ git status --short              # nothing tracked may be modified; scratchpad/ i
 git fetch origin az-1889 && git checkout az-1889 && git pull --ff-only origin az-1889
 python -c "import torch, Cython, numpy, rich, tensorboard; print(torch.__version__, Cython.__version__)"
 python setup.py clean_build 2>&1 | grep -E "(warning|error)" || true
-pytest tests/g1889 tests/test_pipeline_boundary.py -q
+pytest tests/g1889 tests/test_pipeline_boundary.py -q -n 16
+pytest tests/g1889 -q --gpu
 df -h /dev/shm /workspace       # the workers' shared buffers take 37 MB (v0's 29); the buffer saves 7.4 GB
 free -g                         # and holds as much in memory at its cap (v0's: 2.9 GB)
 ```
@@ -1277,14 +1278,14 @@ free -g                         # and holds as much in memory at its cap (v0's: 
 - **The import line** printed `2.13.0+cu132 3.3.1` for v0. A container made anew from
   the image has lost the packages `pip` added; put them back first, with
   `install.sh`'s list and the image's torch:
-  `pip install setuptools 'numpy>=2.0' 'Cython>=3.0' 'tensorboard>=2.0' 'rich>=13.0' 'matplotlib>=3.0' 'tqdm>=4.0' 'scikit-learn>=1.0' 'pytest>=8.0' && pip install --no-deps 'captum>=0.7'`.
+  `pip install setuptools 'numpy>=2.0' 'Cython>=3.0' 'tensorboard>=2.0' 'rich>=13.0' 'matplotlib>=3.0' 'tqdm>=4.0' 'scikit-learn>=1.0' 'pytest>=8.0' 'pytest-xdist>=3.6' && pip install --no-deps 'captum>=0.7'`.
 - **The build** is the default one, with the engine's assertions, as v0's was. It can
   look hung for minutes (11.2). `setup.py --release` is not for this box: the tests
   that feed the engine invalid input crash a release build (a segmentation fault at
   `tests/g1889/phases/test_trains.py`, on the dev box), and it buys nothing a run can
   see: a leaf's extraction is 5-9% faster, of the 1-2% of a core a worker spends on it.
-- **The tests** take 10 minutes on the dev box's 32 threads (1,372 of them); the replay
-  tests skip without the scraped games.
+- **The tests** take under 2 minutes on the dev box's 16 cores; `-n` is best at one
+  worker a physical core. The replay tests skip without the scraped games.
 - **A machine with nothing on it** takes the script instead, which makes a venv with
   `install.sh`'s torch 2.14, builds, and runs every test:
   `GH_TOKEN="ghp_..." REPO_DIR=/workspace/rss-az bash cloud/setup.sh`, then
@@ -1571,7 +1572,8 @@ with these differences.
 
 ```bash
 python setup.py clean_build 2>&1 | grep -E "(warning|error)" || true
-pytest tests/g1889 tests/test_pipeline_boundary.py -q
+pytest tests/g1889 tests/test_pipeline_boundary.py -q -n 16
+pytest tests/g1889 -q --gpu
 df -h /dev/shm /workspace       # the workers' shared buffers take 11 MB (v1's 37); the buffer saves 7.4 GB
 ```
 

@@ -187,9 +187,9 @@ def game_state():
 
 @pytest.fixture(scope="session")
 def model():
-    """Shared transformer model (random weights, reproducible seed)."""
+    """Shared tiny transformer model (random weights, reproducible seed)."""
     torch.manual_seed(0)
-    cfg = TransformerConfig(num_players=NUM_PLAYERS)
+    cfg = TransformerConfig(num_players=NUM_PLAYERS, d_model=32, num_heads=4, num_layers=1)
     return RSSTransformerNet(cfg).to(torch.device("cpu"))
 
 
@@ -1914,7 +1914,7 @@ class TestStatePool:
         max_players = 5
         torch.manual_seed(123)
         model = RSSTransformerNet(
-            TransformerConfig(num_players=max_players),
+            TransformerConfig(num_players=max_players, d_model=32, num_heads=4, num_layers=1),
         ).to(torch.device("cpu"))
         evaluator = NNEvaluator(
             RSS_GAME,
@@ -2052,7 +2052,7 @@ class TestNNEvaluator:
         max_players = 5
         torch.manual_seed(321)
         model = RSSTransformerNet(
-            TransformerConfig(num_players=max_players),
+            TransformerConfig(num_players=max_players, d_model=32, num_heads=4, num_layers=1),
         ).to(torch.device("cpu"))
         evaluator = NNEvaluator(
             RSS_GAME,
