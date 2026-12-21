@@ -624,33 +624,15 @@ class G1889TransformerNet(nn.Module):
             channels[block] = values if dtype is None or values.dtype == dtype else values.to(dtype)
         return channels
 
-    def _attention_bias(
-        self,
-        channels: dict[str, torch.Tensor],
-        hidden_keys: torch.Tensor,
-        layer_idx: int,
-        ref: torch.Tensor,
-    ) -> torch.Tensor:
-        """One layer's finished SDPA mask, ``(B, H, T, T)``: zero but each pair
-        block's rectangles, both ways, and the hidden keys."""
-        mult = _match(self.relation_bias_mult[layer_idx], ref)  # (H, columns)
-        T = self._layout.num_trunk_rows
-        bias = ref.new_zeros(ref.shape[0], self.cfg.num_heads, T, T)
-        for block, (a0, an), (b0, bn), forward, reverse in self._bias_specs:
-            values = _match(channels[block], ref)
-            bias[:, :, a0:a0 + an, b0:b0 + bn] = F.linear(values, mult[:, forward]).permute(0, 3, 1, 2)
-            if reverse is not None:
-                bias[:, :, b0:b0 + bn, a0:a0 + an] = F.linear(values, mult[:, reverse]).permute(0, 3, 2, 1)
-        return bias.masked_fill_(hidden_keys, torch.finfo(bias.dtype).min)
-
-    def _all_attention_biases(
+    def _attention_biases(
         self,
         channels: dict[str, torch.Tensor],
         hidden_keys: torch.Tensor,
         ref: torch.Tensor,
     ) -> torch.Tensor:
-        """All layers' finished SDPA masks, ``(B, L, H, T, T)``, computed in
-        one batched projection per pair block instead of per-layer launches.
+        """All layers' finished SDPA masks, ``(B, L, H, T, T)``: zero but each
+        pair block's rectangles, both ways, and the hidden keys. Each block's
+        projection covers every layer at once, to save a launch per layer.
         Batch dim ``B`` stays outermost so ``mark_unbacked`` symbolic shapes
         never appear in inner strides."""
         L, H = self.cfg.num_layers, self.cfg.num_heads
@@ -684,17 +666,9 @@ class G1889TransformerNet(nn.Module):
         tokens = self._embed_rows(parts, tile_embeds=tile_embeds)
         hidden_keys = self._hidden_keys(parts)
         channels = self._bias_channels(parts, dtype=tokens.dtype)
-        # Honor instance/subclass overrides of _attention_bias (e.g. unit tests).
-        if (
-            type(self)._attention_bias is G1889TransformerNet._attention_bias
-            and "_attention_bias" not in self.__dict__
-        ):
-            biases = self._all_attention_biases(channels, hidden_keys, tokens)
-            for layer_idx, block in enumerate(self.blocks):
-                tokens = block(tokens, biases[:, layer_idx])
-        else:
-            for layer_idx, block in enumerate(self.blocks):
-                tokens = block(tokens, self._attention_bias(channels, hidden_keys, layer_idx, tokens))
+        biases = self._attention_biases(channels, hidden_keys, tokens)
+        for layer_idx, block in enumerate(self.blocks):
+            tokens = block(tokens, biases[:, layer_idx])
         return self.final_norm(tokens)
 
     # ------------------------------------------------------------------

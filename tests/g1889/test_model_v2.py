@@ -560,26 +560,28 @@ def test_each_rows_pair_slices_are_the_entity_facts(groups):
 # PAIR BLOCKS
 # =============================================================================
 
-def _bias(model, x, layer: int) -> tuple[torch.Tensor, torch.Tensor]:
+def _biases(model, x) -> tuple[torch.Tensor, torch.Tensor]:
+    """Every layer's mask, ``(B, L, H, T, T)``, and where it hides keys."""
     parts = model._parts(x)
     hidden = model._hidden_keys(parts)
     with torch.inference_mode():
         ref = torch.zeros(x.shape[0], 1, model.cfg.d_model)
-        return model._attention_bias(model._bias_channels(parts), hidden, layer, ref), hidden.expand(
-            -1, model.cfg.num_heads, model.cfg.num_trunk_rows, -1)
+        biases = model._attention_biases(model._bias_channels(parts), hidden, ref)
+        return biases, hidden.unsqueeze(1).expand_as(biases)
 
 
 def test_at_initialization_the_bias_is_zero_and_changes_nothing(groups):
     inputs = groups['capacity 5']
     model = _new_model(5)
     assert not model.relation_bias_mult.any()
-    for layer in range(NUM_LAYERS):
-        bias, hidden = _bias(model, inputs.x, layer)
-        assert (bias[~hidden] == 0).all() and (bias[hidden] == torch.finfo(bias.dtype).min).all()
+    biases, hidden = _biases(model, inputs.x)
+    assert biases.shape[1] == NUM_LAYERS
+    assert (biases[~hidden] == 0).all() and (biases[hidden] == torch.finfo(biases.dtype).min).all()
     base = _run(model, inputs.x, inputs.mask)
     plain = copy.deepcopy(model)
-    plain._attention_bias = lambda channels, hidden, layer, ref: torch.zeros(  # the key mask alone
-        ref.shape[0], NUM_HEADS, ref.shape[1], ref.shape[1]).masked_fill(hidden, torch.finfo(ref.dtype).min)
+    plain._attention_biases = lambda channels, hidden, ref: torch.zeros(  # the key mask alone
+        ref.shape[0], NUM_LAYERS, NUM_HEADS, ref.shape[1], ref.shape[1],
+    ).masked_fill(hidden.unsqueeze(1), torch.finfo(ref.dtype).min)
     assert all(torch.equal(a, b) for a, b in zip(_run(plain, inputs.x, inputs.mask), base, strict=True))
     # With weights, the bias moves every state that has a pair-block value.
     with torch.no_grad():
@@ -621,10 +623,10 @@ def _expected_channels(values: torch.Tensor, bd: int | None) -> torch.Tensor:
 
 
 def test_each_block_reaches_exactly_its_rectangles_both_ways(groups, model_for):
-    """With one block's weights for one direction, the bias is that block's
-    channels times them in its rectangle, queries of the direction's first
-    type, and zero elsewhere; each direction has its own weights. A block of
-    one type is one rectangle."""
+    """With one layer's weights for one direction of one block, that layer's
+    bias is the block's channels times them in its rectangle, queries of the
+    direction's first type, and zero elsewhere, as are the other layers'; each
+    direction has its own weights. A block of one type is one rectangle."""
     inputs = groups['capacity 5']
     model = model_for(5)
     x = _with_build_distance(inputs)
@@ -645,11 +647,11 @@ def test_each_block_reaches_exactly_its_rectangles_both_ways(groups, model_for):
             assert columns is not None and columns.stop - columns.start == values.shape[-1]
             model.relation_bias_mult.data.zero_()
             model.relation_bias_mult.data[layer, :, columns] = full[layer, :, columns]
-            bias, hidden = _bias(model, x, layer)
-            expected = torch.zeros_like(bias)
-            expected[:, :, q0:q0 + qn, k0:k0 + kn] = torch.einsum(equation, values, full[layer, :, columns])
-            assert torch.allclose(bias[~hidden], expected[~hidden], atol=1e-5), spec.block
-            assert expected[:, :, q0:q0 + qn, k0:k0 + kn][~hidden[:, :, q0:q0 + qn, k0:k0 + kn]].abs().max() > 0.1
+            biases, hidden = _biases(model, x)
+            expected = torch.zeros_like(biases)
+            expected[:, layer, :, q0:q0 + qn, k0:k0 + kn] = torch.einsum(equation, values, full[layer, :, columns])
+            assert torch.allclose(biases[~hidden], expected[~hidden], atol=1e-5), spec.block
+            assert expected[~hidden].abs().max() > 0.1
             seen.add((spec.block, q0))
     model.relation_bias_mult.data.copy_(full)
     assert len(seen) == 9 and {spec.block for spec in model._bias_specs} == set(BD_CHANNELS) | {
@@ -733,9 +735,7 @@ def test_build_distance_contributes_once_filled(groups, model_for):
     with torch.inference_mode():
         moved = (model._embed_rows(model._parts(x)) - model._embed_rows(model._parts(inputs.x))).abs().sum(-1) > 1e-5
     assert moved[:, CORP:PRIVATE].all() and moved[:, CENTER:PLAYER].all() and not moved[:, PRIVATE:CENTER].any()
-    bias, hidden = _bias(model, x, 0)
-    bias_base, _ = _bias(model, inputs.x, 0)
-    changed = (bias - bias_base).abs() > 1e-6
+    changed = (_biases(model, x)[0] - _biases(model, inputs.x)[0])[:, 0].abs() > 1e-6
     assert changed[:, :, CORP:PRIVATE, CENTER:PLAYER].any() and changed[:, :, CENTER:PLAYER, CORP:PRIVATE].any()
     assert changed[:, :, CENTER:PLAYER, CENTER:PLAYER].any()
     assert not changed[:, :, :CORP].any() and not changed[:, :, PLAYER:].any()
