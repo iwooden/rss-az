@@ -617,8 +617,7 @@ def play_game(
             # Sparse policy target: temperature-shaped visit-count proportions
             # over legal actions, after any policy-target pruning. Setting
             # policy_target_temp_* to a constant 1.0 recovers raw visit-count
-            # targets (when pruning is "none"). Action sampling below uses the
-            # pruned visits as well, so forced-playout visits are not sampled.
+            # targets (when pruning is "none").
             target_counts = policy_target_visits(
                 root, mcts_config.c_puct, config.policy_target_pruning,
                 root_priors[0], mcts_config.forced_playouts_k,
@@ -640,7 +639,14 @@ def play_game(
 
             # A0GB value target — already canonical (no np.roll).
             value_target = get_greedy_leaf_value(root, num_players)
-            sample_probs = scale_visit_counts_by_temperature(target_counts, temperature)
+            # Moves are sampled without forced playouts' visits, but with those
+            # that "raw_prior" also strips from the targets: root noise and the
+            # search earned them. Without forced playouts these are the raw visits.
+            sample_counts = policy_target_visits(
+                root, mcts_config.c_puct, "forced",
+                root_priors[0], mcts_config.forced_playouts_k,
+            )
+            sample_probs = scale_visit_counts_by_temperature(sample_counts, temperature)
 
             target_nonzero = policy_target_sparse[policy_target_sparse > 0]
             target_entropy_sum += float(

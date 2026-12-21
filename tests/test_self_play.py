@@ -23,7 +23,7 @@ from entities.company import COMPANIES
 from entities.player import PLAYERS
 from games import get_game
 from mcts.evaluator import NNEvaluator
-from mcts.search import StatePool, prepare_reuse_root, run_search
+from mcts.search import StatePool, policy_target_visits, prepare_reuse_root, run_search
 from nn import RSSTransformerNet, TransformerConfig, create_model, get_model_input_spec
 from nn.policy_layout import UNIFIED_LOGIT_DIM, build_action_lut
 from train.config import EpochConfig, TrainingConfig
@@ -265,8 +265,8 @@ def test_play_game_pruned_policy_targets(evaluator, pruning, forced_k):
     )
     action_lut = build_action_lut().numpy()
     selected_slots = action_lut[record.phase_ids, trace.selected_action_ids]
-    # Action sampling uses pruned target_counts, so pruned-to-0 actions are never played.
-    assert (targets[rows, selected_slots] > 0.0).all()
+    if pruning == "forced":  # sampling and targets prune alike
+        assert (targets[rows, selected_slots] > 0.0).all()
     scalars = record.policy_metrics.scalars()
     assert scalars["policy/all/target_pruned_visit_fraction_mean"] > 0.0
     # Replay priority is KL(stored target || unnoised prior); the trace
@@ -281,8 +281,64 @@ def test_play_game_pruned_policy_targets(evaluator, pruning, forced_k):
     np.testing.assert_allclose(record.policy_priorities, expected, rtol=1e-3, atol=1e-5)
 
 
-def test_play_game_samples_actions_from_pruned_visits(evaluator, monkeypatch):
-    """play_game samples from pruned target_counts, never a pruned-to-0 forced action."""
+@pytest.mark.parametrize(
+    ("pruning", "forced_k"), [("forced", 2.0), ("raw_prior", 2.0), ("raw_prior", 0.0), ("none", 0.0)],
+)
+def test_play_game_samples_without_forced_visits_alone(evaluator, monkeypatch, pruning, forced_k):
+    """Whatever the targets' pruning, moves are sampled from the visits less
+    forced playouts': raw_prior strips more from the targets alone."""
+    import train.self_play as sp_mod
+
+    real_run_search = sp_mod.run_search
+    expected: list[np.ndarray] = []
+    raw: list[np.ndarray] = []
+    legal: list[np.ndarray] = []
+
+    def recording_run_search(game, state, ev, mcts_cfg, rng, **kwargs):
+        root = real_run_search(game, state, ev, mcts_cfg, rng, **kwargs)
+        assert mcts_cfg.forced_playouts_k == forced_k
+        assert root.visit_counts is not None and root.priors is not None and root.legal_actions is not None
+        kept = policy_target_visits(root, mcts_cfg.c_puct, "forced", root.priors, forced_k)
+        expected.append(kept / kept.sum())
+        raw.append(root.visit_counts / root.visit_counts.sum())
+        legal.append(root.legal_actions.copy())
+        return root
+
+    monkeypatch.setattr(sp_mod, "run_search", recording_run_search)
+    sampled: list[np.ndarray] = []
+
+    class _RecordingRNG:
+        def __init__(self) -> None:
+            self._rng = np.random.default_rng(3)
+
+        def choice(self, a, p=None):
+            sampled.append(np.array(p))
+            return self._rng.choice(a, p=p)
+
+        def __getattr__(self, name: str):
+            return getattr(self._rng, name)
+
+    config = TrainingConfig(
+        num_players=NUM_PLAYERS, num_simulations=32, forced_playouts_k=forced_k, policy_target_pruning=pruning,
+        temp_initial=1.0, temp_final=1.0, policy_target_temp_initial=1.0, policy_target_temp_final=1.0,
+    )
+    record = play_game(evaluator, config, game_seed=3, rng=_RecordingRNG())  # type: ignore[arg-type]
+    assert len(sampled) == len(expected) == record.num_examples
+    slots = build_action_lut().numpy()
+    targets = [
+        target[slots[phase, actions]]
+        for target, phase, actions in zip(record.policy_targets, record.phase_ids, legal)
+    ]
+    for probs, kept in zip(sampled, expected):
+        np.testing.assert_allclose(probs, kept, atol=1e-6)
+    unlike_targets = sum(not np.allclose(p, t, atol=1e-6) for p, t in zip(sampled, targets))
+    unlike_raw = sum(not np.allclose(p, r, atol=1e-6) for p, r in zip(sampled, raw))
+    assert (unlike_targets > 0) == (pruning == "raw_prior")
+    assert (unlike_raw > 0) == (forced_k > 0)
+
+
+def test_play_game_never_samples_an_action_with_only_forced_visits(evaluator, monkeypatch):
+    """A forced action whose visits pruning takes to 0 is never sampled."""
     import train.self_play as sp_mod
 
     real_run_search = sp_mod.run_search

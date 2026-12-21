@@ -146,8 +146,13 @@ Notes below name RSS's implementations where they matter
   priors, removal capped at the child's forced allotment. `raw_prior` uses
   the unnoised prior with no cap, so it also strips visits that root noise or
   since-revised Q estimates earned. Forced playouts require one of these.
-  Action sampling uses the pruned visits; A0GB uses unpruned visits (whose
-  argmax child at the root is unchanged by pruning).
+  A0GB uses unpruned visits (whose argmax child at the root is unchanged by
+  pruning).
+- **Action sampling.** A full search's move is sampled from its visits pruned
+  as `forced`, whatever the targets' mode: forced playouts' visits are never
+  what gets a move played, while visits that `raw_prior` strips from the
+  targets alone still count, so root noise keeps varying the games. Without
+  forced playouts these are the raw visits.
 - **Optional playout cap randomization.** With `playout_cap_full_prob` p < 1
   (default 1.0; Wu 2019 §3.1), each self-play decision draws a full (recorded)
   search with probability p and otherwise a fast (unrecorded) search with
