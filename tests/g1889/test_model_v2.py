@@ -570,7 +570,7 @@ def _biases(model, x) -> tuple[torch.Tensor, torch.Tensor]:
         return biases, hidden.unsqueeze(1).expand_as(biases)
 
 
-def test_at_initialization_the_bias_is_zero_and_changes_nothing(groups):
+def test_at_initialization_the_bias_is_zero_and_changes_nothing(groups, model_for):
     inputs = groups['capacity 5']
     model = _new_model(5)
     assert not model.relation_bias_mult.any()
@@ -583,10 +583,12 @@ def test_at_initialization_the_bias_is_zero_and_changes_nothing(groups):
         ref.shape[0], NUM_LAYERS, NUM_HEADS, ref.shape[1], ref.shape[1],
     ).masked_fill(hidden.unsqueeze(1), torch.finfo(ref.dtype).min)
     assert all(torch.equal(a, b) for a, b in zip(_run(plain, inputs.x, inputs.mask), base, strict=True))
-    # With weights, the bias moves every state that has a pair-block value.
-    with torch.no_grad():
-        model.relation_bias_mult.normal_(std=0.5)
-    moved = _moved_slots(_run(model, inputs.x, inputs.mask)[0], base[0])
+    # With weights, the bias moves every state that has a pair-block value. The
+    # fixture's weights, as a new model's output layers are too small to show it.
+    model = model_for(5)
+    biased = _run(model, inputs.x, inputs.mask)[0]
+    model.relation_bias_mult.data.zero_()
+    moved = _moved_slots(biased, _run(model, inputs.x, inputs.mask)[0])
     paired = [any(_part(inputs.x[i:i + 1], 5, name).any() for name in PAIR_BLOCKS) for i in range(len(moved))]
     assert all(bool(slots) == has for slots, has in zip(moved, paired, strict=True))
     assert sum(paired) > len(paired) // 2
