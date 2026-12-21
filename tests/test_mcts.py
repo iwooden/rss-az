@@ -2251,6 +2251,11 @@ class TestMCTSSearch:
         np.testing.assert_array_almost_equal(
             root.terminal_values, [0.8, 0.0, -0.8],
         )
+        # Its one visit carries the result, which the A0GB target reads.
+        np.testing.assert_array_equal(root.value_sum, root.terminal_values)
+        np.testing.assert_array_equal(
+            get_greedy_leaf_value(root, NUM_PLAYERS), root.terminal_values,
+        )
 
     def test_run_search_requires_root_state_when_no_reuse(self, evaluator):
         """Fresh search with no root_state and no reuse raises."""
