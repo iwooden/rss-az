@@ -1629,9 +1629,10 @@ and:
   `idle_share`, and `profile/server_throughput` say whether the server is the
   limit; v2-design §8 expects GPU headroom rather than more games an hour, since
   workers wait on the server 96% of the time.
-- **Workers.** A leaf's layout 3 extraction holds the GIL and costs 41 µs on
-  average where layout 2's cost 23, with a tail at TRACK; the epoch profile's
-  `EvalClient avg/game: prepare` share says whether workers ever wait on it.
+- **Workers.** A leaf's layout 3 extraction held the GIL (until `8bc211fd`) and
+  cost 41 µs on average where layout 2's cost 23, with a tail at TRACK; the
+  epoch profile's `EvalClient avg/game: prepare` share says whether workers ever
+  wait on it.
 - **Against v1's curve:** `heldout/policy_kl` by phase and `heldout/value_mse`,
   at the same epochs, STOCK and SELL_AMOUNT first (v2-design §9). The economy
   stall is not this run's to fix (v2-design §1, item 5).

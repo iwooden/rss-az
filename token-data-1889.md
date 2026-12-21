@@ -714,7 +714,7 @@ From `g1889.token_data`; `layout_version` is keyword-only and must be 3
 
 | Export | What it gives |
 |---|---|
-| `fill_inputs(state, buffer, max_players=0, *, layout_version)` | fills a float32 `buffer` of exactly `get_input_size(max_players)` values; `max_players` 0 is the state's player count; writes the refreshed caches back into the state's row, as the token fills do, and changes nothing else in it; holds the GIL throughout |
+| `fill_inputs(state, buffer, max_players=0, *, layout_version)` | fills a float32 `buffer` of exactly `get_input_size(max_players)` values; `max_players` 0 is the state's player count; writes the refreshed caches back into the state's row, as the token fills do, and changes nothing else in it; releases the GIL but for the choices of a few decisions (below) |
 | `fill_inputs_batch(state_arrays, buffer, max_players=0, *, layout_version)` | fills `buffer[i]`, a float32 `(n, size)` array, from raw row `state_arrays[i]`; rows may mix player counts; `max_players` 0 takes the capacity from the buffer's width |
 | `get_input_size(max_players, *, layout_version)` | the vector's length, 4,833 + 55 × max_players |
 | `get_input_parts(max_players, *, layout_version)` | the parts in order, each an `InputPart(name, offset, shape, rows)`: `rows` gives each leading axis's trunk rows as `(first, count)`, one for a row part, two for a pair block, none for `CHOICES` |
@@ -1257,9 +1257,11 @@ blocks** come from the reads `relations._emit` makes, written densely.
   largest block. A SELECT_TRAIN choice's gain is solved once a decision
   (`route_max_after_purchase`), shared by every source, since a train that
   starts a phase is only ever the depot's.
-- **Scratch states:** a pair per capacity, made on first use and kept by the
-  module. The fill holds the GIL throughout, rows included, so nothing else
-  can use them meanwhile; layouts 1 and 2's fills still release it.
+- **The GIL:** the fill releases it, but for the choices of the decisions
+  that still apply actions through the driver: AUCTION, BID, SELECT_TRAIN
+  from the depot or the pool, and BUY_TRAIN when bankruptcy is legal.
+- **Scratch states:** `fill_inputs` keeps a pair per capacity for each
+  thread, made on first use; `fill_inputs_batch` makes its own.
 - `_set_profile3(skip)` is a timing hook for the profile scripts: its bits
   skip parts of the table. Its default, 0, fills everything.
 
@@ -1481,10 +1483,9 @@ the tables follow, which the user settled on 2026-11-13.
     takes the decision phase from the state and checks only that there is a
     decision: checking legality would enumerate the decision once per row,
     so the caller passes `enumerate_legal_actions`' ids. Handlers take Python
-    objects and are `except *`, so the choice fill holds the GIL (v2-design
-    §5.3); layout 3's fill holds it throughout, rows included, and keeps a
-    pair of scratch states per capacity, which the GIL guards. S5
-    on an applied state needs a scratch state of its own
+    objects and are `except *`, so the choices filled through them hold the
+    GIL (v2-design §5.3); "The choice table" lists the decisions that still
+    are. S5 on an applied state needs a scratch state of its own
     (`route_max_after_purchase` writes one), so a fill holds two;
     `routes_refresh_hypotheticals` would also solve the after-rust max,
     which S5 does not need.

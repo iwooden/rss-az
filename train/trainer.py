@@ -568,8 +568,8 @@ class Trainer:
     def _fill_token_batch(self, n: int) -> None:
         """Fill ``_tok_h_np[:n]`` from ``_states_np[:n]`` via the batched
         Cython entry: tokens, or a packed layout's vectors. One Python dispatch
-        for the whole batch, with a shared rebindable scratch state; token
-        rows fill without the GIL, a packed layout's (1889's layout 3) with it.
+        for the whole batch, with a shared rebindable scratch state, which
+        fills rows without the GIL (but for a few decisions of 1889's layout 3).
         """
         fill = self._game.fill_inputs_batch if self._packed else self._game.fill_tokens_batch
         assert fill is not None

@@ -750,7 +750,7 @@ From 2.6's measurements; the profile of v2 itself is Section 9's:
 - **Extraction:** **Measured** 43.7 µs a leaf against 26.0 µs today (5.3):
   the rows and pair blocks are cheaper than layout 2's tokens and records,
   and TRACK's best over tiles is most of what the choice table adds. The
-  fill holds the GIL, which layouts 1 and 2 release.
+  fill held the GIL, which layouts 1 and 2 release, until `8bc211fd`.
 - **Server:** no flatten, a bit over a quarter of the bytes to gather and
   copy.
 

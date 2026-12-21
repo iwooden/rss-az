@@ -1003,7 +1003,9 @@ cdef int route_max_after_purchase(GameState state, GameState scratch, int corp, 
 cdef void routes_refresh_hypotheticals(GameState state, GameState scratch, int corp) noexcept nogil:
     """Recompute the corp's ``route_after_rust`` and ``route_with_next`` if
     ``hyp_dirty`` marks them stale (solver.pxd), each on ``scratch``, a state
-    of ``state``'s capacity. Refreshes the route cache first."""
+    of ``state``'s capacity, after refreshing its route cache. Whatever makes a
+    corp's routes stale marks its hypotheticals too, so if these are clean, so
+    is the route cache."""
     cdef int dirty_slot = LAYOUT.global_offset + GLOBALS.hyp_dirty
     cdef int dirty = state._data[dirty_slot]
     cdef int now, phase, rust, next_type, held, after_rust, with_next, rusted, t

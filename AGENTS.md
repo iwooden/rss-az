@@ -77,7 +77,7 @@ affected producers, consumers, tests, and documentation together.
   `mcts_core.gather_flat_relations` in the eval server, as it gathers a batch
   out of shared memory. 1889's layout 3 (v2) is packed (`Game.packed_layouts`,
   format `"none"`): one vector a state from `Game.fill_inputs`, no relations,
-  and a forward of `(inputs, legal_mask)`. Its fill holds the GIL.
+  and a forward of `(inputs, legal_mask)`.
 - Transformer values and replay/self-play/evaluator values use canonical
   player order. Preserve player identity across the pipeline.
 - When changing model/input/output contracts, follow the active path through

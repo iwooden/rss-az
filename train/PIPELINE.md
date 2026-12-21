@@ -345,9 +345,9 @@ Notes below name RSS's implementations where they matter
   pair facts that were relations inside the vector (token-data-1889.md,
   "Layout 3"). The server gathers each state's vector and mask and nothing
   else: no flatten, no filler, and a bucketed launch's shape is its batch
-  alone, B a power of two, its padding rows zero. Its extraction holds the GIL
-  where the token layouts' release it; every caller extracts on a thread of
-  its own (a worker's, the trainer's main thread), so nothing waits on it.
+  alone, B a power of two, its padding rows zero. Its extraction releases the
+  GIL, as the token layouts' does, except to fill the choices of the few
+  decisions that still go through the driver (token-data-1889.md, "Layout 3").
 - **Precision and weights.** Eval servers keep autocast (`eval_dtype`) open
   with `cache_enabled=False`, because same-device servers share trainer
   parameters through CUDA IPC. Without autocast (no `eval_dtype`, or a CPU
