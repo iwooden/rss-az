@@ -77,3 +77,11 @@ Improvements noticed while working on the 1889 v3 experiments, 2026-12-21. None 
 
 26. The layout 4 prototype (worktree `rss-az-cython2_v3exp`) leaves the hex rows out only through the test hook `_set_profile3(256)`, and its
     vector keeps their 810 columns as zeros. A port should drop both the rows and the columns.
+
+## The PPO trainer (`train/ppo/`)
+
+27. It runs the model uncompiled. `torch.compile` should help on the cloud's NVIDIA card, where its two batch shapes (a rollout group and a
+    minibatch) never change, but it is unreliable on local ROCm, so it needs a cloud instance to add and test.
+28. A resume starts every game anew. Saving the games in progress (3.7 MB of rows, plus each game's auction statistics) would avoid the few
+    iterations after it that see too many early decisions.
+29. It has only run in fp16 on ROCm and fp32 on the CPU. Check fp16 and bf16 on NVIDIA against each other before a long cloud run.

@@ -1,7 +1,7 @@
 # Shikoku 1889 v3 Design: train by policy gradient, not by search
 
-Status: draft, dated 2026-12-21; experiments continue, and nothing in Section 3 is decided. Nothing here is built in the repo; the experiments ran from
-`scratchpad/v3_experiments/` (gitignored) on the local 9070 XT.
+Status: dated 2026-12-22; experiments continue. The user approved step 1 of Section 3, the trainer, which is built (`train/ppo/`); the later steps
+are proposals. The experiments ran from `scratchpad/v3_experiments/` (gitignored) on the local 9070 XT.
 
 **Measured** marks a result from those experiments, **Inferred** a reading of them, and **Pending** a run still going. Match results are 2v2 at 4 players on the raw policy unless noted: the mean terminal
 value of side A's seats, from -1 to +1, where 0 is even and ± is one standard error.
@@ -308,8 +308,11 @@ main policy prefers.
   | `x1` | it is the D player | 0.205 | 0.205 | -0.006 [-0.015, +0.005] |
 
   Scaling every value alike rarely changes which move looks best, so only the small remainder should help play.
-- **Pending:** a clone of human play, fine-tuned on the human games, as a more relevant opponent to test and train against; and `x2`, a D player from
-  another start and seed.
+- **A clone of human play is too weak to train or test against.** The distilled model fine-tuned on the human games picks the human's move 71% of the
+  time in games it never saw (PPO networks 57-60%, v2 57%). It loses to v2 by 0.40, and to every PPO network by about the same: 0.55 from the
+  opening, 0.54 from SR1, and 0.49, 0.38 and 0.17 from the first three quarters. So it cannot tell strong networks apart. Its own games are closer to
+  human ones: ¥76 pars, 10-14% of dividends withheld (humans 13%, PPO networks none), but only 0.3 Ds a game.
+- **On the 44 games kept from that clone, the D player's gain in value error is gone:** rescaled, `s1` (2.11) 0.194, `m2` 0.194, `m3` 0.195.
 
 ### 2.10 The company auction
 
@@ -399,15 +402,15 @@ time training on all of them alike.
 | D8 | No exploration floor for DIVIDEND | restored withholding was rejected within minutes (2.7) | medium-high |
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
-| D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence; **Pending:** a human clone instead |
+| D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
 | D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must | 2.10 | high |
 | D13 | Train on a third of the decisions, drawn by the size of their policy gradient and reweighted | 2.11 | high that it loses nothing and halves the cost of a game; medium that it gains strength |
 
 **Order of work.** Each step ends with something that runs.
 
-1. **Port the trainer.** Move `vecenv.py` and the PPO loop out of `scratchpad/` into `train/`, with a config
-   (`train_configs/1889-v3.json`), TensorBoard logging, resume, and tests. Save checkpoints in `train/checkpoint.py`'s format, so
-   tournaments, live play and analysis load them unchanged. RSS and its v2 lock are not touched.
+1. **Port the trainer (built).** `python -m train.ppo --config train_configs/1889-v3.json`: D1-D5, D12 and D13, with TensorBoard logging, resume,
+   a watchdog and tests. Its checkpoints are in `train/checkpoint.py`'s format, so tournaments, live play and analysis load them unchanged.
+   `train/PIPELINE.md` ("PPO") has the details. D12 is the engine option `auction_no_stalling`. RSS and its v2 lock are not touched.
 2. **Inputs and actions together (D6, D7),** since each breaks checkpoints. Bring layout 4 over from the worktree without the hex rows
    and TRACK's misleading slots 24-25. The engine keeps the full legal set for replay and live play.
 3. **A local run,** overnight on the 9070 XT, before paying for anything. It costs nothing, and these results came from runs of 20 to 45 minutes.
@@ -433,7 +436,8 @@ and in the first and second quarters. Read an auction or two before trusting the
 - **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
 - **Longer runs** gain more slowly. From human positions after the auction, `c1` gained +0.05 to +0.08 over its start in 51 minutes and +0.08 to
   +0.11 in 75 (± 0.016). Scores from the opening swing by up to 0.2 between checkpoints ten minutes apart, mostly through the auction (2.10).
-- **An unattended run can hang.** `long1` froze when other jobs shared the GPU. The port needs snapshots to resume from and a watchdog.
+- **An unattended run can hang.** `long1` froze when other jobs shared the GPU. The trainer now ends a run that stalls, and a loop around it resumes from
+  the last checkpoint (README).
 - **Precision.** All of this ran in fp16 on ROCm. The cloud's bf16 has about 10 times fp16's rounding error; PPO in bf16 is untested.
 
 ## 6. Reproducing it
