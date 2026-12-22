@@ -829,6 +829,7 @@ policy-restricted. Search roots copied from it turn them on, as in self-play.
 | `private_sale_same_president` | True | a corp buys only privates its own president owns |
 | `train_sale_same_president` | True | corp-to-corp train sales only between corps with the same president: BUY_TRAIN's corp sources |
 | `auction_pass_payout_cap` | 1 (0 = off) | after this many all-pass payouts, a player who can buy the topmost private may neither pass nor bid in a way that leaves them unable to buy it: AUCTION's pass and bids, and BID's points on another private. A closed auction's BID is left alone: its private is the topmost |
+| `auction_no_stalling` | v3 only | a capped player who can buy the topmost private must, and no bid may exceed twice a private's value, the most a corp may pay for it. Without it, self-play learned to put the purchase off by raising other bids, to five times the value ([`v3-design.md`](v3-design.md), 2.10) |
 
 - **Same-president flags.** These settle blueprint §4.4 and rules §12.11.
   18xx.games enforces no consent (`depot.rb:118-126`,

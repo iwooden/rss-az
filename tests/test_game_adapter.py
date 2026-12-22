@@ -98,6 +98,7 @@ G1889_FLAGS_OFF = {
     "train_sale_same_president": False,
     "auction_pass_payout_cap": 0,
     "auction_no_self_raise": False,
+    "auction_no_stalling": False,
     "no_voluntary_bankruptcy": False,
 }
 
@@ -728,6 +729,7 @@ def test_g1889_new_game_and_scratch_state_carry_the_flags(g1889_case: Case):
     root.train_sale_same_president = not config.train_sale_same_president
     root.auction_pass_payout_cap = 3  # neither case's
     root.auction_no_self_raise = not config.auction_no_self_raise
+    root.auction_no_stalling = not config.auction_no_stalling
     root.no_voluntary_bankruptcy = not config.no_voluntary_bankruptcy
     scratch = game.scratch_state(root, state._array.copy())
     assert {flag: getattr(scratch, flag) for flag in flags} == {flag: getattr(root, flag) for flag in flags}

@@ -95,6 +95,7 @@ def _scratch_state(root: GameState, row: np.ndarray) -> GameState:
     scratch.train_sale_same_president = root.train_sale_same_president
     scratch.auction_pass_payout_cap = root.auction_pass_payout_cap
     scratch.auction_no_self_raise = root.auction_no_self_raise
+    scratch.auction_no_stalling = root.auction_no_stalling
     scratch.no_voluntary_bankruptcy = root.no_voluntary_bankruptcy
     return scratch
 
@@ -131,6 +132,7 @@ def make_game(config: TrainingConfig) -> Game:
     train_sale_same_president = config.train_sale_same_president
     auction_pass_payout_cap = config.auction_pass_payout_cap
     auction_no_self_raise = config.auction_no_self_raise
+    auction_no_stalling = config.auction_no_stalling
     no_voluntary_bankruptcy = config.no_voluntary_bankruptcy
 
     def new_game(num_players: int, max_players: int, seed: int) -> GameState:
@@ -140,6 +142,7 @@ def make_game(config: TrainingConfig) -> Game:
             train_sale_same_president=train_sale_same_president,
             auction_pass_payout_cap=auction_pass_payout_cap,
             auction_no_self_raise=auction_no_self_raise,
+            auction_no_stalling=auction_no_stalling,
             no_voluntary_bankruptcy=no_voluntary_bankruptcy,
         )
         state.initialize_game(num_players, seed=seed, max_players=max_players)

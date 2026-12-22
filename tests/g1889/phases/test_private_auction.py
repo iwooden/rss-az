@@ -8,6 +8,7 @@ engine-legal sets. ``tests/g1889/replay/test_auction_scripts.py`` checks the
 same paths against Ruby.
 """
 
+import numpy as np
 import pytest
 
 import g1889.actions as A
@@ -645,3 +646,82 @@ class TestNoSoleBidSelfRaise:
         result = pass_turn(state)
         assert result.forced == [(K.DPHASE_AUCTION, K.AUCTION_PASS)]
         assert TURN.auction_discount(state) == 5 and TURN.active_player(state) == 1
+
+
+class TestNoStalling:
+    """``auction_no_stalling``: once capped, a player who can buy the topmost buys
+    it, and no bid exceeds twice the private's value (1889/v3-design.md §2.10)."""
+
+    @staticmethod
+    def _new_game(cap=1):
+        state = new_game(3, auction_pass_payout_cap=cap)
+        state.auction_no_stalling = True
+        return state
+
+    def test_a_capped_player_who_can_buy_the_topmost_is_made_to(self):
+        state = self._new_game()
+        buy(state)
+        passes(state, 2)
+        assert {K.AUCTION_PASS, bid_slot(ER)} <= set(policy_ids(state))  # not yet capped
+        result = pass_turn(state)  # a payout: each player in turn has only the purchase left
+        assert result.forced[0] == (K.DPHASE_AUCTION, K.AUCTION_BUY)
+        assert owner(state, MF) == K.OWNER_PLAYER + 1
+
+    def test_without_it_a_capped_player_may_raise_instead(self):
+        assert bid_slot(DR) in policy_ids(_after_payouts(1, 1))
+
+    def test_a_capped_player_who_cannot_buy_still_passes(self):
+        """¥400 on SIR leaves player 0 ¥20. After the payout the others buy the
+        topmost in turn, player 0 passes, and the auction runs to its end."""
+        state = self._new_game()
+        bid(state, SIR, 400)
+        buy(state)
+        pass_turn(state)
+        result = pass_turn(state)
+        buys, forced_pass = (K.DPHASE_AUCTION, K.AUCTION_BUY), (K.DPHASE_AUCTION, K.AUCTION_PASS)
+        assert result.forced == [buys, forced_pass, buys, buys, forced_pass, buys]
+        assert owner(state, SIR) == K.OWNER_PLAYER and TURN.round(state) == K.ROUND_STOCK
+
+    @pytest.mark.parametrize('cap', [0, 1])
+    def test_bids_stop_at_twice_the_value(self, cap):
+        """ER is worth ¥40: ¥80 is the last bid the policy has, ¥85 stays legal."""
+        state = self._new_game(cap)
+        bid(state, ER, 45)
+        assert apply_and_verify(state, bid_slot(ER)) and legal_ids(state) == [K.BID_POINT + k for k in range(K.BID_POINTS)]
+        assert policy_ids(state) == [K.BID_POINT + k for k in range(7)]  # ¥50-80
+        apply_and_verify(state, K.BID_POINT + 6)
+        assert bid_slot(ER) in legal_ids(state) and bid_slot(ER) not in policy_ids(state)
+
+    def test_a_closed_auction_past_the_limit_leaves_the_drop(self):
+        state = self._new_game()
+        enter_auction(state, 0, sold=[(TR, 2, 20), (MF, 2, 30)], bids=[(0, ER, 75), (1, ER, 70)])
+        assert TURN.auction_private(state) == ER and TURN.active_player(state) == 1
+        assert legal_ids(state) == [K.BID_DROP] + [K.BID_POINT + k for k in range(K.BID_POINTS)]
+        assert policy_ids(state) == [K.BID_DROP, K.BID_POINT]  # ¥80
+        result = apply_and_verify(state, K.BID_POINT)  # ¥80: player 0 has only the drop
+        assert result.forced[0] == (K.DPHASE_BID, K.BID_DROP) and owner(state, ER) == K.OWNER_PLAYER + 1
+
+    def test_a_bid_selected_past_the_limit_keeps_its_points(self):
+        state = self._new_game()
+        bid(state, ER, 80)
+        apply_and_verify(state, bid_slot(ER))  # outside the policy
+        assert policy_ids(state) == legal_ids(state)
+
+    @pytest.mark.parametrize('n', [3, 4, 5])
+    def test_random_auctions_end_soon_and_within_the_limit(self, n):
+        """Policy-random auctions: every state keeps a move, the option only takes
+        moves away, and every price is within twice the value (TR has no bids)."""
+        for seed in range(40):
+            state = new_game(n, seed=seed, priority_player=-1, auction_pass_payout_cap=1, same_president=True)
+            rng, moves = np.random.default_rng(seed), 0
+            while TURN.round(state) == K.ROUND_AUCTION:
+                state.auction_no_stalling = False
+                free = policy_ids(state)
+                state.auction_no_stalling = True
+                ids = policy_ids(state)
+                assert ids and set(ids) <= set(free)
+                apply_and_verify(state, int(rng.choice(ids)))
+                assert all(PLAYERS[i].bid(state, p) <= 2 * D.PRIVATE_VALUE[p]
+                           for i in range(n) for p in range(D.NUM_PRIVATES))
+                moves += 1
+            assert moves < 150

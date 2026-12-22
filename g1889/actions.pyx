@@ -467,6 +467,12 @@ cdef bint override_bid_legal(GameState state) noexcept nogil:
 # afford the topmost, so the cap never binds and payouts go on forever. Once
 # capped, a player who cannot buy may only pass, and one who can must buy
 # within finitely many bids.
+#
+# Those bids can still be many: self-play learned to put the purchase off by
+# raising another private ¥5 at a time to five times its value, which ruins
+# whoever ends up paying (1889/v3-design.md §2.10). ``auction_no_stalling``
+# makes a capped player who can buy the topmost buy it at once, and keeps every
+# bid within twice the private's value, the most a corp may pay for it.
 
 cdef inline bint _capped(GameState state) noexcept nogil:
     cdef int cap = state._auction_pass_payout_cap
@@ -482,12 +488,13 @@ cdef inline int _capped_bid_limit(GameState state, int private) noexcept nogil:
 cdef int _filter_auction(GameState state, uint16_t* ids, int count) noexcept nogil:
     """Drop the bid on the topmost private, which buying it at its price
     dominates (§5.1), apply the pass cap, and optionally drop raising one's own
-    sole bid."""
+    sole bid and stalling."""
     cdef int actor = turn_active_player(state)
     cdef int top = topmost_private(state)
     cdef bint capped = _capped(state)
     cdef bint no_pass = capped and private_price(state, top) <= player_available(state, actor, top)
     cdef bint no_self_raise = state.auction_no_self_raise
+    cdef bint no_stalling = state.auction_no_stalling
     cdef int i, p
     cdef int kept = 0
     for i in range(count):
@@ -496,6 +503,7 @@ cdef int _filter_auction(GameState state, uint16_t* ids, int count) noexcept nog
         if ids[i] >= AUCTION_BID:
             p = ids[i] - AUCTION_BID + 1
             if (p == top or (capped and private_min_bid(state, p) > _capped_bid_limit(state, p))
+                    or (no_stalling and (no_pass or private_min_bid(state, p) > 2 * PRIVATE_VALUE[p]))
                     or (no_self_raise and private_bid_count(state, p) == 1 and player_bid(state, actor, p) > 0)):
                 continue
         ids[kept] = ids[i]
@@ -508,15 +516,22 @@ cdef int _filter_bid(GameState state, int count) noexcept nogil:
     to buy the topmost; keep all of them if none does, which only a selection
     outside the policy can bring about. Bids on the topmost, a closed
     auction's included, are for the private the cap protects, so it leaves
-    them alone."""
+    them alone. ``auction_no_stalling`` keeps the points within twice the
+    private's value, by the same rule; a closed auction always has its drop."""
     cdef int p = _bid_private(state)
+    cdef int drop = 1 if turn_auction_private(state) >= 0 else 0
     cdef int room
-    if not _capped(state) or p == topmost_private(state):
-        return count
-    room = _capped_bid_limit(state, p) - private_min_bid(state, p)
-    if room < 0:
-        return count
-    return min(count, room // <int>MIN_BID_INCREMENT + 1)
+    if _capped(state) and p != topmost_private(state):
+        room = _capped_bid_limit(state, p) - private_min_bid(state, p)
+        if room >= 0:
+            count = min(count, room // <int>MIN_BID_INCREMENT + 1)
+    if state.auction_no_stalling:
+        room = 2 * PRIVATE_VALUE[p] - private_min_bid(state, p)
+        if room >= 0:
+            count = min(count, drop + room // <int>MIN_BID_INCREMENT + 1)
+        elif drop:
+            count = 1
+    return count
 
 
 # =============================================================================

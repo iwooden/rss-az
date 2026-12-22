@@ -22,6 +22,7 @@ _ENGINE_OPTIONS = {
         "train_sale_same_president",
         "auction_pass_payout_cap",
         "auction_no_self_raise",
+        "auction_no_stalling",
         "no_voluntary_bankruptcy",
     ),
 }
@@ -196,6 +197,10 @@ class TrainingConfig:
     auction_pass_payout_cap: int = 1
     # Mask raising one's own sole bid in DPHASE_AUCTION (policy only).
     auction_no_self_raise: bool = False
+    # Once the pass cap applies, a player who can buy the topmost private buys it
+    # instead of raising another bid, and no bid exceeds twice a private's value
+    # (policy only; 1889/v3-design.md §2.10).
+    auction_no_stalling: bool = False
     # Block voluntary / engineered bankruptcy during emergency train buying
     # (policy only).
     no_voluntary_bankruptcy: bool = False
@@ -468,6 +473,7 @@ class TrainingConfig:
             "private_sale_same_president",
             "train_sale_same_president",
             "auction_no_self_raise",
+            "auction_no_stalling",
             "no_voluntary_bankruptcy",
         ):
             if not isinstance(getattr(self, name), bool):
