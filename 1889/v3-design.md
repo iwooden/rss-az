@@ -388,8 +388,18 @@ time training on all of them alike.
   | `m2` | +0.156 | +0.012 | +0.050 / +0.034 |
   | v2@57 | +0.399 | +0.370 | +0.301 / +0.153 |
 
-  The value error on human games is about the same (0.217 against 0.222). This is one run of each. The gain is small beside twice the games, so
-  the number of games is not the only thing that limits these runs.
+  The value error on human games is about the same (0.217 against 0.222). The gain is small beside twice the games, so the number of games is not
+  the only thing that limits these runs.
+- **It repeats, in the new trainer.** `p75` is `s1`'s recipe with another seed, run by `train/ppo/`: 480 iterations and 142,000 games in 73 minutes.
+  About 500 games a cell, ± 0.015 or less:
+
+  | `p75` against | Opening | Start of SR1 | Human games, quarters 1 / 2 |
+  |---|---|---|---|
+  | `s1` | -0.009 | -0.001 | +0.016 / -0.001 |
+  | `g1` | +0.022 | +0.042 | +0.035 / +0.008 |
+  | v2@57 | +0.431 | +0.395 | +0.290 / +0.110 |
+
+  Two seeds and two implementations end level. Over the four cells the gain on `g1` averages +0.045 for `s1` and +0.027 for `p75`, ± 0.008 each.
 
 ### 2.12 Starting from human play
 
@@ -431,7 +441,7 @@ time training on all of them alike.
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
 | D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must | 2.10 | high |
-| D13 | Train on a third of the decisions, drawn by the size of their policy gradient and reweighted | 2.11 | high that it loses nothing and halves the cost of a game; medium that it gains strength |
+| D13 | Train on a third of the decisions, drawn by the size of their policy gradient and reweighted | 2.11 | high that it loses nothing and halves the cost of a game; medium that it gains strength, a little in both of two runs |
 
 **Order of work.** Each step ends with something that runs.
 
@@ -457,7 +467,8 @@ and in the first and second quarters. Read an auction or two before trusting the
 ## 5. Not tested, and risks
 
 - **No human has played it.** The strength claims are model against model. Its lead over v2 is smallest from human positions.
-- **One run per setting.** PPO runs vary, and only `p1` and `l1` can be compared directly. Read differences below about 0.1 with care.
+- **One run per setting, except one.** Only `s1`'s recipe was repeated: the two runs end within 0.016 of each other everywhere (2.11). Other settings may
+  vary more between runs, so read small differences with care, above all from the opening.
 - **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
   dropped, like withholding, are effectively gone. **Inferred:** this also weakens search on top of it.
