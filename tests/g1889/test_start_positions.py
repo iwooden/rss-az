@@ -213,3 +213,16 @@ def test_min_index_and_skip_auction_filters(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="min_index must be >= 0"):
         build([fake_game], CONFIG, min_index=-1)
+
+
+def test_the_checked_in_split_is_the_builder_s():
+    whole = load_start_positions(REPO / "g1889/data/human_starts_v2b.npz")
+    parts = S.split_games(whole)
+    for part, name in zip(parts, ("train", "test"), strict=True):
+        saved = load_start_positions(REPO / f"g1889/data/human_starts_v3_{name}.npz")
+        for f in fields(saved):
+            np.testing.assert_array_equal(getattr(saved, f.name), getattr(part, f.name))
+    train, test = parts
+    assert len(train.rows) + len(test.rows) == len(whole.rows)
+    assert not set(train.source_game) & set(test.source_game)
+    assert set(test.num_players) == {4} and set(train.num_players) == {3, 4, 5}

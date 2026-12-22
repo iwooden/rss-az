@@ -58,7 +58,7 @@ class PPOConfig:
     eval_interval: int = 1  # epochs; 0 = never
     eval_opponents: list[str] = field(default_factory=list)  # checkpoint paths
     eval_positions: list[str] = field(default_factory=lambda: ["opening", "sr1", "q1", "q2"])
-    eval_positions_path: str = "g1889/data/human_starts_v2b.npz"
+    eval_positions_path: str = "g1889/data/human_starts_v3_test.npz"
     eval_games: int = 256
     eval_temperature: float = 0.5
 

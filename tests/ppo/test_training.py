@@ -41,7 +41,11 @@ def test_the_v3_config_loads_and_its_files_exist():
     assert config.auction_no_stalling and config.aux_nw_loss_weight == 0
     for path, _ in ppo.starts:
         assert load_start_positions(ROOT / path, config.effective_max_players).rows.shape[1] == get_layout(5).total_size
-    assert (ROOT / ppo.eval_positions_path).exists()
+    tested = load_start_positions(ROOT / ppo.eval_positions_path, 5)
+    for path, _ in ppo.starts:
+        if "human" in path:
+            trained = load_start_positions(ROOT / path, 5)
+            assert not set(trained.source_games[trained.source_game]) & set(tested.source_games[tested.source_game])
 
 
 def test_a_search_config_is_refused(tmp_path):

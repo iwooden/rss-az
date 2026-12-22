@@ -2,7 +2,7 @@
 
     python -m utils_18xx.g1889_start_positions --out g1889/data/human_starts.npz \\
         [--games DIR] [--config CFG] [--min-left 50] [--min-index 0] \\
-        [--skip-auction] [--workers N] [--seed 0]
+        [--skip-auction] [--workers N] [--seed 0] [--split TEST.npz]
 
 Each game in ``--games`` at the config's player counts replays through the
 differential-replay harness (``tests/g1889/replay/harness.py``): its Ruby extract
@@ -31,6 +31,10 @@ are normalised first: at DIVIDEND the revenue is the engine's best, as
 ``utils_18xx/g1889_deviation.py`` sets it for human positions, and the
 extraction prologue refreshes every graph and route cache in the row.
 
+``--split`` holds games out for ``train.ppo``'s matches (``split_games``): their
+positions go to its file and the other games' to ``--out``. The committed
+``human_starts_v3_{train,test}.npz`` are that split of ``human_starts_v2b.npz``.
+
 The ``.npz`` holds the rows at the config's player capacity, what the builder
 knows of each, and the engine flags; ``games/g1889_starts.py`` has its format
 and its loader, which self-play reads it through.
@@ -47,7 +51,7 @@ import zlib
 from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -68,6 +72,7 @@ from train.config import TrainingConfig
 
 HUMAN_GAMES = Path("tests/g1889/games/data")
 CONFIG = Path("train_configs/1889-v0.json")
+TEST_PLAYERS = 4  # train.ppo.match.PLAYERS
 MIN_LEFT = 50
 _NEWEST_LAYOUT = 2  # the token layout whose fill leaves every cache in the row fresh
 MAX_PLAYOUT = 20_000  # decisions; uniform playouts from the opening take about 800
@@ -294,6 +299,21 @@ def build(
 # =============================================================================
 
 
+def split_games(positions: StartPositions) -> tuple[StartPositions, StartPositions]:
+    """The positions to train from, and those to test from: a random half of the
+    games with the matches' player count."""
+    games = np.unique(positions.source_game[positions.num_players == TEST_PLAYERS])
+    held_out = np.random.default_rng(0).permutation(games)[:(len(games) + 1) // 2]
+    test = np.isin(positions.source_game, held_out)
+
+    def select(rows: np.ndarray) -> StartPositions:
+        columns = {f.name: getattr(positions, f.name) for f in fields(positions)}
+        return replace(positions, **{name: column[rows] for name, column in columns.items()
+                                     if name != "source_games" and np.shape(column)[:1] == rows.shape})
+
+    return select(~test), select(test)
+
+
 def _quantiles(values: np.ndarray) -> str:
     if not len(values):
         return "none"
@@ -342,6 +362,7 @@ def main(argv: list[str] | None = None) -> None:
                         help="drop positions with decision index below this (default 0)")
     parser.add_argument("--skip-auction", action="store_true", default=False,
                         help="drop positions in the initial private auction (ROUND_AUCTION)")
+    parser.add_argument("--split", type=Path, metavar="TEST", help="hold games out of --out, and write them here")
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--seed", type=int, default=0, help="the playouts' seed")
     args = parser.parse_args(argv)
@@ -358,7 +379,12 @@ def main(argv: list[str] | None = None) -> None:
         args.workers, min_index=args.min_index, skip_auction=args.skip_auction,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    save_start_positions(args.out, positions)
+    if args.split:
+        train, test = split_games(positions)
+        save_start_positions(args.out, train)
+        save_start_positions(args.split, test)
+    else:
+        save_start_positions(args.out, positions)
     print(format_report(positions, report, args.out))
     print(f"{time.perf_counter() - start:.0f} s with {args.workers} workers; seed {args.seed}")
 

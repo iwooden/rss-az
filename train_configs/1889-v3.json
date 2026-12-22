@@ -46,7 +46,7 @@
     "starts": [
       ["g1889/data/random_starts_sr1.npz", 0.2],
       ["g1889/data/random_starts_econ.npz", 0.15],
-      ["g1889/data/human_starts_v2b.npz", 0.15]
+      ["g1889/data/human_starts_v3_train.npz", 0.15]
     ],
     "iterations_per_epoch": 60,
     "minibatch_size": 1024,

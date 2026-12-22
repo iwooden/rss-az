@@ -80,6 +80,9 @@ Self-play PPO: every seat plays the current policy; the critic predicts every pl
   From human positions it scores +0.083 ± 0.016 (first quarter) and -0.002 ± 0.017 (second) against v2. The end beats iteration 90 by
   +0.198 ± 0.011, so it was still improving fast. For scale, v2@20 scores about -0.36 against v2@57. The speed comes mostly from cheaper
   games: v2 had played about 28,500 by epoch 57, at 800 or more evaluations a decision instead of one.
+- **`1889-v3.json` itself learns from random weights, and faster than `s2`.** Run `fs`: 300 iterations, 106,000 games, 48 minutes with its matches.
+  Against v2@57: +0.214 from the opening, +0.184 from SR1, +0.129 and +0.033 from quarters 1 and 2 (± 0.02). At iteration 20 it bought 1.4 Ds a
+  game, playing nearly at random; from iteration 30 on, none.
 - **A distilled start saves about an hour and a half, not strength.** At 45 minutes `s2` loses to `p1`'s and `l1`'s final checkpoints by
   -0.229 and -0.247 (± 0.014). After 88 more (`s2c`, 133 minutes in all) it is level with both from the opening, scores +0.370 ± 0.010 against v2
   and beats its own 45-minute checkpoint by +0.408 ± 0.011. From human positions it scores +0.182 ± 0.015 (first quarter) and +0.037 ± 0.017
@@ -469,11 +472,16 @@ and in the first and second quarters. Read an auction or two before trusting the
 - **No human has played it.** The strength claims are model against model. Its lead over v2 is smallest from human positions.
 - **One run per setting, except one.** Only `s1`'s recipe was repeated: the two runs end within 0.016 of each other everywhere (2.11). Other settings may
   vary more between runs, so read small differences with care, above all from the opening.
+- **The human test positions were not held out.** Every run from `l1` to `fs` started 15% of its games from a file that also holds all the positions of
+  quarters 1 to 4 tested here; v2 started games from human positions too. Runs with the same start positions compare fairly. Leads over v2 from human
+  positions may be flattered: `l2`, with varied starts, was only 0.016 and 0.051 ahead of `p1`, without, in the first two quarters. Since then
+  17 of the 33 four-player games are held out (`human_starts_v3_{train,test}.npz`), in `1889-v3.json` and its matches.
 - **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
   dropped, like withholding, are effectively gone. **Inferred:** this also weakens search on top of it.
 - **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
-- **Longer runs** gain more slowly. From human positions after the auction, `c1` gained +0.05 to +0.08 over its start in 51 minutes and +0.08 to
+- **Longer runs** gain more slowly. `p75`'s end (iteration 480) against its own checkpoints, 500 games a cell, ± 0.015: from the opening +0.083, -0.008
+  and -0.037 over iterations 120, 240 and 360; averaged over SR1 and quarters 1 and 2, +0.061, +0.033 and +0.013. From human positions after the auction, `c1` gained +0.05 to +0.08 over its start in 51 minutes and +0.08 to
   +0.11 in 75 (± 0.016). Scores from the opening swing by up to 0.2 between checkpoints ten minutes apart, mostly through the auction (2.10).
 - **An unattended run can hang.** `long1` froze when other jobs shared the GPU. The trainer now ends a run that stalls, and a loop around it resumes from
   the last checkpoint (README).
