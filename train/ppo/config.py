@@ -1,0 +1,123 @@
+"""``PPOConfig``: the ``"ppo"`` section of a training config's JSON file.
+
+The rest of the file is a ``TrainingConfig``, which PPO shares with the search
+pipeline and stores in its checkpoints. PPO reads from it the game, its engine
+options and player range, the model, ``terminal_*``, ``optimizer``,
+``learning_rate``, ``weight_decay``, ``grad_clip``, ``value_loss_weight``,
+``num_epochs``, ``num_workers``, ``seed``, and the checkpoint and TensorBoard
+directories. Its search settings are for tournaments and analysis later.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from train.config import TrainingConfig
+
+AMP_DTYPES = (None, "float16", "bfloat16")
+EVAL_POSITIONS = ("opening", "sr1", "q1", "q2", "q3", "q4")
+
+
+@dataclass(frozen=True)
+class PPOConfig:
+    # --- Games ---
+    num_envs: int = 2048      # games in progress
+    rollout_steps: int = 64   # decisions a game makes in one iteration
+    # Where new games start: the opening, or a position drawn from a file
+    # (path, weight; paths are relative to the repo root).
+    opening_weight: float = 1.0
+    starts: list[tuple[str, float]] = field(default_factory=list)
+    # From the opening, one weight a player count, fewest first; empty = equal.
+    player_count_weights: list[float] = field(default_factory=list)
+
+    # --- Update ---
+    iterations_per_epoch: int = 60
+    minibatch_size: int = 1024
+    gae_lambda: float = 0.98  # over every player's decisions, not only one's own
+    clip: float = 0.2         # of the new/old probability ratio
+    entropy_weight: float = 0.005
+    # The learning rate is scaled up or down, within lr_scale_range, to keep the
+    # KL from the policy that played to the updated one near target_kl.
+    target_kl: float = 0.02
+    lr_scale_range: tuple[float, float] = (0.1, 3.0)
+    warmup_iterations: int = 5
+    # Train on this share of the decisions, drawn by the size of their policy
+    # gradient, each with at least keep_floor's chance, and reweighted so the
+    # expected gradient is unchanged (1889/v3-design.md §2.11). 1 = all.
+    keep_fraction: float = 0.33
+    keep_floor: float = 0.2
+    # Evaluation, checkpoints, and play use an average of the weights over about
+    # 1 / (1 - ema_decay) iterations.
+    ema_decay: float = 0.98
+    amp_dtype: str | None = "float16"  # autocast on a GPU; None = fp32
+
+    # --- Evaluation: raw-policy matches, two seats against two at 4 players ---
+    eval_interval: int = 1  # epochs; 0 = never
+    eval_opponents: list[str] = field(default_factory=list)  # checkpoint paths
+    eval_positions: list[str] = field(default_factory=lambda: ["opening", "sr1", "q1", "q2"])
+    eval_positions_path: str = "g1889/data/human_starts_v2b.npz"
+    eval_games: int = 256
+    eval_temperature: float = 0.5
+
+    # --- Operation ---
+    # Exit with every thread's traceback if an iteration or evaluation takes
+    # longer, so that a wrapper can resume a hung run. 0 = never.
+    stall_minutes: float = 10.0
+
+    def __post_init__(self) -> None:
+        def require(ok: bool, message: str) -> None:
+            if not ok:
+                raise ValueError(f"ppo: {message}")
+
+        for name in ("num_envs", "rollout_steps", "iterations_per_epoch", "minibatch_size", "eval_games"):
+            value = getattr(self, name)
+            require(isinstance(value, int) and not isinstance(value, bool) and value >= 1,
+                    f"{name} must be an integer >= 1, got {value!r}")
+        require(self.num_envs % 2 == 0 and self.eval_games % 2 == 0, "num_envs and eval_games must be even")
+        require(self.minibatch_size <= self.num_envs * self.rollout_steps * self.keep_fraction / 2,
+                "minibatch_size must be at most half the rows an iteration trains on")
+        require(0 <= self.gae_lambda <= 1, f"gae_lambda must be in [0, 1], got {self.gae_lambda}")
+        require(self.clip > 0 and self.target_kl > 0, "clip and target_kl must be positive")
+        require(self.entropy_weight >= 0, "entropy_weight must be >= 0")
+        low, high = self.lr_scale_range
+        require(0 < low <= 1 <= high, f"lr_scale_range must hold 1, got {self.lr_scale_range}")
+        require(0 < self.keep_floor <= self.keep_fraction <= 1,
+                f"need 0 < keep_floor <= keep_fraction <= 1, got {self.keep_floor} and {self.keep_fraction}")
+        require(0 <= self.ema_decay < 1, f"ema_decay must be in [0, 1), got {self.ema_decay}")
+        require(self.amp_dtype in AMP_DTYPES, f"amp_dtype must be one of {AMP_DTYPES}, got {self.amp_dtype!r}")
+        unknown = sorted(set(self.eval_positions) - set(EVAL_POSITIONS))
+        require(not unknown, f"unknown eval_positions {unknown}; choose from {EVAL_POSITIONS}")
+        require(self.eval_temperature > 0, "eval_temperature must be positive")
+        require(self.eval_interval >= 0 and self.stall_minutes >= 0 and self.warmup_iterations >= 0,
+                "eval_interval, stall_minutes, and warmup_iterations must be >= 0")
+
+    @classmethod
+    def from_dict(cls, values: dict[str, Any]) -> PPOConfig:
+        if unknown := sorted(set(values) - {f.name for f in fields(cls)}):
+            raise ValueError(f"ppo: unknown fields {unknown}")
+        values = dict(values)
+        if "starts" in values:
+            values["starts"] = [(str(path), float(weight)) for path, weight in values["starts"]]
+        if "lr_scale_range" in values:
+            low, high = values["lr_scale_range"]
+            values["lr_scale_range"] = (float(low), float(high))
+        return cls(**values)
+
+
+def load_config(path: str | Path) -> tuple[TrainingConfig, PPOConfig]:
+    """A JSON file's training config and its ``"ppo"`` section."""
+    data = json.loads(Path(path).read_text())
+    if "ppo" not in data:
+        raise ValueError(f'{path} has no "ppo" section: it is not a config for train.ppo')
+    ppo = PPOConfig.from_dict(data.pop("ppo"))
+    if unknown := sorted(set(data) - set(TrainingConfig.__dataclass_fields__)):
+        raise ValueError(f"{path}: unknown fields {unknown}")
+    config = TrainingConfig(**data)
+    if config.aux_nw_loss_weight:
+        raise ValueError(f"{path}: PPO does not train the auxiliary net-worth head; set aux_nw_loss_weight to 0")
+    if config.value_head_lr_scale != 1.0:
+        raise ValueError(f"{path}: PPO has one learning rate; set value_head_lr_scale to 1")
+    return config, ppo
