@@ -457,7 +457,8 @@ Notes below name RSS's implementations where they matter
   iterations see more early decisions than usual. It restores weights, optimizers,
   and counts, but not the RNG state.
 - **Start positions** only have to offer a move under the run's engine options,
-  which may differ from those their file was made under.
+  which may differ from those their file was made under. The random ones are
+  `utils_18xx/g1889_random_starts.py`'s.
 - **Matches** (`train/ppo/match.py`) play two seats against two at 4 players with
   no search at temperature 0.5. Each side keeps to the moves it was trained with.
   The human positions come from the file that training also starts games from.

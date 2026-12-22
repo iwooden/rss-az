@@ -1,6 +1,7 @@
 """1889's start-position file (1889/v1-design.md §2.1): what
-``utils_18xx/g1889_start_positions.py`` builds and self-play starts games from
-(``Game.load_start_positions``).
+``utils_18xx/g1889_start_positions.py`` (human games) and
+``utils_18xx/g1889_random_starts.py`` (random ones) build and self-play starts
+games from (``Game.load_start_positions``, ``train.ppo``).
 
 The ``.npz`` holds the rows at one player capacity and, per row, its player
 count, source game (an index into ``source_games``), decision index, decisions
@@ -83,7 +84,7 @@ def load_start_positions(path: Path, max_players: int | None = None,
                          options: Mapping[str, Any] | None = None) -> StartPositions:
     """The positions in ``path``, checked against the running engine's layout and,
     if given, the run's player capacity and engine flags (``engine_options``)."""
-    rebuild = f"rebuild it: python -m utils_18xx.g1889_start_positions --out {path}"
+    rebuild = "rebuild it with utils_18xx/g1889_start_positions.py (human games) or g1889_random_starts.py (random)"
     names = [f.name for f in fields(StartPositions)]
     with np.load(path, allow_pickle=False) as data:
         if missing := sorted({*names, "row_size"} - set(data.files)):
