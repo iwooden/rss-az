@@ -16,8 +16,10 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 4. **Take four cheap input groups; leave the hex rows out** (2.5).
 5. **Shorten the game's decision list** by 15-20% with changes shown to lose nothing, or almost nothing (2.6).
 6. **Judge runs by cross-play between checkpoints,** not by a score against v2, which saturates (2.2).
-7. **Do not reward a D-train economy** (2.7). Training against a separate network that plays one teaches the main network to beat it from the
-   opening, with no clear gain on human positions yet (2.9).
+7. **Do not reward a D-train economy** (2.7), **but train against a separate network that plays one.** It makes the value head more accurate on
+   human games; it has not won more matches from human positions yet (2.9).
+8. **Fix the company auction before any long run.** The training-only pass cap lets self-play collapse into a bidding war that ruins one player
+   (2.10).
 
 ## 2. Evidence
 
@@ -152,9 +154,15 @@ The savings depend on who plays. For a PPO checkpoint (`long1`, iteration 60; 96
 and all three cut it to 414 (-20%), because it bids longer auctions than v2. At the start of training the change costs nothing measurable:
 +0.016 ± 0.018 for the first change alone against the same checkpoint without it, 256 games.
 
-Shorter games mean more games per hour and less noise between a decision and its result. **Pending:** `d7` (these changes), `d6` (the inputs
-of 2.5) and `d67` (both), 75 minutes of PPO each against the control `c1` and `c1b`, a repeat of it with another seed that shows how far two
-equal runs differ.
+**Measured, `d7`:** all three changes, 75 minutes of PPO, otherwise as `c1`. It is level with `c1`; 384 games a cell:
+
+| `d7` against | Opening | Start of SR1 | Quarter 1 | Quarter 2 |
+|---|---|---|---|---|
+| `c1` | -0.025 ± 0.014 | -0.023 ± 0.015 | +0.013 ± 0.016 | +0.018 ± 0.016 |
+| `long1` iteration 60, the start of both | +0.045 ± 0.011 | +0.082 ± 0.015 | +0.067 ± 0.015 | +0.074 ± 0.016 |
+
+So it loses nothing and gains nothing measurable in 75 minutes. The later starts are positions from human games. **Pending:** the inputs of 2.5
+in PPO.
 
 ### 2.7 The economy
 
@@ -262,10 +270,48 @@ main policy prefers.
 
   The gain from the opening is large (+0.146). On human positions it averages +0.026 ± 0.014 over the first three quarters, close to noise.
   It costs about 0.05 against ordinary opponents from the opening. `c1` beats `x1` without ever having met it.
-- `m2` was tested against the one D player it trained with. **Pending:** `x2`, a D player from another start and seed, and each network's value
-  error on human positions with 6s and Ds out.
-- **Do not train on random moves as if the policy had chosen them.** `x1` did for dividends, and its logit gap between paying out and withholding
-  grew from 17 to 106 nats.
+- **It does make the value head better on human games.** Value error on 49,238 positions of 87 human games, lower is better. `m2` and `c1` had
+  the same start positions, seed and minutes:
+
+  | Positions | `c1` | `m2` | Difference, 95% interval | v2@57 | Net-worth formula |
+  |---|---|---|---|---|---|
+  | All | 0.221 | 0.213 | -0.008 [-0.013, -0.004] | 0.282 | 0.256 |
+  | 2nd quarter | 0.288 | 0.273 | -0.015 [-0.025, -0.006] | 0.367 | 0.296 |
+  | 3rd quarter | 0.197 | 0.182 | -0.014 [-0.023, -0.007] | 0.241 | 0.257 |
+  | Phase 5 | 0.214 | 0.192 | -0.022 [-0.033, -0.012] | 0.261 | 0.245 |
+  | Phases 6 and D | 0.073 | 0.069 | -0.004 [-0.008, 0.000] | 0.085 | 0.158 |
+
+  The first quarter does not change. This is one run of each. The intervals cover the choice of human games, not the luck of a run.
+- `m2` was tested in play against the one D player it trained with. **Pending:** `x2`, a D player from another start and seed.
+
+### 2.10 The company auction
+
+**Measured** in self-play from the opening at 4 players (16 games a network, temperature 0.5), and in 33 human 4-player games:
+
+| | Most spent by one player, median | Auction decisions a game |
+|---|---|---|
+| Humans | ¥210 | |
+| v2@57 | ¥198 | 34 |
+| `s2c`, `l1`, `long1`, `m2` | ¥200-215 | 10-34 |
+| `p1` | ¥288 | 128 |
+| `c1` | ¥410 of the ¥420 each player has | 136 |
+
+- **A bidding war.** In `c1`'s games all four seats raise Dôgo Railway (face ¥60; humans paid at most ¥85) by ¥5 at a time to about ¥330. One seat ends
+  up paying, and its value is -0.9 before the first stock round.
+- **Our own rule causes it.** Under `auction_pass_payout_cap` 1, once a round of passes has paid out, a player who can afford the topmost private
+  may not pass. Raising some other bid is then the only way not to buy.
+- **It is a habit, not good play.** At one decision in the war, playing out each option 96 times gave the raise -0.64 ± 0.05 and the best alternative
+  -0.40 ± 0.03. The policy had the raise at 100% and the critic said -0.12.
+- **It comes and goes.** `c1` had normal auctions until iteration 150 and the war from 180, when its score against its own start jumped from +0.059 to
+  +0.179 from the opening but only from +0.063 to +0.092 from the start of SR1. **So matches from the opening mix strength with auction habits.** Judge
+  runs from positions after the auction too.
+- **Cash after the auction decides model games, not human ones.** From the same 33 human auctions, `c1` and `m2` playing on give a player +0.41 more
+  value for each ¥100 of extra cash (95% interval 0.33 to 0.49); in the human games themselves it was -0.09 (-0.25 to +0.07). The cause is not known.
+  It is not that the models float companies alone: they float as many as humans in the first stock round (2.0-2.3 against 2.2), with about as many
+  owners each (1.6-2.5 against 2.1).
+- **The first stock round is otherwise much better than v2's.** v2 leaves 1.6 parred companies unfloated in it; humans 0.2, `c1` 0.25, `m2` 0.1.
+- **Proposed rule, in training only:** no bid above twice the face value, which is the most a corp may pay for a private (humans went over it once
+  in 87 games), and after the cap a player who can buy the topmost private buys it. **Pending:** `g1`, as `c1` with this rule.
 
 ## 3. What to build
 
@@ -277,11 +323,12 @@ main policy prefers.
 | D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | medium: a small, measured gain on human positions, no cost from the opening |
 | D5 | No past opponents to begin with; add them if cycling shows up | 2.8 | medium |
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only |
-| D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that little is lost, gain untested |
+| D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that nothing is lost; no gain seen in 75 minutes, so optional |
 | D8 | No exploration floor for DIVIDEND | restored withholding was rejected within minutes (2.7) | medium-high |
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
-| D11 | A separate D-train network as an opponent in a small share of games | 2.9 | low: beats that opponent, no clear gain on human positions; **Pending:** `x2` |
+| D11 | A separate D-train network as an opponent in a fifth of the games | 2.9 | medium: better value estimates on human games, no clear gain in matches from them |
+| D12 | An auction rule that ends the bidding war | 2.10 | high that it is needed; **Pending:** `g1` for the rule itself |
 
 **Order of work.** Each step ends with something that runs.
 
@@ -295,10 +342,10 @@ main policy prefers.
 
 ## 4. Go/no-go
 
-Play every candidate against a fixed panel, 384 games a cell, from the opening *and* from human positions in the first and second
-quarters. The panel: v2@57, `p1`'s last checkpoint and `l1`'s last checkpoint.
+Play every candidate against a fixed panel, 384 games a cell, from the opening *and* from human positions at the start of the first stock round
+and in the first and second quarters. Read an auction or two before trusting the opening (2.10). The panel: v2@57, `p1`'s last checkpoint and `l1`'s last checkpoint.
 
-- **Go** if the overnight run beats both PPO checkpoints from all three sets of starts, and still improves over its own last quarter.
+- **Go** if the overnight run beats both PPO checkpoints from all four sets of starts, and still improves over its own last quarter.
 - **No-go** if it gains only from the opening. That means it is learning its own habits, and D4 needs work first.
 - **Before live play:** you read a few games, since every number here is a model playing other models.
 - Watch but do not gate on: the human benchmark (value error below 0.23; move agreement), pars, withholding, 5s, 6s and Ds.
@@ -307,12 +354,12 @@ quarters. The panel: v2@57, `p1`'s last checkpoint and `l1`'s last checkpoint.
 
 - **No human has played it.** The strength claims are model against model. Its lead over v2 is smallest from human positions.
 - **One run per setting.** PPO runs vary, and only `p1` and `l1` can be compared directly. Read differences below about 0.1 with care.
-- **D6 and D7 have not been trained with PPO.** They could help less than the offline numbers and ply counts suggest.
+- **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
   dropped, like withholding, are effectively gone. **Inferred:** this also weakens search on top of it.
 - **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
-- **Longer runs** gain more slowly, but had not levelled off after two hours of PPO from the distilled start. `c1` scored +0.108, +0.067 and +0.180
-  (± 0.013) against its start, `long1` iteration 60, after 20, 40 and 69 minutes. Scores between checkpoints wobble by about 0.05-0.1.
+- **Longer runs** gain more slowly. From human positions after the auction, `c1` gained +0.05 to +0.08 over its start in 51 minutes and +0.08 to
+  +0.11 in 75 (± 0.016). Scores from the opening swing by up to 0.2 between checkpoints ten minutes apart, mostly through the auction (2.10).
 - **An unattended run can hang.** `long1` froze when other jobs shared the GPU. The port needs snapshots to resume from and a watchdog.
 - **Precision.** All of this ran in fp16 on ROCm. The cloud's bf16 has about 10 times fp16's rounding error; PPO in bf16 is untested.
 
