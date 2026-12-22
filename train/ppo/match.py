@@ -2,9 +2,11 @@
 
 Two seats play one model and two the other, at 4 players, from the opening and
 from positions of human games. A match's value is the mean terminal value of
-A's seats, from -1 to 1, where 0 is even. Each model chooses among the moves
-it was trained with. Unlike ``train.tournament``, there is no search, so 256
-games take about a minute.
+A's seats, from -1 to 1, where 0 is even. Every position drawn is played once
+with each of the six ways to seat the two, so the lead that some players
+already have there cancels out. Each model chooses among the moves it was
+trained with. Unlike ``train.tournament``, there is no search, so 256 games
+take less than a minute.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from train.ppo.learner import forward
 from train.ppo.vec_env import ROOT, VecEnv, packed_layout
 
 PLAYERS = 4
+SEATINGS = list(itertools.combinations(range(PLAYERS), PLAYERS // 2))  # A's seats
 
 
 @dataclass
@@ -39,7 +42,7 @@ class Player:
 class MatchResult:
     games: int
     value: float  # mean terminal value of A's seats
-    standard_error: float
+    standard_error: float  # over the positions, each one's games averaged
     top_share: float  # of games in which one of A's seats came first; even is 0.5
     stats: dict[str, float]  # the games' mean games.g1889_ppo.STAT_NAMES
 
@@ -85,11 +88,12 @@ def play_match(
 
     config = match_config(a, b)
     device = next(a.model.parameters()).device
-    num_games = games * len(positions)
-    seats = list(itertools.combinations(range(PLAYERS), PLAYERS // 2))
+    # Each block of games is one position, once with every seating.
+    block = len(SEATINGS)
+    num_games = -(-games * len(positions) // block) * block
     is_a = np.zeros((num_games, config.effective_max_players), bool)
     for i in range(num_games):
-        is_a[i, list(seats[i // 2 % len(seats)])] = True
+        is_a[i, list(SEATINGS[i % block])] = True
     humans = [p for p in positions if p != "opening"]
     counts = range(config.effective_min_players, config.effective_max_players + 1)
     env = VecEnv(
@@ -97,6 +101,7 @@ def play_match(
         opening_weight=float("opening" in positions),
         starts=[(human_positions(ROOT / positions_path, p, PLAYERS, config.effective_max_players), 1.0) for p in humans],
         player_count_weights=[float(n == PLAYERS) for n in counts],
+        envs_per_start=block,
         sides=np.where(is_a, 0, 1),
         side_options=[{name: getattr(c, name) for name in SEAT_OPTIONS} for c in (a.config, b.config)],
     )
@@ -133,9 +138,9 @@ def play_match(
     results = {}
     for position in positions:
         rows = kinds == (0 if position == "opening" else humans.index(position) + 1)
-        n = max(int(rows.sum()), 1)
+        means = score[rows].reshape(-1, block).mean(1)
         results[position] = MatchResult(
-            int(rows.sum()), float(score[rows].mean()), float(score[rows].std() / n ** 0.5),
+            int(rows.sum()), float(means.mean()), float(means.std() / max(len(means), 1) ** 0.5),
             float(first[rows].mean()), dict(zip(env.stat_names, stats[rows].mean(0).tolist())))
     return results
 

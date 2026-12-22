@@ -92,6 +92,7 @@ class VecEnv:
         opening_weight: float = 1.0,
         player_count_weights: Sequence[float] | None = None,
         inputs_dtype: str = "float16",
+        envs_per_start: int = 1,
         sides: np.ndarray | None = None,
         side_options: Sequence[dict[str, bool]] = (),
     ) -> None:
@@ -100,7 +101,8 @@ class VecEnv:
         ``opening_weight`` and the weights, and within a set uniformly.
         ``player_count_weights`` are the player counts' from the opening, from
         the config's fewest to its most. An environment's starts depend on
-        ``seed`` and its index, not on the worker count.
+        ``seed`` and its index, not on the worker count. With ``envs_per_start``
+        k, each k environments in a row get the same starts.
 
         With ``sides`` (num_envs, max_players), the player to act in environment
         ``i`` chooses among the moves that ``side_options[sides[i, player]]``
@@ -177,6 +179,7 @@ class VecEnv:
             config=config.to_json(), spec=spec, size=size, fd=fd, groups=groups, group_size=self.group_size,
             seed=seed, layout_version=self.layout_version, player_counts=list(counts), player_count_weights=weights,
             source_weights=sources, start_offsets=offsets, side_options=list(side_options),
+            envs_per_start=envs_per_start,
         )
         environ = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
                    "CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
@@ -300,7 +303,7 @@ class _Worker:
         for block in self.blocks:
             rows = [arrays["states"][i] for i in range(block.start, block.stop)]
             for i, row in zip(range(block.start, block.stop), rows):
-                self.rngs[i] = random.Random(f"{shared['seed']}/{i}")
+                self.rngs[i] = random.Random(f"{shared['seed']}/{i // shared['envs_per_start']}")
                 row[:] = root._array
             self.rows.append(rows)
             self.states.append([game.scratch_state(root, row) for row in rows])

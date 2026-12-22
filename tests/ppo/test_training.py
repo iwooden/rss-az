@@ -250,6 +250,24 @@ def test_human_positions():
     assert total == (file.num_players == 4).sum()
 
 
+def test_a_match_cancels_the_lead_its_positions_give(config):
+    """Players who move alike play a position the same with every seating, so they come out even."""
+
+    class First(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.zeros(1))
+
+        def forward(self, inputs: torch.Tensor, legal: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            logits = -torch.arange(legal.shape[1]).float().expand(legal.shape).masked_fill(~legal, 1e9)
+            return logits, torch.zeros(len(inputs), 5)
+
+    a, b = Player("a", First(), config), Player("b", First(), config)
+    result = play_match(a, b, games=24, positions=("q3",), temperature=0.01, num_workers=2)["q3"]
+    assert result.games == 24 and result.top_share == 0.5
+    assert result.value == pytest.approx(0, abs=1e-6) and result.standard_error == pytest.approx(0, abs=1e-6)
+
+
 def test_a_match_counts_every_game_and_seats_both_models(config):
     """A plays its first legal move and B a random one, so A's turns can be told from B's."""
     turns = {"a": 0, "b": 0}
@@ -267,7 +285,7 @@ def test_a_match_counts_every_game_and_seats_both_models(config):
     loose = dataclasses.replace(config, auction_no_stalling=False, auction_no_self_raise=False)
     a, b = Player("a", Fixed("a"), config), Player("b", Fixed("b"), loose)
     results = play_match(a, b, games=16, positions=("opening", "q3"), num_workers=2)
-    assert sum(r.games for r in results.values()) == 32
+    assert sum(r.games for r in results.values()) == 36  # 32, rounded up to whole sets of seatings
     assert results["opening"].stats["from_opening"] == 1 and results["q3"].stats["from_opening"] == 0
     assert results["q3"].stats["decisions"] < results["opening"].stats["decisions"]
     for r in results.values():
