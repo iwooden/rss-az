@@ -146,6 +146,7 @@ def main() -> None:
     parser.add_argument("b")
     parser.add_argument("--games", type=int, default=256, help="per position")
     parser.add_argument("--positions", nargs="+", default=["opening", "sr1", "q1", "q2"], choices=EVAL_POSITIONS)
+    parser.add_argument("--positions-path", default=PPOConfig.eval_positions_path, help="the human positions' file")
     parser.add_argument("--temperature", type=float, default=0.5)
     parser.add_argument("--workers", type=int, default=14)
     parser.add_argument("--seed", type=int, default=0)
@@ -155,8 +156,8 @@ def main() -> None:
     device = torch.device(args.device)
     dtype = None if args.amp_dtype == "none" or device.type != "cuda" else getattr(torch, args.amp_dtype)
     a, b = load_player(args.a, device), load_player(args.b, device)
-    results = play_match(a, b, games=args.games, positions=args.positions, temperature=args.temperature,
-                         num_workers=args.workers, seed=args.seed, amp_dtype=dtype)
+    results = play_match(a, b, games=args.games, positions=args.positions, positions_path=args.positions_path,
+                         temperature=args.temperature, num_workers=args.workers, seed=args.seed, amp_dtype=dtype)
     for position, result in results.items():
         print(f"{a.name} v {b.name}, {position}: {result}")
 
