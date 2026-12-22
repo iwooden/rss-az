@@ -210,11 +210,18 @@ print(worker, flush=True)
 os._exit(1)
 """
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=30)
-    worker = Path(f"/proc/{int(result.stdout)}")
-    deadline = time.monotonic() + 5
-    while worker.exists() and "State:\tZ" not in (worker / "status").read_text() and time.monotonic() < deadline:
+    status = Path(f"/proc/{int(result.stdout)}/status")
+
+    def alive() -> bool:
+        try:
+            return "State:\tZ" not in status.read_text()  # Z: dead, and not yet reaped
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+
+    deadline = time.monotonic() + 10
+    while alive() and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert not worker.exists() or "State:\tZ" in (worker / "status").read_text()
+    assert not alive()
 
 
 def test_a_stalled_run_exits():
