@@ -14,8 +14,9 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 3. **Train the critic on fresh on-policy games with GAE targets.** v2's value head memorized the games it had seen (2.4).
    Start half the games from varied positions, which helps a little on human-like ones (2.8).
 4. **Take four cheap input groups; leave the hex rows out** (2.5).
-5. **Shorten the game's decision list** by about 15% with changes shown to lose nothing, or almost nothing (2.6).
+5. **Shorten the game's decision list** by 15-20% with changes shown to lose nothing, or almost nothing (2.6).
 6. **Judge runs by cross-play between checkpoints,** not by a score against v2, which saturates (2.2).
+7. **Do not reward a D-train economy; train against a separate network that plays one** (2.7, 2.9). The second half is still being tested.
 
 ## 2. Evidence
 
@@ -184,10 +185,27 @@ The question is whether that is a trap that better training escapes, or what goo
   did not buy late trains either, so its descendants learned to in PPO. **Inferred:** at this strength there is more than one stable way to
   play, and a run's start or settings decide which it finds. `s2c` also differs in learning rate, λ, entropy bonus and past opponents, so the
   start is not proven to be the cause. `long1`, which buys more, is a little stronger (+0.064 ± 0.017 over `s2c`).
-- **Humans are still far off:** 92% of their games reach the 6s. Withholding stayed at zero in every run.
+- **A bonus for late trains does produce them.** `x1` is a separate network that played half the seats against a frozen `long1` for 35 minutes.
+  Its reward was the result plus a bonus for the best train it held as president at the end (none -1, a 5 -1/3, a 6 +1/3, a D +1), weighted 1.5
+  at first and 0.5 at the end. From the opening its seats came to end with a D 31% of the time, from 0.3%.
+- **The D economy beat the model it trained against, not the best one.** 384 games a cell, ± 0.018 or less:
 
-**Inferred:** do not force or reward an economy in v3. Watch these numbers as a sign of strength, not as a target. If humans
-beat v3 by buying Ds, that is the evidence to act on.
+  | `x1` against | Opening | Human games, quarters 1 / 2 / 3 / 4 |
+  |---|---|---|
+  | `long1` (its training opponent) | +0.194 | not run / not run / -0.037 / -0.017 |
+  | `c1` (`long1` after 75 more minutes of plain PPO) | -0.040 | -0.032 / -0.068 / -0.057 / -0.036 |
+  | `l1` (weaker than `long1`) | +0.025 | |
+
+- **It does not survive without the bonus.** `y1` continued `x1` in plain self-play. In 16 minutes it went from 2.4 Ds a game and ¥88 pars to 0.1
+  and ¥74, while scoring -0.222, -0.158 and -0.076 (± 0.02) against `c1` at 10, 20 and 30 minutes.
+- **Withholding is rejected, not forgotten.** In `w1`, the policy of `c1` was reset to withhold at 20% of its dividend decisions, with everything else
+  kept (KL 0.0013 on other moves). Plain self-play cut that to 0.4% in two minutes and 0.02% in four.
+- **Humans are still far off:** 92% of their games reach the 6s, and no run withholds.
+
+**Inferred:** the ¥65-75 par, 5-train economy is where self-play settles from three directions: forced high pars (`f1`), a D bonus (`y1`) and
+restored withholding (`w1`). These tests change one habit at a time, so a plan that needs withholding, high pars and Ds together could still be
+missed, and all of it is models judging models. Do not reward an economy in the main network. A D player is useful as an *opponent*: `long1`
+lost to one, and humans will play that way (2.9).
 
 ### 2.8 League and randomized starts
 
@@ -217,6 +235,18 @@ use 384 games. The first column gives the scale: how far v2 itself came between 
   (first quarter) and from +0.018 to +0.030 (second), while it beat its own iteration 30 by +0.205 from the opening. `l1` went from
   +0.181 to +0.188 and from +0.046 to +0.072.
 
+### 2.9 An opponent that goes for D-trains
+
+The user's idea: humans will buy 6s and Ds, so v3 should meet players who do. A share of self-play seats aims for late trains, whatever the
+main policy prefers.
+
+- **Not in the main network.** `ch1` played both roles with one network, told by an input when it was the D player, in 15% of games. After 10
+  minutes its normal play scored -0.166 ± 0.017 against its own start; the same run without D players (`c1`) scored +0.019 ± 0.013. Its D
+  players reached a 6 in only 4-11% of seats.
+- **A separate network works** (`x1`, 2.7). **Pending:** `m2`, 75 minutes from `long1` with `x1` playing half the seats in 20% of games, against `c1`.
+- **Do not train on random moves as if the policy had chosen them.** `x1` did for dividends, and its logit gap between paying out and withholding
+  grew from 17 to 106 nats.
+
 ## 3. What to build
 
 | # | Decision | Rests on | Confidence |
@@ -228,9 +258,10 @@ use 384 games. The first column gives the scale: how far v2 itself came between 
 | D5 | No past opponents to begin with; add them if cycling shows up | 2.8 | medium |
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only |
 | D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that little is lost, gain untested |
-| D8 | An exploration floor, at least on DIVIDEND | withholding fell to about 0% (2.7) | the problem is measured, the fix is not |
+| D8 | No exploration floor for DIVIDEND | restored withholding was rejected within minutes (2.7) | medium-high |
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
-| D10 | No forced or rewarded economy, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
+| D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
+| D11 | A separate D-train network as a regular opponent | 2.9 | **Pending:** `m2` |
 
 **Order of work.** Each step ends with something that runs.
 
@@ -258,11 +289,11 @@ quarters. The panel: v2@57, `p1`'s last checkpoint and `l1`'s last checkpoint.
 - **One run per setting.** PPO runs vary, and only `p1` and `l1` can be compared directly. Read differences below about 0.1 with care.
 - **D6 and D7 have not been trained with PPO.** They could help less than the offline numbers and ply counts suggest.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
-  dropped, like withholding, are effectively gone. This also weakens search on top of it.
+  dropped, like withholding, are effectively gone. **Inferred:** this also weakens search on top of it.
 - **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
-- **Longer runs** may level off. The longest here is 45 minutes and was still improving. `long1`, which continues
-  `l1` with varied starts and no past opponents, beats `l1`'s final checkpoint by +0.060 ± 0.017 after 10 minutes and +0.182 ± 0.017 after 19.
-  It then hung and was stopped, probably because other jobs were sharing the GPU. **Pending:** `c1`, 75 more minutes from there.
+- **Longer runs** gain more slowly, but had not levelled off after two hours of PPO from the distilled start. `c1` scored +0.108, +0.067 and +0.180
+  (± 0.013) against its start, `long1` iteration 60, after 20, 40 and 69 minutes. Scores between checkpoints wobble by about 0.05-0.1.
+- **An unattended run can hang.** `long1` froze when other jobs shared the GPU. The port needs snapshots to resume from and a watchdog.
 - **Precision.** All of this ran in fp16 on ROCm. The cloud's bf16 has about 10 times fp16's rounding error; PPO in bf16 is untested.
 
 ## 6. Reproducing it
