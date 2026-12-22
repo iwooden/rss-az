@@ -1,0 +1,195 @@
+"""``python -m train.ppo`` end to end on the CPU: checkpoints, resuming, and matches."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import torch
+from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+import g1889.constants as K
+from g1889.state import get_layout
+from games import get_game
+from games.g1889_starts import load_start_positions
+from mcts.evaluator import NNEvaluator
+from train.checkpoint import load_checkpoint, load_model_from_checkpoint
+from train.config import TrainingConfig
+from train.ppo.__main__ import train
+from train.ppo.config import EVAL_POSITIONS, load_config
+from train.ppo.match import Player, human_positions, play_match
+from train.ppo.vec_env import ROOT
+
+from tests.ppo.conftest import CONFIGS, DATA, tiny_config, tiny_ppo
+
+CPU = torch.device("cpu")
+HUMANS = DATA / "human_starts_v2b.npz"
+
+
+def test_the_v3_config_loads_and_its_files_exist():
+    config, ppo = load_config(CONFIGS / "1889-v3.json")
+    assert config.auction_no_stalling and config.aux_nw_loss_weight == 0
+    for path, _ in ppo.starts:
+        assert load_start_positions(ROOT / path, config.effective_max_players).rows.shape[1] == get_layout(5).total_size
+    assert (ROOT / ppo.eval_positions_path).exists()
+
+
+def test_a_search_config_is_refused(tmp_path):
+    with pytest.raises(ValueError, match='no "ppo" section'):
+        load_config(CONFIGS / "1889-v2b.json")
+    data = json.loads((CONFIGS / "1889-v3.json").read_text())
+    for changes, message in ((dict(learning_rat=1), "learning_rat"), (dict(aux_nw_loss_weight=0.1), "auxiliary")):
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps(data | changes))
+        with pytest.raises(ValueError, match=message):
+            load_config(path)
+
+
+def test_training_checkpoints_and_resumes(tmp_path, capsys):
+    config = tiny_config(num_epochs=2, num_workers=2, checkpoint_interval=1, keep_last_n=5,
+                         checkpoint_dir=str(tmp_path / "checkpoints"), tensorboard_dir=str(tmp_path / "runs"))
+    ppo = tiny_ppo(iterations_per_epoch=2)
+    first = train(config, ppo, CPU, resume="latest")  # none yet: starts afresh
+    path = Path(config.checkpoint_dir) / "checkpoint_epoch_0001.pt"
+    assert sorted(p.name for p in path.parent.iterdir()) == ["checkpoint_epoch_0000.pt", path.name]
+    assert first.iteration == 4 and first.decisions == 4 * ppo.num_envs * ppo.rollout_steps
+
+    # The checkpoint's model is the average, and any loader of checkpoints takes it.
+    model, saved_config, checkpoint = load_model_from_checkpoint(path, CPU)
+    assert checkpoint["epoch"] == 1 and saved_config == config
+    for a, b in zip(model.parameters(), first.average.parameters(), strict=True):
+        assert torch.equal(a, b)
+    game = get_game(saved_config)
+    state = game.new_game(4, 5, 0)
+    NNEvaluator(game, model.eval(), CPU, 5).evaluate(state)
+
+    # Two more iterations go on from the same weights, optimizer, and counts.
+    resumed = train(dataclasses.replace(config, num_epochs=3), ppo, CPU, resume="latest")
+    assert "Resumed" in capsys.readouterr().out
+    assert resumed.iteration == 6 and resumed.games >= first.games
+    saved: Any = load_checkpoint(path, CPU)["trainer_state"]["ppo"]
+    assert saved["iteration"] == 4 and saved["lr_scale"] == first.lr_scale
+    assert _logged_iterations(config) == [1, 2, 3, 4, 5, 6]
+    done = train(config, ppo, CPU, resume=str(path))  # finished already
+    assert done.iteration == 4
+    for a, b in zip(done.model.parameters(), first.model.parameters(), strict=True):
+        assert torch.equal(a, b)
+    for mine, theirs in zip(done.optimizers, first.optimizers, strict=True):
+        a, b = mine.state_dict()["state"], theirs.state_dict()["state"]
+        assert a.keys() == b.keys() and a
+        assert all(torch.equal(torch.as_tensor(a[k][n]), torch.as_tensor(b[k][n])) for k in a for n in a[k])
+    # What was logged after the checkpoint is dropped.
+    assert _logged_iterations(config) == [1, 2, 3, 4]
+
+
+def _logged_iterations(config: TrainingConfig) -> list[int]:
+    events = EventAccumulator(config.tensorboard_dir)
+    events.Reload()
+    return [event.step for event in events.Scalars("ppo/value_loss")]
+
+
+def test_stopping_partway_saves_and_resumes_in_the_same_epoch(tmp_path, monkeypatch):
+    config = tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1,
+                         checkpoint_dir=str(tmp_path / "checkpoints"), tensorboard_dir=str(tmp_path / "runs"))
+    ppo = tiny_ppo(iterations_per_epoch=3)
+
+    class Stop:
+        checks = 0
+
+        def is_set(self) -> bool:
+            self.checks += 1
+            return self.checks > 2
+
+    with monkeypatch.context() as patched:
+        patched.setattr("train.ppo.__main__._start_shutdown_listener", Stop)
+        assert train(config, ppo, CPU).iteration == 2
+    path = tmp_path / "checkpoints" / "checkpoint_epoch_0000.pt"
+    state: Any = load_checkpoint(path, CPU)["trainer_state"]["ppo"]
+    assert state["iteration"] == 2
+    assert train(config, ppo, CPU, resume="latest").iteration == 3
+    state = load_checkpoint(path, CPU)["trainer_state"]["ppo"]
+    assert state["iteration"] == 3 and len(list(path.parent.iterdir())) == 1
+
+
+def test_matches_run_at_their_interval(tmp_path):
+    """Against its own first checkpoint, by the config's path."""
+    config = tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1,
+                         checkpoint_dir=str(tmp_path / "a"), tensorboard_dir=str(tmp_path / "runs_a"))
+    ppo = tiny_ppo(iterations_per_epoch=1)
+    train(config, ppo, CPU)
+    opponent = tmp_path / "a" / "checkpoint_epoch_0000.pt"
+    config = dataclasses.replace(config, num_epochs=2, checkpoint_dir=str(tmp_path / "b"),
+                                 tensorboard_dir=str(tmp_path / "runs_b"))
+    train(config, tiny_ppo(iterations_per_epoch=1, eval_interval=2, eval_opponents=[str(opponent)], eval_games=4,
+                           eval_positions=["opening", "q4"]), CPU)
+    events = EventAccumulator(config.tensorboard_dir)
+    events.Reload()
+    tags = [tag for tag in events.Tags()["scalars"] if tag.startswith("match/")]
+    assert sorted(tags) == ["match/a@0000/opening", "match/a@0000/q4"]
+    assert [event.step for event in events.Scalars(tags[0])] == [2]
+
+
+def test_init_takes_only_the_weights(tmp_path):
+    config = tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1,
+                         checkpoint_dir=str(tmp_path / "a"), tensorboard_dir=str(tmp_path / "runs"))
+    ppo = tiny_ppo(iterations_per_epoch=1)
+    first = train(config, ppo, CPU)
+    path = tmp_path / "a" / "checkpoint_epoch_0000.pt"
+    started = train(dataclasses.replace(config, checkpoint_dir=str(tmp_path / "b"), learning_rate=1e-12,
+                                        weight_decay=0.0), ppo, CPU, init=str(path))
+    assert started.iteration == 1
+    for a, b in zip(started.average.parameters(), first.average.parameters(), strict=True):
+        torch.testing.assert_close(a, b, atol=1e-6, rtol=0)
+
+
+def test_a_stalled_run_exits():
+    code = ("import time; from train.ppo.__main__ import Watchdog; w = Watchdog(0.01); w.pat(); "
+            "time.sleep(0.3); w.pat(); time.sleep(30)")
+    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=25)
+    assert result.returncode == 1 and "Timeout" in result.stderr and "time.sleep" not in result.stdout
+
+
+def test_human_positions():
+    file = load_start_positions(HUMANS, 5)
+    index = {row.tobytes(): i for i, row in enumerate(file.rows)}
+    total = 0
+    for position in EVAL_POSITIONS[1:]:
+        rows = np.array([index[row.tobytes()] for row in human_positions(HUMANS, position, 5)])
+        assert (file.num_players[rows] == 4).all()
+        if position == "sr1":
+            assert len(set(file.source_game[rows])) == len(rows) > 20
+            assert (file.round_type[rows] == int(K.ROUND_STOCK)).all()
+        else:
+            total += len(rows)
+    assert total == (file.num_players == 4).sum()
+
+
+def test_a_match_counts_every_game_and_seats_both_models(config):
+    """A plays its first legal move and B a random one, so A's turns can be told from B's."""
+    turns = {"a": 0, "b": 0}
+
+    class Fixed(torch.nn.Module):
+        def __init__(self, name: str) -> None:
+            super().__init__()
+            self.name, self.weight = name, torch.nn.Parameter(torch.zeros(1))
+
+        def forward(self, inputs: torch.Tensor, legal: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            turns[self.name] += len(inputs)
+            logits = torch.zeros(legal.shape).masked_fill(~legal, -1e9)
+            return logits, torch.zeros(len(inputs), 5)
+
+    loose = dataclasses.replace(config, auction_no_stalling=False, auction_no_self_raise=False)
+    a, b = Player("a", Fixed("a"), config), Player("b", Fixed("b"), loose)
+    results = play_match(a, b, games=16, positions=("opening", "q3"), num_workers=2)
+    assert sum(r.games for r in results.values()) == 32
+    assert results["opening"].stats["from_opening"] == 1 and results["q3"].stats["from_opening"] == 0
+    assert results["q3"].stats["decisions"] < results["opening"].stats["decisions"]
+    for r in results.values():
+        assert r.stats["num_players"] == 4 and -1 <= r.value <= 1 and 0 <= r.top_share <= 1
+    assert 0.6 < turns["a"] / turns["b"] < 1.6

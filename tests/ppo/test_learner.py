@@ -1,0 +1,185 @@
+"""``train.ppo.learner``: rollouts, advantages, row sampling, and the update."""
+
+from __future__ import annotations
+
+import dataclasses
+
+import numpy as np
+import pytest
+import torch
+from torch.nn import functional as F
+
+from games import get_game
+from train.ppo.config import PPOConfig
+from train.ppo.learner import Learner, Rollout, advantages, forward, keep_chances
+
+from tests.ppo.conftest import tiny_ppo
+
+CPU = torch.device("cpu")
+
+
+def test_advantages_are_gae_over_all_decisions():
+    """Against the definition: a lambda-weighted mix of the n-step returns."""
+    rng, lam = np.random.default_rng(0), 0.9
+    steps, envs = 12, 5
+    values = rng.normal(size=(steps + 1, envs, 3))
+    terminal, done = rng.normal(size=(steps, envs, 3)), rng.random((steps, envs)) < 0.2
+    got = advantages(torch.from_numpy(values), torch.from_numpy(terminal), torch.from_numpy(done), lam).numpy()
+    for n in range(envs):
+        for t in range(steps):
+            # Returns after 1, 2, ... decisions, to the game's or the rollout's end.
+            returns = []
+            for k in range(t, steps):
+                returns.append(terminal[k, n] if done[k, n] else values[k + 1, n])
+                if done[k, n]:
+                    break
+            weights = [(1 - lam) * lam ** j for j in range(len(returns) - 1)] + [lam ** (len(returns) - 1)]
+            want = sum(w * r for w, r in zip(weights, returns)) - values[t, n]
+            np.testing.assert_allclose(got[t, n], want, atol=1e-12)
+
+
+def test_keep_chances_follow_the_sizes_and_average_the_fraction():
+    sizes = torch.from_numpy(np.random.default_rng(1).lognormal(-4, 3, 20000)).float()
+    chances = keep_chances(sizes, 0.33, 0.2)
+    assert float(chances.mean()) == pytest.approx(0.33, abs=1e-3)
+    assert float(chances.min()) == pytest.approx(0.2) and float(chances.max()) == 1
+    order = sizes.argsort()
+    assert (chances[order].diff() >= 0).all()
+    between = (chances > 0.21) & (chances < 0.99)
+    ratio = chances[between] / sizes[between]
+    assert float(ratio.max() / ratio.min()) == pytest.approx(1, abs=1e-4)
+    assert (keep_chances(sizes, 1.0, 0.2) == 1).all()
+    # Nothing to tell the rows apart: the floor.
+    assert keep_chances(torch.zeros(10), 0.33, 0.2).tolist() == pytest.approx([0.2] * 10)
+
+
+def test_a_rollout_records_what_the_policy_saw_and_did(config):
+    """Two rollouts: the second goes on from the states the first stopped at."""
+    ppo = tiny_ppo(num_envs=8, rollout_steps=40)
+    torch.manual_seed(0)
+    learner = Learner(config, ppo, CPU)
+    rollout = Rollout(config, ppo, CPU, seed=0)
+    try:
+        last = None
+        for _ in range(2):
+            rollout.collect(learner.model)
+            if last is not None:
+                assert torch.equal(rollout.inputs[0], last)
+            last = rollout.inputs[-1].clone()
+            legal, actions = rollout.legal[:-1].flatten(0, 1), rollout.actions.flatten()
+            assert legal.gather(1, actions[:, None]).all()
+            logits, values = forward(learner.model, rollout.inputs[:-1].flatten(0, 1), legal, None)
+            logits.requires_grad_()
+            log_probs = F.log_softmax(logits, -1).gather(1, actions[:, None]).squeeze(1)
+            torch.testing.assert_close(rollout.log_probs.flatten(), log_probs.detach(), atol=1e-4, rtol=1e-4)
+            torch.testing.assert_close(rollout.values[:-1].flatten(0, 1), values, atol=1e-4, rtol=1e-4)
+            # The policy loss's gradient on the logits, for an advantage of 1.
+            gradient, = torch.autograd.grad(log_probs.sum(), logits)
+            torch.testing.assert_close(rollout.gradients.flatten(), gradient.norm(dim=1), atol=1e-3, rtol=1e-3)
+            np.testing.assert_array_less(-1, rollout.actors.numpy())
+            assert (rollout.actors < rollout.num_players).all()
+    finally:
+        rollout.close()
+
+
+def _fake_rollout(rollout_steps: int, learner: Learner, seed: int = 0) -> tuple[Rollout, int]:
+    """A rollout of the opening's first decision over and over, in which one move
+    (returned) always wins and one other always loses."""
+    torch.manual_seed(seed)
+    ppo, model = learner.ppo, learner.model
+    steps, envs, players = rollout_steps, ppo.num_envs, learner.config.effective_max_players
+    rollout = object.__new__(Rollout)
+    game = get_game(learner.config)
+    state = game.new_game(3, players, 0)
+    ids = np.zeros(game.policy.max_action_size, np.uint16)
+    good, bad = game.policy.offsets[game.decision_phase(state)] + ids[:game.enumerate_policy_actions(state, ids)][:2].astype(int)
+    assert game.input_size is not None and game.fill_inputs is not None
+    inputs = np.zeros(game.input_size(players, layout_version=3), np.float32)
+    game.fill_inputs(state, inputs, players, layout_version=3)
+    rollout.steps = steps
+    rollout.inputs = torch.from_numpy(inputs).half().expand(steps + 1, envs, -1).clone()
+    rollout.legal = torch.zeros(steps + 1, envs, game.policy.unified_dim, dtype=torch.bool)
+    rollout.legal[..., [good, bad]] = True
+    with torch.no_grad():
+        logits, values = forward(model, rollout.inputs.flatten(0, 1), rollout.legal.flatten(0, 1), None)
+    rollout.values = values.view(steps + 1, envs, players)
+    log_probs = F.log_softmax(logits, -1).view(steps + 1, envs, -1)[:-1]
+    lost = torch.randint(0, 2, (steps, envs))
+    rollout.actions = torch.where(lost == 1, bad, good)
+    rollout.log_probs = log_probs.gather(2, rollout.actions[..., None]).squeeze(2)
+    rollout.gradients = torch.ones(steps, envs)
+    rollout.actors = torch.zeros(steps, envs, dtype=torch.long)
+    rollout.num_players = torch.full((steps, envs), 3)
+    rollout.done = torch.ones(steps, envs, dtype=torch.bool)
+    rollout.terminal = torch.zeros(steps, envs, players)
+    rollout.terminal[..., 0] = 1.0 - 2.0 * lost
+    return rollout, int(good)
+
+
+@pytest.mark.parametrize("keep", [1.0, 0.5])
+def test_updates_learn_the_better_move_and_the_values(config, keep):
+    ppo = tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64, keep_fraction=keep, target_kl=0.1)
+    torch.manual_seed(0)
+    learner = Learner(dataclasses.replace(config, learning_rate=0.003), ppo, CPU)
+    chances = []
+
+    @torch.no_grad()
+    def chance(model: torch.nn.Module, rollout: Rollout, slot: int) -> float:
+        logits, _ = forward(model, rollout.inputs[0, :1], rollout.legal[0, :1], None)
+        return float(logits.softmax(-1)[0, slot])
+
+    rollout, good = _fake_rollout(8, learner)
+    for i in range(12):
+        rollout, good = _fake_rollout(8, learner, seed=i)
+        metrics = learner.update(rollout)
+        learner.iteration += 1
+        assert metrics["ppo/trained_share"] == pytest.approx(keep, abs=0.15) and metrics["ppo/skipped_steps"] == 0
+        chances.append(chance(learner.model, rollout, good))
+    assert chances[-1] > 0.75 > 0.65 > chances[0]
+    # The average trails the trained weights, and moves toward them.
+    assert 0.55 < chance(learner.average, rollout, good) < chances[-1]
+
+
+def test_an_overflowed_gradient_changes_no_weights(config):
+    learner = Learner(config, tiny_ppo(), CPU)
+    before = [p.detach().clone() for p in learner.model.parameters()]
+    first = next(p for p in learner.model.parameters())
+    norm = learner._step((first * float("inf")).sum())
+    assert not norm.isfinite()
+    assert all(torch.equal(a, b) for a, b in zip(before, learner.model.parameters()))
+
+
+def test_the_learning_rate_follows_the_kl(config):
+    learner = Learner(config, tiny_ppo(target_kl=0.02, lr_scale_range=(0.5, 1.2), warmup_iterations=4), CPU)
+    assert learner.learning_rate == pytest.approx(config.learning_rate / 4)
+    learner.iteration = 10
+    scales = []
+    for kl in (0.02, 0.001, 0.001, 0.05, 0.05, 0.05, 0.05):
+        learner._adapt_learning_rate(kl)
+        scales.append(learner.lr_scale)
+    assert scales == pytest.approx([1, 1.1, 1.2, 1.2 / 1.3, 1.2 / 1.69, 1.2 / 2.197, 0.5])
+    assert learner.learning_rate == pytest.approx(config.learning_rate / 2)
+
+
+def test_config_checks():
+    for changes, message in (
+        (dict(num_envs=7), "even"), (dict(keep_floor=0.5), "keep_floor"), (dict(amp_dtype="float8"), "amp_dtype"),
+        (dict(minibatch_size=60_000), "half the rows"), (dict(eval_positions=["q9"]), "q9"),
+        (dict(lr_scale_range=[2, 3]), "hold 1"), (dict(typo=1), "typo"), (dict(rollout_steps=2.5), "rollout_steps"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            PPOConfig.from_dict(changes)
+
+
+@pytest.mark.gpu
+def test_an_iteration_on_the_gpu(config):
+    ppo = tiny_ppo(num_envs=64, rollout_steps=16, minibatch_size=128, amp_dtype="float16")
+    device = torch.device("cuda")
+    learner = Learner(config, ppo, device)
+    rollout = Rollout(config, ppo, device, seed=0)
+    try:
+        metrics = [learner.iterate(rollout) for _ in range(3)][-1]
+    finally:
+        rollout.close()
+    assert all(np.isfinite(v) for v in metrics.values())
+    assert all(p.isfinite().all() for p in learner.model.parameters())

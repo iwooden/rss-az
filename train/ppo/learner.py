@@ -1,0 +1,341 @@
+"""PPO: rollouts by the current policy, advantages, and the update.
+
+Every seat of every game plays the network's own move probabilities. An
+iteration has each game make ``rollout_steps`` decisions, then trains on them
+once and throws them away.
+"""
+
+from __future__ import annotations
+
+import copy
+import time
+from typing import Any
+
+import numpy as np
+import torch
+from torch.nn import functional as F
+
+import g1889.constants as K
+from games import Game
+from games.g1889_starts import load_start_positions
+from nn import create_model
+from train.config import TrainingConfig
+from train.optimizers import make_optimizers
+from train.ppo.config import PPOConfig
+from train.ppo.vec_env import ROOT, STAT_NAMES, VecEnv
+
+# A rare move's probability moves by large factors without mattering, so the KL
+# that sets the learning rate leaves out moves likelier than this to be noise.
+_KL_MIN_LOG_PROB = -6.0
+# Stats of finished games, logged for those from the opening.
+_GAME_STATS = tuple(name for name in STAT_NAMES if name not in ("from_opening", "num_players"))
+
+
+def forward(
+    model: torch.nn.Module, inputs: torch.Tensor, legal: torch.Tensor, amp_dtype: torch.dtype | None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """fp32 logits (illegal slots at about -1e9) and every player's value."""
+    with torch.autocast(inputs.device.type, amp_dtype, enabled=amp_dtype is not None):
+        logits, values = model(inputs if amp_dtype is not None else inputs.float(), legal)
+    return logits.float(), values.float()
+
+
+def amp_dtype(ppo: PPOConfig, device: torch.device) -> torch.dtype | None:
+    return getattr(torch, ppo.amp_dtype) if ppo.amp_dtype and device.type == "cuda" else None
+
+
+def withhold_slot(game: Game) -> int:
+    """The unified slot of DIVIDEND's withhold."""
+    return game.policy.offsets[int(K.DPHASE_DIVIDEND)] + int(K.DIVIDEND_WITHHOLD)
+
+
+def advantages(
+    values: torch.Tensor, terminal: torch.Tensor, done: torch.Tensor, gae_lambda: float,
+) -> torch.Tensor:
+    """GAE for every player at every decision, undiscounted, over all players' decisions.
+
+    ``values`` is (T + 1, N, P), the last row for the states the rollout stops
+    at. ``done[t, n]`` marks a decision that ended its game, whose outcome is
+    ``terminal[t, n]``. Added to ``values[:T]`` it is the critic's target.
+    """
+    out = torch.zeros_like(terminal)
+    last = torch.zeros_like(values[0])
+    for t in reversed(range(len(terminal))):
+        over = done[t][:, None]
+        following = torch.where(over, terminal[t], values[t + 1])
+        last = following - values[t] + gae_lambda * last.masked_fill(over, 0.0)
+        out[t] = last
+    return out
+
+
+def keep_chances(sizes: torch.Tensor, fraction: float, floor: float) -> torch.Tensor:
+    """The chance to train on each row: ``clip(c * size, floor, 1)``, with ``c``
+    set so that they average ``fraction``.
+
+    With each kept row weighted by 1 / chance, the expected gradient is that of
+    all rows, and chances in proportion to a row's gradient make its noise the
+    least for this many rows. The floor bounds the weights, and keeps rows that
+    matter only to the critic.
+    """
+    if fraction >= 1:
+        return torch.ones_like(sizes)
+    low, high = -30.0, 30.0  # log c
+    for _ in range(50):
+        middle = (low + high) / 2
+        if (sizes * np.exp(middle)).clamp(floor, 1.0).mean() < fraction:
+            low = middle
+        else:
+            high = middle
+    return (sizes * np.exp(high)).clamp(floor, 1.0)
+
+
+class Rollout:
+    """The games in progress and the last iteration's decisions, on the device."""
+
+    def __init__(self, config: TrainingConfig, ppo: PPOConfig, device: torch.device, seed: int | str) -> None:
+        self.env = env = VecEnv(
+            config, num_envs=ppo.num_envs, num_workers=config.num_workers, seed=seed,
+            opening_weight=ppo.opening_weight,
+            starts=[(load_start_positions(ROOT / path, config.effective_max_players).rows, weight)
+                    for path, weight in ppo.starts],
+            player_count_weights=ppo.player_count_weights or None,
+        )
+        steps, envs, players = ppo.rollout_steps, ppo.num_envs, env.max_players
+        self.steps, self.device, self.amp_dtype = steps, device, amp_dtype(ppo, device)
+
+        def zeros(*shape: int, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+            return torch.zeros(*shape, dtype=dtype, device=device)
+
+        # One row more than the steps: the states the rollout stops at.
+        self.inputs = zeros(steps + 1, envs, env.input_size, dtype=torch.float16)
+        self.legal = zeros(steps + 1, envs, env.legal.shape[1], dtype=torch.bool)
+        self.values = zeros(steps + 1, envs, players)
+        self.actions = zeros(steps, envs, dtype=torch.long)
+        self.log_probs = zeros(steps, envs)
+        # Length of the policy loss's gradient on the logits, for an advantage of 1.
+        self.gradients = zeros(steps, envs)
+        self.actors = zeros(steps, envs, dtype=torch.long)
+        self.num_players = zeros(steps, envs, dtype=torch.long)
+        self.done = zeros(steps, envs, dtype=torch.bool)
+        self.terminal = zeros(steps, envs, players)
+        self.withhold_slot = withhold_slot(env.game)
+
+    def collect(self, model: torch.nn.Module) -> tuple[np.ndarray, dict[str, float]]:
+        """Have ``model`` make ``steps`` decisions in every game. Returns the
+        finished games' stats (rows of ``STAT_NAMES``), and metrics."""
+        env, finished = self.env, [np.zeros((0, len(STAT_NAMES)), np.float32)]
+        withheld, dividends = torch.zeros((), device=self.device), 0
+        model.eval()
+        with torch.no_grad():
+            for t in range(self.steps + 1):
+                for g in range(env.groups):
+                    # At t = 0 the group still shows the states the last rollout
+                    # stopped at, and what led to them is already recorded.
+                    env.wait(g)
+                    s = env.slice(g)
+                    if t > 0:
+                        self._put(self.done[t - 1, s], env.done[s])
+                        self._put(self.terminal[t - 1, s], env.terminal_values[s])
+                        finished.append(env.stats[s][env.done[s].astype(bool)])
+                    self._put(self.inputs[t, s], env.inputs[s])
+                    self._put(self.legal[t, s], env.legal[s])
+                    logits, self.values[t, s] = forward(model, self.inputs[t, s], self.legal[t, s], self.amp_dtype)
+                    if t == self.steps:
+                        continue
+                    self._put(self.actors[t, s], env.actor[s])
+                    self._put(self.num_players[t, s], env.num_players[s])
+                    log_probs = F.log_softmax(logits, -1)
+                    probs = log_probs.exp()
+                    action = torch.multinomial(probs, 1)
+                    env.actions[s] = action.squeeze(1).cpu().numpy()
+                    dividend = env.phase[s] == int(K.DPHASE_DIVIDEND)
+                    dividends += int(dividend.sum())
+                    withheld += (probs[:, self.withhold_slot] * torch.from_numpy(dividend).to(self.device)).sum()
+                    env.send(g)
+                    self.actions[t, s] = action.squeeze(1)
+                    self.log_probs[t, s] = log_probs.gather(1, action).squeeze(1)
+                    chosen = probs.gather(1, action).squeeze(1)
+                    others = (probs.square().sum(1) - chosen.square()).clamp_min(0)
+                    self.gradients[t, s] = (others + (1 - chosen).square()).sqrt()
+        return np.concatenate(finished), {"withhold_probability": float(withheld) / max(dividends, 1)}
+
+    @staticmethod
+    def _put(target: torch.Tensor, source: np.ndarray) -> None:
+        target.copy_(torch.from_numpy(source))
+
+    def close(self) -> None:
+        self.env.close()
+
+
+class Learner:
+    """The network, its average, the optimizers, and the PPO update.
+
+    ``model`` is trained and plays the games. ``average``, a moving average of
+    its weights, is what evaluation, checkpoints, and play use.
+    """
+
+    def __init__(self, config: TrainingConfig, ppo: PPOConfig, device: torch.device) -> None:
+        self.config, self.ppo, self.device = config, ppo, device
+        self.model = create_model(config).to(device)
+        self.average = copy.deepcopy(self.model).eval().requires_grad_(False)
+        self.optimizers = [o for o in make_optimizers(self.model, config) if o is not None]
+        self.amp_dtype = amp_dtype(ppo, device)
+        self.scaler = torch.amp.GradScaler(  # type: ignore[attr-defined]
+            device.type, init_scale=1024.0, enabled=self.amp_dtype == torch.float16)
+        self.iteration = 0  # finished
+        self.games = 0
+        self.decisions = 0
+        self.lr_scale = 1.0
+
+    @property
+    def learning_rate(self) -> float:
+        warmup = min(1.0, (self.iteration + 1) / max(self.ppo.warmup_iterations, 1))
+        return self.config.learning_rate * warmup * self.lr_scale
+
+    def iterate(self, rollout: Rollout) -> dict[str, float]:
+        """One iteration: play, then train on it. Returns its metrics by TensorBoard tag."""
+        start = time.perf_counter()
+        finished, played = rollout.collect(self.model)
+        collected = time.perf_counter()
+        metrics = self.update(rollout)
+        self.iteration += 1
+        self.games += len(finished)
+        self.decisions += rollout.done.numel()
+        metrics |= {f"games/{name}": value for name, value in played.items()}
+        metrics |= {
+            "progress/games": self.games,
+            "progress/decisions": self.decisions,
+            "time/collect_seconds": collected - start,
+            "time/train_seconds": time.perf_counter() - collected,
+        }
+        opening = finished[finished[:, STAT_NAMES.index("from_opening")] == 1]
+        if len(opening):
+            means: dict[str, float] = dict(zip(STAT_NAMES, opening.mean(0).tolist()))
+            metrics |= {f"games/{name}": means[name] for name in _GAME_STATS}
+        return metrics
+
+    def update(self, rollout: Rollout) -> dict[str, float]:
+        """One pass over (a share of) the rollout's decisions, in minibatches."""
+        config, ppo, device = self.config, self.ppo, self.device
+        steps, size = rollout.steps, ppo.minibatch_size
+        gae = advantages(rollout.values, rollout.terminal, rollout.done, ppo.gae_lambda)
+        old_values = rollout.values[:steps].flatten(0, 1)
+        inputs, legal = rollout.inputs[:steps].flatten(0, 1), rollout.legal[:steps].flatten(0, 1)
+        targets, actions = gae.flatten(0, 1) + old_values, rollout.actions.flatten()
+        old_log_probs = rollout.log_probs.flatten()
+        # The policy trains on the actor's own advantage, where there was a choice.
+        choice = legal.sum(1) > 1
+        advantage = gae.flatten(0, 1).gather(1, rollout.actors.flatten()[:, None]).squeeze(1)
+        advantage = (advantage - advantage[choice].mean()) / (advantage[choice].std() + 1e-8)
+        # The critic trains on every player in the game.
+        seated = (torch.arange(targets.shape[1], device=device) < rollout.num_players.flatten()[:, None]).float()
+        errors = ((targets - old_values).square() * seated).sum()
+        explained = 1 - errors / (targets.square() * seated).sum()
+
+        chances = keep_chances(
+            advantage.abs() * rollout.gradients.flatten() * choice, ppo.keep_fraction, ppo.keep_floor)
+        rows = torch.randperm(len(actions), device=device)
+        rows = rows[torch.rand(len(rows), device=device) < chances[rows]]
+        minibatches = rows[:len(rows) // size * size].view(-1, size)
+        assert len(minibatches), "an iteration keeps less than a minibatch"
+
+        for optimizer in self.optimizers:
+            for group in optimizer.param_groups:
+                group["lr"] = self.learning_rate
+        self.model.train()
+        history = []
+        for i in minibatches:
+            logits, values = forward(self.model, inputs[i], legal[i], self.amp_dtype)
+            weight = 1 / chances[i]
+            log_probs = F.log_softmax(logits, -1)
+            log_ratio = log_probs.gather(1, actions[i][:, None]).squeeze(1) - old_log_probs[i]
+            ratio = log_ratio.exp()
+            decided = choice[i] * weight
+            decided = decided / decided.sum()
+            clipped = ratio.clamp(1 - ppo.clip, 1 + ppo.clip)
+            policy_loss = -(torch.min(ratio * advantage[i], clipped * advantage[i]) * decided).sum()
+            entropy = -((log_probs.exp() * log_probs.clamp_min(-50)).sum(1) * decided).sum()
+            valued = seated[i] * weight[:, None]
+            value_loss = ((values - targets[i]).square() * valued).sum() / valued.sum()
+            loss = policy_loss - ppo.entropy_weight * entropy + config.value_loss_weight * value_loss
+            norm = self._step(loss)
+            with torch.no_grad():
+                likely = old_log_probs[i] > _KL_MIN_LOG_PROB
+                kl = ((ratio - 1 - log_ratio) * decided * likely).sum()
+                history.append(torch.stack([policy_loss, value_loss, entropy, kl, norm]))
+        steps_taken = torch.stack(history)
+        skipped = int((~steps_taken[:, 4].isfinite()).sum())
+        # How far the policy got: the KL over the pass's last quarter.
+        final_kl = float(steps_taken[-max(1, len(steps_taken) // 4):, 3].nanmean())
+        steps_taken[~steps_taken.isfinite()] = float("nan")
+        policy_loss, value_loss, entropy, _, norm = steps_taken.nanmean(0).tolist()
+        metrics = {
+            "ppo/policy_loss": policy_loss,
+            "ppo/value_loss": value_loss,
+            "ppo/explained_variance": float(explained),
+            "ppo/entropy": entropy,
+            "ppo/kl": final_kl,
+            "ppo/grad_norm": norm,
+            "ppo/learning_rate": self.learning_rate,
+            "ppo/skipped_steps": skipped,
+            "ppo/trained_share": minibatches.numel() / len(actions),
+        }
+        self._adapt_learning_rate(final_kl)
+        self._update_average()
+        return metrics
+
+    def _step(self, loss: torch.Tensor) -> torch.Tensor:
+        """An optimizer step, or none if a gradient overflowed. Returns the gradient's norm."""
+        for optimizer in self.optimizers:
+            optimizer.zero_grad(set_to_none=True)
+        self.scaler.scale(loss).backward()
+        for optimizer in self.optimizers:
+            self.scaler.unscale_(optimizer)
+        limit = self.config.grad_clip or float("inf")
+        norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), limit)
+        # The scaler would skip only the optimizer whose own gradients overflowed.
+        if norm.isfinite():
+            for optimizer in self.optimizers:
+                self.scaler.step(optimizer)
+        self.scaler.update()
+        return norm
+
+    def _adapt_learning_rate(self, kl: float) -> None:
+        low, high = self.ppo.lr_scale_range
+        if kl < self.ppo.target_kl / 1.5:
+            self.lr_scale = min(high, self.lr_scale * 1.1)
+        elif kl > self.ppo.target_kl * 1.5:
+            self.lr_scale = max(low, self.lr_scale / 1.3)
+
+    def _update_average(self) -> None:
+        # Early on, a shorter average forgets the untrained weights.
+        decay = min(self.ppo.ema_decay, (self.iteration + 1) / (self.iteration + 10))
+        with torch.no_grad():
+            for average, weight in zip(self.average.parameters(), self.model.parameters(), strict=True):
+                average.lerp_(weight, 1 - decay)
+
+    def start_from(self, weights: dict[str, Any]) -> None:
+        """Begin training at ``weights`` instead of random ones."""
+        self.model.load_state_dict(weights)
+        self.average.load_state_dict(weights)
+
+    def state_dict(self) -> dict[str, Any]:
+        """What a resume needs besides ``average``, a checkpoint's model."""
+        return {
+            "model": self.model.state_dict(),
+            "optimizers": [optimizer.state_dict() for optimizer in self.optimizers],
+            "scaler": self.scaler.state_dict(),
+            "iteration": self.iteration,
+            "games": self.games,
+            "decisions": self.decisions,
+            "lr_scale": self.lr_scale,
+        }
+
+    def load_state_dict(self, average: dict[str, Any], state: dict[str, Any]) -> None:
+        self.average.load_state_dict(average)
+        self.model.load_state_dict(state["model"])
+        for optimizer, saved in zip(self.optimizers, state["optimizers"], strict=True):
+            optimizer.load_state_dict(saved)
+        self.scaler.load_state_dict(state["scaler"])
+        self.iteration, self.games = state["iteration"], state["games"]
+        self.decisions, self.lr_scale = state["decisions"], state["lr_scale"]
