@@ -1,0 +1,258 @@
+# Shikoku 1889 v3 Design: train by policy gradient, not by search
+
+Status: draft, dated 2026-12-21; experiments continue, and nothing in Section 3 is decided. Nothing here is built in the repo; the experiments ran from
+`scratchpad/v3_experiments/` (gitignored) on the local 9070 XT.
+
+**Measured** marks a result from those experiments, **Inferred** a reading of them, and **Pending** a run still going. Match results are 2v2 at 4 players on the raw policy unless noted: the mean terminal
+value of side A's seats, from -1 to +1, where 0 is even and ± is one standard error.
+
+## 1. Summary
+
+1. **Replace AlphaZero self-play with PPO self-play.** Search was not improving v2's policy, so training on it had little
+   to teach (2.1). PPO on one local GPU passed v2@57 within minutes and kept improving (2.2).
+2. **Use a network about a third of v2's size:** d_model 192, 8 layers, 4.4M parameters (2.3).
+3. **Train the critic on fresh on-policy games with GAE targets.** v2's value head memorized the games it had seen (2.4).
+   Start half the games from varied positions, which helps a little on human-like ones (2.8).
+4. **Take four cheap input groups; leave the hex rows out** (2.5).
+5. **Shorten the game's decision list** by about 15% with changes shown to lose nothing, or almost nothing (2.6).
+6. **Judge runs by cross-play between checkpoints,** not by a score against v2, which saturates (2.2).
+
+## 2. Evidence
+
+### 2.1 Why v0-v2 stalled: search stopped improving the policy
+
+**Measured:** v2@57 with search against v2@57 without it.
+
+| Simulations | From | Games | Value for the searching side |
+|---|---|---|---|
+| 800 (v2 trained at 800 to about 930) | the opening | 96 | -0.008 ± 0.035 |
+| 64 (its first 8 visits go to 8 different moves, which can hurt small searches) | the opening | 96 | +0.069 ± 0.031 |
+| 200 | human games, 2nd quarter | 192 | +0.011 ± 0.016 |
+| 200 | human games, 3rd quarter | 192 | -0.001 ± 0.014 |
+| 200 | human games, last quarter | 192 | -0.001 ± 0.007 |
+
+- Both full-game rows pooled: +0.035 ± 0.023. A small gain is not excluded, a large one is.
+- The match tool was checked: whole games match a plain `run_search` loop, and with uniform priors, v2's value head and 64
+  simulations beat random play by +0.225 ± 0.050.
+- The search targets are not worthless: a small model distilled from the replay buffer beats v2@57 by +0.130 ± 0.018. That
+  could be averaging over epochs rather than search; it was not separated.
+- **Search does help RSS.** The same test on RSS epoch 240 (`v3-09-20-26`), 200 simulations against its own raw policy, 96 games:
+  +0.145 ± 0.027 with the hidden deck redrawn for each search, +0.092 ± 0.038 with the true deck, which RSS search can see. Playing the
+  raw policy at half the temperature gives +0.028 ± 0.026, so little of it is sharper play. This is one RSS checkpoint.
+- **Inferred:** a game has about 500 decisions, so one decision moves the expected result by far less than the value
+  head's error, and a search cannot rank the moves. A policy gradient averages the same signal over thousands of games.
+
+### 2.2 PPO
+
+Self-play PPO: every seat plays the current policy; the critic predicts every player's terminal value; advantages are GAE
+(λ 0.98) over all decisions; an average of the weights is what gets evaluated. 2,048 parallel games, 64 steps an iteration.
+
+**Measured, run `p1`:** started from the distilled model (7 minutes of training on v2's buffer), then 40 minutes of PPO,
+16,132 games. For scale, v2 took about 44 minutes an epoch, some 42 hours to epoch 57 (from checkpoint times).
+
+| Checkpoint | Minutes | Games | v v2@57 | Top score |
+|---|---|---|---|---|
+| distilled start | 0 | 0 | +0.130 ± 0.018 | 62% |
+| iteration 10 | 6 | 2,033 | +0.318 ± 0.015 | 84% |
+| iteration 30 | 18 | 6,889 | +0.397 ± 0.011 | 90% |
+| iteration 60 | 35 | 14,303 | +0.371 ± 0.016 | 86% |
+
+- **The score against v2 saturates; strength does not.** The final checkpoint beats iteration 50 by +0.112 ± 0.020 and
+  iteration 30 by +0.205 ± 0.017.
+- **It holds with search.** Iteration 20 against v2, both at 64 simulations: +0.283 ± 0.026. Iteration 30 with no search
+  against v2 at 200 simulations: +0.396 ± 0.021, top score 91%.
+- **It is not only a counter to v2:** iteration 10 beats v0@58 by +0.274 ± 0.029.
+- **It does not need v2's games.** `p1` started from a model distilled from them; run `s2` started from random weights (45 minutes,
+  38,863 games, varied starts and some past opponents, higher learning rate). Its games never include v2, which only appears in evaluation.
+
+  | `s2` at | Minutes | Games | v v2@57, opening |
+  |---|---|---|---|
+  | iteration 30 | 10 | 4,483 | -0.566 ± 0.003 |
+  | iteration 45 | 15 | 9,371 | -0.254 ± 0.016 |
+  | iteration 75 | 26 | 19,918 | -0.019 ± 0.021 |
+  | the end (384 games) | 45 | 38,863 | +0.104 ± 0.016 |
+
+  From human positions it scores +0.083 ± 0.016 (first quarter) and -0.002 ± 0.017 (second) against v2. The end beats iteration 90 by
+  +0.198 ± 0.011, so it was still improving fast. For scale, v2@20 scores about -0.36 against v2@57. The speed comes mostly from cheaper
+  games: v2 had played about 28,500 by epoch 57, at 800 or more evaluations a decision instead of one.
+- **A distilled start still saves time:** `s2` loses to `p1`'s and `l1`'s final checkpoints by -0.229 and -0.247 (± 0.014).
+- **It holds in other settings,** iteration 50 against v2, 240 games each (even share of top scores in brackets):
+
+  | Setting | Value | Top score |
+  |---|---|---|
+  | 3 players, one seat against two | +0.543 ± 0.023 | 74% (33%) |
+  | 5 players, two against three | +0.243 ± 0.020 | 68% (40%) |
+  | 4 players, one against three | +0.446 ± 0.027 | 56% (25%) |
+  | 4 players, under v2's own engine flags | +0.394 ± 0.014 | 88% (50%) |
+  | 4 players, near-greedy (temperature 0.1) | +0.468 ± 0.011 | 95% (50%) |
+
+### 2.3 Size
+
+**Measured** on the local GPU in fp16, training step only, while sharing the GPU, so trust the ratios more than the rates:
+
+| Network | Parameters | Rows a second |
+|---|---|---|
+| d256, 15 layers (v2) | 13.7M | 4,100 |
+| d192, 8 layers | 4.4M | 6,600 |
+| d128, 6 layers | 1.6M | 10,700 |
+
+The d192 network, trained for 7 minutes on v2's own search targets, beats v2@57 by +0.130 ± 0.018. So v2 was not short of
+capacity. Whether a larger network does better *under PPO* was not tested.
+
+### 2.4 The value head
+
+**Measured** on self-play games from v2's buffer, 655 of them held out from the small models below (value error, lower is better):
+
+- **v2's value head memorized its games.** At the start of the first stock round its predictions correlate 0.46 with the
+  outcome for games in its buffer and 0.11 for new ones. On the 281 games v2 never trained on, its error
+  there is 0.38, worse than predicting zero (0.34).
+- **The number of games matters most.** A 1.6M-parameter model trained on 500, 2,000 and 4,045 games reaches 0.166, 0.125 and 0.117.
+  Thousands of rows from one game share one outcome, so more rows from the same games add little.
+- **Value-head structure matters little.** Best error after 800 steps, seed 0: v2's head 0.117; value built from holdings
+  0.115; an added net-worth target 0.121; dropout 0.117. A value head cut off from the trunk's gradient is much worse (0.177).
+- **Bootstrapped targets help a little:** TD(λ) at 0.995 gives 0.115, mostly by slowing the memorizing.
+- **On human games** (87 games, 49,238 positions) v2's error is 0.282, worse than a net-worth formula (0.256). The distilled
+  model scores 0.237, `p1`'s final checkpoint 0.246, and `l1`'s 0.231. The distilled model and `l1` are clearly
+  better than the formula (-0.018 and -0.024, both 95% intervals below zero); `p1`'s final is not. `l1` started games from these
+  87 games' positions, though it never saw their results.
+
+On-policy PPO sees each game once and then discards it, which removes the cause instead of treating it.
+
+### 2.5 Inputs
+
+A prototype layout 4 (worktree `rss-az-cython2_v3exp`, tested against recomputed values) adds five groups. **Measured** offline:
+d128, 6 layers, 1,000 steps, two seeds, error against v2's search targets on held-out games.
+
+| Added to layout 3 | TRACK | TOKEN | TILE | All decisions | Value |
+|---|---|---|---|---|---|
+| Four cheap groups (own/opponent split, rivals' route gains, train finance, log scales) | -10.0% | -9.4% | -3.3% | -1.0% | +0.2% |
+| The same plus 27 plain-hex rows | -12.3% | -12.0% | -5.3% | -0.3% | +1.4% |
+
+- Both seeds agree on TRACK, TOKEN and TILE. The four groups were not separated from each other.
+- **Take the four cheap groups. Leave the hex rows out:** they add about 60% to the forward cost (on CPU) for 2 to 3 more points.
+- The targets come from a search that never saw these inputs, so this understates or misstates their worth in play. **The groups
+  were not tested in PPO.**
+
+### 2.6 Action space
+
+**Measured** on 655 self-play and 87 human games. v2 plays about 577 decisions a game.
+
+| Change | Plies saved a game | What is lost |
+|---|---|---|
+| A stock buy ends the turn; add "buy c, then sell c" slots | 77 (13.4%) | 0.15% of turns differ, only in the "bank broken" flag |
+| AUCTION opens at the minimum bid; drop the 16-point bid grid | 6 (1.0%) | jump bids, 0.9% of human bids |
+| A corp buys a private at the maximum price | 5 (0.9%) | 4% of human prices |
+
+Shorter games mean more games per hour and less noise between a decision and its result. Not tested in training.
+
+### 2.7 The economy
+
+v2 pars nearly everything at ¥65, almost never withholds, and rarely reaches the 6s (1.5% of self-play games against 92% of human
+games). v0 and v1 drifted the same way ([`v2-design.md`](v2-design.md), 2.1).
+The question is whether that is a trap that better training escapes, or what good self-play prefers.
+
+- **High pars lose.** **Measured,** 384 games each, one side held to pars of ¥90 or more where legal: -0.181 ± 0.014 for a
+  model trained under that rule (`f1`), -0.163 and -0.173 (± 0.015) for models that were not.
+- **Forced into the human pattern, self-play leaves it.** `f1` was held to high pars for 14 minutes and bought 2.7 5s, 0.5 6s
+  and 0.07 Ds a game. Four minutes after the rule was lifted it was back at ¥65 pars and no 6s or Ds, and it was weaker than
+  `p1` at the same iteration.
+- **Human results do not contradict this.** Within 87 human games, a player's first par price is unrelated to the final
+  result (correlation +0.02, 95% interval -0.08 to +0.12). Withholding goes with *worse* results (-0.38), though poor
+  companies withhold more, so that is not a cause.
+- **But the runs that go furthest are moving toward later trains by themselves.** Per game, in self-play from the opening:
+
+  | Run | Point | 5s | 6s | Ds | Average par |
+  |---|---|---|---|---|---|
+  | `p1`, distilled start | 9 / 20 / 38 minutes | 1.13 / 0.70 / 2.30 | 0 / 0 / 0.04 | 0 / 0 / 0.04 | ¥66 / ¥65 / ¥71 |
+  | `l1`, distilled start | 12 / 32 minutes | 1.52 / 2.60 | 0 / 0.07 | 0 / 0 | ¥66 / ¥72 |
+  | `long1`, continuing `l1` | 11 minutes more | 2.66 | 0.08 | 0.02 | ¥73 |
+  | `s2`, random weights | 15 / 45 minutes | 1.19 / 0.70 | 0 / 0 | 0 / 0 | ¥66 / ¥65 |
+
+  `s2` is weaker than the others' final checkpoints and has not started. One reading, the user's, is that climbing the trains needs more
+  training and the distilled runs are further along; another is that they inherited it from v2's games. **Pending:** `s2c`, 90 more minutes of `s2`.
+- **Humans are still far off:** 92% of their games reach the 6s. Withholding stayed at zero in every run.
+
+**Inferred:** do not force or reward an economy in v3. Watch these numbers as a sign of strength, not as a target. If humans
+beat v3 by buying Ds, that is the evidence to act on.
+
+### 2.8 League and randomized starts
+
+**Measured, run `l1`:** as `p1`, but half the games start from varied positions (human games, random stock rounds, random
+mid-game economies) and in 30% of games half the seats are played by earlier snapshots. 32 minutes, 15,168 games. Matches
+use 384 games. The first column gives the scale: how far v2 itself came between epochs 20 and 57.
+
+| Start positions | v2@57 v v2@20 | `p1` v v2@57 | `l1` v v2@57 | `l1` v `p1` |
+|---|---|---|---|---|
+| The opening | +0.36 | +0.37 | +0.39 | +0.078 ± 0.015 |
+| Human games, 1st quarter | +0.256 ± 0.015 | +0.124 ± 0.016 | +0.188 ± 0.015 | |
+| Human games, 2nd quarter | +0.158 ± 0.016 | +0.030 ± 0.016 | +0.072 ± 0.016 | +0.072 ± 0.016 |
+
+- **PPO's lead is much smaller on human-like positions.** It is strongest in the positions its own play reaches. This is the
+  main reason not to judge v3 by games from the opening alone.
+- **Varied starts are what helps, and only a little.** `l2` has the varied starts without the past opponents. All at iteration 30,
+  384 games a cell:
+
+  | Start positions | `l2` v `p1` | `l2` v `l1` |
+  |---|---|---|
+  | The opening | -0.006 ± 0.016 | -0.014 ± 0.015 |
+  | Human games, 1st quarter | +0.016 ± 0.016 | -0.005 ± 0.016 |
+  | Human games, 2nd quarter | +0.051 ± 0.016 | +0.021 ± 0.016 |
+
+- **Past opponents show no benefit of their own.**
+- **Plain self-play stops improving on human positions.** From iteration 30 to its end, `p1`'s lead over v2 went from +0.156 to +0.124
+  (first quarter) and from +0.018 to +0.030 (second), while it beat its own iteration 30 by +0.205 from the opening. `l1` went from
+  +0.181 to +0.188 and from +0.046 to +0.072.
+
+## 3. What to build
+
+| # | Decision | Rests on | Confidence |
+|---|---|---|---|
+| D1 | Train by PPO self-play instead of search and a replay buffer | 2.1, 2.2 | high |
+| D2 | Network: v2's design at d192, 8 layers | 2.3 | high that it is enough for now; larger is untested |
+| D3 | Critic on GAE targets (λ 0.98) from fresh games; keep v2's value head | 2.4 | high on fresh games, medium on λ |
+| D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | medium: a small, measured gain on human positions, no cost from the opening |
+| D5 | No past opponents to begin with; add them if cycling shows up | 2.8 | medium |
+| D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only |
+| D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that little is lost, gain untested |
+| D8 | An exploration floor, at least on DIVIDEND | withholding fell to about 0% (2.7) | the problem is measured, the fix is not |
+| D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
+| D10 | No forced or rewarded economy, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
+
+**Order of work.** Each step ends with something that runs.
+
+1. **Port the trainer.** Move `vecenv.py` and the PPO loop out of `scratchpad/` into `train/`, with a config
+   (`train_configs/1889-v3.json`), TensorBoard logging, resume, and tests. Save checkpoints in `train/checkpoint.py`'s format, so
+   tournaments, live play and analysis load them unchanged. RSS and its v2 lock are not touched.
+2. **Inputs and actions together (D6, D7),** since each breaks checkpoints. Bring layout 4 over from the worktree without the hex rows
+   and TRACK's misleading slots 24-25. The engine keeps the full legal set for replay and live play.
+3. **A local run,** overnight on the 9070 XT, before paying for anything. It costs nothing, and these results came from runs of 20 to 45 minutes.
+4. **A cloud run** only if the local one passes Section 4.
+
+## 4. Go/no-go
+
+Play every candidate against a fixed panel, 384 games a cell, from the opening *and* from human positions in the first and second
+quarters. The panel: v2@57, `p1`'s last checkpoint and `l1`'s last checkpoint.
+
+- **Go** if the overnight run beats both PPO checkpoints from all three sets of starts, and still improves over its own last quarter.
+- **No-go** if it gains only from the opening. That means it is learning its own habits, and D4 needs work first.
+- **Before live play:** you read a few games, since every number here is a model playing other models.
+- Watch but do not gate on: the human benchmark (value error below 0.23; move agreement), pars, withholding, 5s, 6s and Ds.
+
+## 5. Not tested, and risks
+
+- **No human has played it.** The strength claims are model against model. Its lead over v2 is smallest from human positions.
+- **One run per setting.** PPO runs vary, and only `p1` and `l1` can be compared directly. Read differences below about 0.1 with care.
+- **D6 and D7 have not been trained with PPO.** They could help less than the offline numbers and ply counts suggest.
+- **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
+  dropped, like withholding, are effectively gone. This also weakens search on top of it.
+- **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
+- **Longer runs** may level off. The longest here is 45 minutes and was still improving. **Pending:** `long1`, 90 more minutes from
+  `l1`'s final checkpoint with varied starts and no past opponents, evaluated against that checkpoint.
+- **Precision.** All of this ran in fp16 on ROCm. The cloud's bf16 has about 10 times fp16's rounding error; PPO in bf16 is untested.
+
+## 6. Reproducing it
+
+Everything is in `scratchpad/v3_experiments/`: `NOTES.md` is the log. Training: `ppo/ppo.py` (`p1`), `ppo/ppo2.py` (`l1`, `s2`,
+`l2`), `ppo/ppo3.py` (`f1`); arguments are the first line of each `ppo/<run>/log.txt`. Matches: `ppo/match.py`, `ppo/cross.py`, `ppo/econ.py`,
+and `vecenv/smatch.py` with search. Offline: `offline/arms.py`, `audit/tr4.py`. Audit: `audit/REPORT.md`. Human games:
+`human/human_bench.py`. The folder is not in git, so copy what you want to keep before cleaning it.
