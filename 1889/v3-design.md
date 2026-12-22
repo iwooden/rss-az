@@ -18,8 +18,8 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 6. **Judge runs by cross-play between checkpoints,** not by a score against v2, which saturates (2.2).
 7. **Do not reward a D-train economy** (2.7), **but train against a separate network that plays one.** It makes the value head more accurate on
    human games; it has not won more matches from human positions yet (2.9).
-8. **Fix the company auction before any long run.** The training-only pass cap lets self-play collapse into a bidding war that ruins one player
-   (2.10).
+8. **Change the auction rule used in training.** The current pass cap lets self-play collapse into a bidding war that ruins one player; a small change
+   prevents it at no cost in strength (2.10).
 
 ## 2. Evidence
 
@@ -281,7 +281,9 @@ main policy prefers.
   | Phase 5 | 0.214 | 0.192 | -0.022 [-0.033, -0.012] | 0.261 | 0.245 |
   | Phases 6 and D | 0.073 | 0.069 | -0.004 [-0.008, 0.000] | 0.085 | 0.158 |
 
-  The first quarter does not change. This is one run of each. The intervals cover the choice of human games, not the luck of a run.
+  The first quarter does not change. The intervals cover the choice of human games, not the luck of a run.
+- **The gain is larger than the difference between runs.** Three runs without the D player (`c1`, `d7`, `g1`) score 0.219-0.224, averaged over
+  their checkpoints from iteration 60 on; `m2` scores 0.213, and is the best at each of those checkpoints. It is still one run with a D player.
 - `m2` was tested in play against the one D player it trained with. **Pending:** `x2`, a D player from another start and seed.
 
 ### 2.10 The company auction
@@ -306,12 +308,34 @@ main policy prefers.
   +0.179 from the opening but only from +0.063 to +0.092 from the start of SR1. **So matches from the opening mix strength with auction habits.** Judge
   runs from positions after the auction too.
 - **Cash after the auction decides model games, not human ones.** From the same 33 human auctions, `c1` and `m2` playing on give a player +0.41 more
-  value for each ¥100 of extra cash (95% interval 0.33 to 0.49); in the human games themselves it was -0.09 (-0.25 to +0.07). The cause is not known.
-  It is not that the models float companies alone: they float as many as humans in the first stock round (2.0-2.3 against 2.2), with about as many
-  owners each (1.6-2.5 against 2.1).
+  value for each ¥100 of extra cash (95% interval 0.33 to 0.49); in the human games themselves it was -0.09 (-0.25 to +0.07).
+- **Likely reason: in the models' 5-train economy an early company decides the game.** Average result of the players who preside over a floated company
+  after the first stock round, and of the others, from the same 33 auctions:
+
+  | Who plays on | Presidents | The others |
+  |---|---|---|
+  | the humans | +0.02 | -0.02 (± 0.07 each) |
+  | `c1` | +0.28 | -0.30 |
+  | `m2` | +0.27 | -0.28 |
+  | `x1`, the D player | -0.06 | +0.06 |
+
+  It is not that the models float companies alone: they float as many as humans in that round (2.0-2.3 against 2.2), with about as many owners each
+  (1.6-2.5 against 2.1). They also sell their privates to companies as humans do (71-72% of them at 1.9-2.0 times face, humans 74% at 2.0).
 - **The first stock round is otherwise much better than v2's.** v2 leaves 1.6 parred companies unfloated in it; humans 0.2, `c1` 0.25, `m2` 0.1.
-- **Proposed rule, in training only:** no bid above twice the face value, which is the most a corp may pay for a private (humans went over it once
-  in 87 games), and after the cap a player who can buy the topmost private buys it. **Pending:** `g1`, as `c1` with this rule.
+- **A rule that fixes it, in training only:** no bid above twice the face value, which is the most a corp may pay for a private (humans went over it
+  once in 87 games), and after the cap a player who can buy the topmost private buys it. `g1` ran as `c1` did, with this rule. Its auctions stayed
+  normal for all 75 minutes: at the end 29 decisions, a median of ¥260 for the player who spends most, and -0.42 for the worst seat (`c1`: 136, ¥410
+  and -0.90).
+- **The rule costs no strength after the auction.** 384 games a cell, ± 0.016 or less:
+
+  | `g1` against | Opening | Start of SR1 | Quarter 1 | Quarter 2 |
+  |---|---|---|---|---|
+  | `c1` | +0.075 | -0.016 | +0.012 | +0.004 |
+  | `m2` | +0.009 | +0.040 | +0.008 | +0.014 |
+  | `long1` iteration 60, the start of all three | +0.099 | +0.076 | +0.100 | +0.070 |
+  | v2@57 | +0.478 | +0.356 | +0.285 | +0.130 |
+
+  Its value error on human positions is the same as `c1`'s (0.222 against 0.221).
 
 ## 3. What to build
 
@@ -328,7 +352,7 @@ main policy prefers.
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in a fifth of the games | 2.9 | medium: better value estimates on human games, no clear gain in matches from them |
-| D12 | An auction rule that ends the bidding war | 2.10 | high that it is needed; **Pending:** `g1` for the rule itself |
+| D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must | 2.10 | high |
 
 **Order of work.** Each step ends with something that runs.
 
