@@ -462,6 +462,7 @@ Notes below name RSS's implementations where they matter
 - **Matches** (`train/ppo/match.py`) play two seats against two at 4 players with
   no search at temperature 0.5. Each side keeps to the moves it was trained with.
   Every position is played with all six seatings, so leads cancel out.
+  `--a-seats 1` seats one model alone among three of the other.
   The human positions come from 17 of the 33 four-player human games, which training starts no games from
   (`split_games` in `utils_18xx/g1889_start_positions.py`).
 - **Watchdog.** Startup, an iteration, an evaluation, or an exit longer than

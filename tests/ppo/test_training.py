@@ -250,7 +250,8 @@ def test_human_positions():
     assert total == (file.num_players == 4).sum()
 
 
-def test_a_match_cancels_the_lead_its_positions_give(config):
+@pytest.mark.parametrize("a_seats", [1, 2])
+def test_a_match_cancels_the_lead_its_positions_give(config, a_seats):
     """Players who move alike play a position the same with every seating, so they come out even."""
 
     class First(torch.nn.Module):
@@ -263,8 +264,8 @@ def test_a_match_cancels_the_lead_its_positions_give(config):
             return logits, torch.zeros(len(inputs), 5)
 
     a, b = Player("a", First(), config), Player("b", First(), config)
-    result = play_match(a, b, games=24, positions=("q3",), temperature=0.01, num_workers=2)["q3"]
-    assert result.games == 24 and result.top_share == 0.5
+    result = play_match(a, b, a_seats=a_seats, games=24, positions=("q3",), temperature=0.01, num_workers=2)["q3"]
+    assert result.games == 24 and result.top_share == a_seats / 4
     assert result.value == pytest.approx(0, abs=1e-6) and result.standard_error == pytest.approx(0, abs=1e-6)
 
 

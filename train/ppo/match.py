@@ -4,7 +4,9 @@ Two seats play one model and two the other, at 4 players, from the opening and
 from positions of human games. A match's value is the mean terminal value of
 A's seats, from -1 to 1, where 0 is even. Every position drawn is played once
 with each of the six ways to seat the two, so the lead that some players
-already have there cancels out. Each model chooses among the moves it was
+already have there cancels out. ``--a-seats 1`` seats A alone among three of B,
+as a bot among people is: it can lose there to a model it is level with two
+against two. Each model chooses among the moves it was
 trained with. Unlike ``train.tournament``, there is no search, so 256 games
 take less than a minute.
 """
@@ -28,7 +30,6 @@ from train.ppo.learner import forward
 from train.ppo.vec_env import ROOT, VecEnv, packed_layout
 
 PLAYERS = 4
-SEATINGS = list(itertools.combinations(range(PLAYERS), PLAYERS // 2))  # A's seats
 
 
 @dataclass
@@ -43,7 +44,7 @@ class MatchResult:
     games: int
     value: float  # mean terminal value of A's seats
     standard_error: float  # over the positions, each one's games averaged
-    top_share: float  # of games in which one of A's seats came first; even is 0.5
+    top_share: float  # of games in which one of A's seats came first; even is A's share of the seats
     stats: dict[str, float]  # the games' mean games.g1889_ppo.STAT_NAMES
 
     def __str__(self) -> str:
@@ -75,7 +76,7 @@ def match_config(a: Player, b: Player) -> TrainingConfig:
 
 
 def play_match(
-    a: Player, b: Player, *,
+    a: Player, b: Player, *, a_seats: int = PLAYERS // 2,
     games: int, positions: Sequence[str] = ("opening",), positions_path: str = PPOConfig.eval_positions_path,
     temperature: float = 0.5, num_workers: int = 14, seed: int = 0, amp_dtype: torch.dtype | None = None,
 ) -> dict[str, MatchResult]:
@@ -89,11 +90,12 @@ def play_match(
     config = match_config(a, b)
     device = next(a.model.parameters()).device
     # Each block of games is one position, once with every seating.
-    block = len(SEATINGS)
+    seatings = list(itertools.combinations(range(PLAYERS), a_seats))
+    block = len(seatings)
     num_games = -(-games * len(positions) // block) * block
     is_a = np.zeros((num_games, config.effective_max_players), bool)
     for i in range(num_games):
-        is_a[i, list(SEATINGS[i % block])] = True
+        is_a[i, list(seatings[i % block])] = True
     humans = [p for p in positions if p != "opening"]
     counts = range(config.effective_min_players, config.effective_max_players + 1)
     env = VecEnv(
@@ -133,7 +135,7 @@ def play_match(
                         actions[rows] = torch.multinomial(probs, 1, generator=generator).squeeze(1).cpu().numpy()
                 env.actions[s] = actions
                 env.send(g)
-    score = (values * is_a).sum(1) / (PLAYERS // 2)
+    score = (values * is_a).sum(1) / a_seats
     first = is_a[np.arange(num_games), net_worths.argmax(1)]
     results = {}
     for position in positions:
@@ -150,6 +152,7 @@ def main() -> None:
     parser.add_argument("a")
     parser.add_argument("b")
     parser.add_argument("--games", type=int, default=256, help="per position")
+    parser.add_argument("--a-seats", type=int, default=PLAYERS // 2, choices=range(1, PLAYERS), help="of the 4 seats")
     parser.add_argument("--positions", nargs="+", default=["opening", "sr1", "q1", "q2"], choices=EVAL_POSITIONS)
     parser.add_argument("--positions-path", default=PPOConfig.eval_positions_path, help="the human positions' file")
     parser.add_argument("--temperature", type=float, default=0.5)
@@ -161,10 +164,10 @@ def main() -> None:
     device = torch.device(args.device)
     dtype = None if args.amp_dtype == "none" or device.type != "cuda" else getattr(torch, args.amp_dtype)
     a, b = load_player(args.a, device), load_player(args.b, device)
-    results = play_match(a, b, games=args.games, positions=args.positions, positions_path=args.positions_path,
+    results = play_match(a, b, a_seats=args.a_seats, games=args.games, positions=args.positions, positions_path=args.positions_path,
                          temperature=args.temperature, num_workers=args.workers, seed=args.seed, amp_dtype=dtype)
     for position, result in results.items():
-        print(f"{a.name} v {b.name}, {position}: {result}")
+        print(f"{args.a_seats} {a.name} v {PLAYERS - args.a_seats} {b.name}, {position}: {result}")
 
 
 if __name__ == "__main__":
