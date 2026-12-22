@@ -45,19 +45,6 @@ if TYPE_CHECKING:
     from types import TracebackType
 
 ROOT = Path(__file__).resolve().parents[2]
-STAT_NAMES = (
-    "decisions",      # made here in the game, from its start position on
-    "from_opening",   # 1 if it started from the opening
-    "num_players",
-    "trains_5", "trains_6", "trains_D",  # held by corps at the end
-    "game_phase",     # at the end, an index into D.PHASE_NAMES (0 = "2" ... 5 = "D")
-    "mean_par",       # yen, over parred corps; 0 if none
-    "corps_parred", "corps_floated",
-    "bank_broke", "bankrupt",  # how it ended
-    "max_net_worth", "mean_net_worth",
-    "auction_decisions",
-    "auction_max_spent",  # yen, by one player; 0 if it started after the auction
-)
 TIMING_NAMES = ("apply", "reset", "enumerate", "fill", "idle")
 _FILL_CHUNK = 32  # rows filled per float16 conversion: 640 KB, within a core's L2
 
@@ -116,8 +103,12 @@ class VecEnv:
         ``i`` chooses among the moves that ``side_options[sides[i, player]]``
         allow: ``games.g1889_tournament.SEAT_OPTIONS``, which only take moves
         away."""
-        self.game = game = get_game(config)
         self.layout_version = packed_layout(config)
+        self.game = game = get_game(config)
+
+        from games.g1889_ppo import STAT_NAMES
+
+        self.stat_names = STAT_NAMES
         self.max_players = max_players = config.effective_max_players
         counts = range(config.effective_min_players, max_players + 1)
         weights = list(player_count_weights if player_count_weights is not None else [1.0] * len(counts))
@@ -283,7 +274,7 @@ class _Worker:
     def __init__(self, shared: dict[str, Any]) -> None:
         import torch
 
-        from g1889.state import get_global_fields, get_layout
+        from games.g1889_ppo import GameStats
 
         torch.set_num_threads(1)
         self.shared = shared
@@ -292,8 +283,6 @@ class _Worker:
         self.max_players = config.effective_max_players
         self.arrays = arrays = _map_arrays(shared["fd"], shared["spec"], shared["size"])
         self.phase_offsets = np.array(game.policy.offsets)
-        base, fields = get_layout(0).global_offset, get_global_fields()
-        self.columns = (("actor", base + fields.active_player), ("num_players", base + fields.num_players))
         first, last = shared["block"]
         self.n = last - first
         self.blocks = [slice(g * shared["group_size"] + first, g * shared["group_size"] + last)
@@ -301,10 +290,7 @@ class _Worker:
         self.rngs: dict[int, random.Random] = {}
         self.states: list[list[Any]] = []
         self.rows: list[list[np.ndarray]] = []
-        # Per environment: [decisions made in the auction, each player's opening cash];
-        # None once the game has left the auction, or if it started after it.
-        self.auctions: dict[int, list[Any] | None] = {}
-        self.auction_stats: dict[int, tuple[int, int]] = {}
+        self.stats = {i: GameStats() for block in self.blocks for i in range(block.start, block.stop)}
         root = game.new_game(self.max_players, self.max_players, 0)
         for block in self.blocks:
             rows = [arrays["states"][i] for i in range(block.start, block.stop)]
@@ -330,10 +316,6 @@ class _Worker:
         self.timing = arrays["timing"][shared["worker"]]
 
     def reset(self, i: int, state: Any) -> None:
-        import g1889.constants as K
-        from g1889.entities.player import PLAYERS
-        from g1889.entities.turn import TURN
-
         shared, rng, arrays = self.shared, self.rngs[i], self.arrays
         kind, row = rng.choices(range(len(shared["source_weights"])), shared["source_weights"])[0], -1
         if kind == 0:
@@ -344,32 +326,11 @@ class _Worker:
             row = rng.randrange(last - first)
             arrays["states"][i] = arrays["start_rows"][first + row]
         arrays["start_kind"][i], arrays["start_row"][i], arrays["decisions"][i] = kind, row, 0
-        opening = kind == 0 and TURN.round(state) == K.ROUND_AUCTION
-        self.auctions[i] = [0, [PLAYERS[p].cash(state) for p in range(TURN.num_players(state))]] if opening else None
-        self.auction_stats[i] = (0, 0)
-
-    def watch_auction(self, i: int, state: Any) -> None:
-        """Count the auction's decisions, and take what each player spent when it ends."""
-        import g1889.constants as K
-        from g1889.entities.player import PLAYERS
-        from g1889.entities.turn import TURN
-
-        auction = self.auctions[i]
-        assert auction is not None
-        auction[0] += 1
-        if TURN.round(state) != K.ROUND_AUCTION:
-            spent = max(cash - PLAYERS[p].cash(state) for p, cash in enumerate(auction[1]))
-            self.auctions[i], self.auction_stats[i] = None, (auction[0], spent)
+        arrays["num_players"][i] = self.game.num_players_from_row(arrays["states"][i])
+        self.stats[i].start(state, from_opening=kind == 0)
 
     def finish(self, i: int, state: Any) -> None:
         """Record environment ``i``'s finished game."""
-        import g1889.data.tables as D
-        from g1889.constants import END_REASON_BANKRUPT
-        from g1889.entities.bank import BANK
-        from g1889.entities.corp import CORPS
-        from g1889.entities.phase import PHASE
-        from g1889.entities.trains import TRAINS
-        from g1889.entities.turn import TURN
         from mcts.evaluator import compute_terminal_values
 
         arrays, config = self.arrays, self.config
@@ -381,16 +342,7 @@ class _Worker:
         arrays["terminal_values"][i] = 0
         arrays["terminal_values"][i, :n] = compute_terminal_values(
             scores, n, config.terminal_blend, config.terminal_rank_tau, config.terminal_margin_scale)
-        corps = range(D.NUM_CORPS)
-        pars = [CORPS[c].par_price(state) for c in corps if CORPS[c].par_index(state) >= 0]
-        arrays["stats"][i] = (
-            arrays["decisions"][i], arrays["start_kind"][i] == 0, n,
-            *(sum(TRAINS.corp_trains(state, c, t) for c in corps) for t in (D.TRAIN_5, D.TRAIN_6, D.TRAIN_D)),
-            PHASE.current(state), sum(pars) / max(len(pars), 1), len(pars),
-            sum(CORPS[c].floated(state) for c in corps),
-            BANK.broken(state), TURN.end_reason(state) == END_REASON_BANKRUPT, max(scores), sum(scores) / n,
-            *self.auction_stats[i],
-        )
+        arrays["stats"][i] = self.stats[i].finish(state, int(arrays["decisions"][i]), scores)
 
     def step(self, group: int) -> None:
         """Apply the group's actions and start new games where they ended one."""
@@ -403,12 +355,13 @@ class _Worker:
             i = int(illegal[0])
             raise ValueError(f"environment {block.start + i}: slot {actions[i]} is not legal in phase {phases[i]}")
         apply_action, finished = self.game.apply_action, []
+        stats = [self.stats[i] for i in range(block.start, block.stop)]
         arrays["decisions"][block] += 1
         arrays["done"][block] = 0
         for i, action in enumerate((actions - self.phase_offsets[phases]).tolist()):
             status = apply_action(states[i], action)
-            if self.auctions[block.start + i] is not None:
-                self.watch_auction(block.start + i, states[i])
+            if stats[i].in_auction:
+                stats[i].after_auction_move(states[i])
             if status:
                 assert status == STATUS_GAME_OVER, f"action {action} is invalid in phase {phases[i]}"
                 finished.append(i)
@@ -424,8 +377,8 @@ class _Worker:
         start = time.perf_counter()
         arrays, block, states, rows = self.arrays, self.blocks[group], self.states[group], self.rows[group]
         enumerate_actions, decision_phase = self.game.enumerate_policy_actions, self.game.decision_phase
-        for name, column in self.columns:
-            arrays[name][block] = arrays["states"][block, column]
+        active_player = self.game.active_player
+        arrays["actor"][block] = [active_player(state) for state in states]
         if self.views:
             sides = arrays["sides"][np.arange(block.start, block.stop), arrays["actor"][block]].tolist()
             states = [self.views[side][group][i] for i, side in enumerate(sides)]

@@ -17,13 +17,14 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 import g1889.constants as K
 from g1889.state import get_layout
 from games import get_game
+from games.g1889_ppo import human_positions
 from games.g1889_starts import load_start_positions
 from mcts.evaluator import NNEvaluator
 from train.checkpoint import load_checkpoint, load_model_from_checkpoint
 from train.config import TrainingConfig
 from train.ppo.__main__ import train
 from train.ppo.config import EVAL_POSITIONS, load_config
-from train.ppo.match import Player, human_positions, play_match
+from train.ppo.match import Player, play_match
 from train.ppo.vec_env import ROOT
 
 from tests.ppo.conftest import CONFIGS, DATA, tiny_config, tiny_ppo
@@ -160,7 +161,7 @@ def test_human_positions():
     index = {row.tobytes(): i for i, row in enumerate(file.rows)}
     total = 0
     for position in EVAL_POSITIONS[1:]:
-        rows = np.array([index[row.tobytes()] for row in human_positions(HUMANS, position, 5)])
+        rows = np.array([index[row.tobytes()] for row in human_positions(HUMANS, position, 4, 5)])
         assert (file.num_players[rows] == 4).all()
         if position == "sr1":
             assert len(set(file.source_game[rows])) == len(rows) > 20

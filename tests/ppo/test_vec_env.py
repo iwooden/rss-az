@@ -12,9 +12,10 @@ import g1889.constants as K
 from g1889.entities.player import PLAYERS
 from g1889.entities.turn import TURN
 from games import get_game
+from games.g1889_ppo import STAT_NAMES
 from games.g1889_starts import load_start_positions
 from mcts.evaluator import compute_terminal_values
-from train.ppo.vec_env import STAT_NAMES, VecEnv
+from train.ppo.vec_env import VecEnv
 
 from tests.ppo.conftest import DATA, random_actions, tiny_config
 

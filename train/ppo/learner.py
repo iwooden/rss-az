@@ -15,20 +15,15 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-import g1889.constants as K
-from games import Game
-from games.g1889_starts import load_start_positions
 from nn import create_model
 from train.config import TrainingConfig
 from train.optimizers import make_optimizers
 from train.ppo.config import PPOConfig
-from train.ppo.vec_env import ROOT, STAT_NAMES, VecEnv
+from train.ppo.vec_env import ROOT, VecEnv
 
 # A rare move's probability moves by large factors without mattering, so the KL
 # that sets the learning rate leaves out moves likelier than this to be noise.
 _KL_MIN_LOG_PROB = -6.0
-# Stats of finished games, logged for those from the opening.
-_GAME_STATS = tuple(name for name in STAT_NAMES if name not in ("from_opening", "num_players"))
 
 
 def forward(
@@ -42,11 +37,6 @@ def forward(
 
 def amp_dtype(ppo: PPOConfig, device: torch.device) -> torch.dtype | None:
     return getattr(torch, ppo.amp_dtype) if ppo.amp_dtype and device.type == "cuda" else None
-
-
-def withhold_slot(game: Game) -> int:
-    """The unified slot of DIVIDEND's withhold."""
-    return game.policy.offsets[int(K.DPHASE_DIVIDEND)] + int(K.DIVIDEND_WITHHOLD)
 
 
 def advantages(
@@ -93,6 +83,9 @@ class Rollout:
     """The games in progress and the last iteration's decisions, on the device."""
 
     def __init__(self, config: TrainingConfig, ppo: PPOConfig, device: torch.device, seed: int | str) -> None:
+        from games.g1889_ppo import withhold_probe
+        from games.g1889_starts import load_start_positions
+
         self.env = env = VecEnv(
             config, num_envs=ppo.num_envs, num_workers=config.num_workers, seed=seed,
             opening_weight=ppo.opening_weight,
@@ -118,12 +111,12 @@ class Rollout:
         self.num_players = zeros(steps, envs, dtype=torch.long)
         self.done = zeros(steps, envs, dtype=torch.bool)
         self.terminal = zeros(steps, envs, players)
-        self.withhold_slot = withhold_slot(env.game)
+        self.dividend_phase, self.withhold_slot = withhold_probe(env.game)
 
     def collect(self, model: torch.nn.Module) -> tuple[np.ndarray, dict[str, float]]:
         """Have ``model`` make ``steps`` decisions in every game. Returns the
-        finished games' stats (rows of ``STAT_NAMES``), and metrics."""
-        env, finished = self.env, [np.zeros((0, len(STAT_NAMES)), np.float32)]
+        finished games' stats (rows of ``env.stat_names``), and metrics."""
+        env, finished = self.env, [np.zeros((0, self.env.stats.shape[1]), np.float32)]
         withheld, dividends = torch.zeros((), device=self.device), 0
         model.eval()
         with torch.no_grad():
@@ -148,7 +141,7 @@ class Rollout:
                     probs = log_probs.exp()
                     action = torch.multinomial(probs, 1)
                     env.actions[s] = action.squeeze(1).cpu().numpy()
-                    dividend = env.phase[s] == int(K.DPHASE_DIVIDEND)
+                    dividend = env.phase[s] == self.dividend_phase
                     dividends += int(dividend.sum())
                     withheld += (probs[:, self.withhold_slot] * torch.from_numpy(dividend).to(self.device)).sum()
                     env.send(g)
@@ -208,10 +201,12 @@ class Learner:
             "time/collect_seconds": collected - start,
             "time/train_seconds": time.perf_counter() - collected,
         }
-        opening = finished[finished[:, STAT_NAMES.index("from_opening")] == 1]
+        # Games from other positions start partway, so only the opening's are comparable.
+        names = rollout.env.stat_names
+        opening = finished[finished[:, names.index("from_opening")] == 1]
         if len(opening):
-            means: dict[str, float] = dict(zip(STAT_NAMES, opening.mean(0).tolist()))
-            metrics |= {f"games/{name}": means[name] for name in _GAME_STATS}
+            means = zip(names, opening.mean(0).tolist())
+            metrics |= {f"games/{name}": mean for name, mean in means if name not in ("from_opening", "num_players")}
         return metrics
 
     def update(self, rollout: Rollout) -> dict[str, float]:

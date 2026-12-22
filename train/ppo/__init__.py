@@ -7,5 +7,6 @@
 - ``__main__``: the training loop, checkpoints, and resuming
 
 The design and its evidence are in ``1889/v3-design.md``; ``train/PIPELINE.md``
-("PPO") lists what differs from textbook PPO. Only 1889's packed layout is supported.
+("PPO") lists what differs from textbook PPO. Only 1889's packed layout is
+supported; what is specific to 1889 is in ``games/g1889_ppo.py``.
 """

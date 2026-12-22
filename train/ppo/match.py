@@ -19,14 +19,11 @@ from pathlib import Path
 import numpy as np
 import torch
 
-import g1889.constants as K
-from games.g1889_starts import load_start_positions
-from games.g1889_tournament import SEAT_OPTIONS, resolve_game_rules
 from train.checkpoint import load_model_from_checkpoint
 from train.config import TrainingConfig
 from train.ppo.config import AMP_DTYPES, EVAL_POSITIONS, PPOConfig
 from train.ppo.learner import forward
-from train.ppo.vec_env import ROOT, STAT_NAMES, VecEnv, packed_layout
+from train.ppo.vec_env import ROOT, VecEnv, packed_layout
 
 PLAYERS = 4
 
@@ -44,7 +41,7 @@ class MatchResult:
     value: float  # mean terminal value of A's seats
     standard_error: float
     top_share: float  # of games in which one of A's seats came first; even is 0.5
-    stats: dict[str, float]  # the games' mean vec_env.STAT_NAMES
+    stats: dict[str, float]  # the games' mean games.g1889_ppo.STAT_NAMES
 
     def __str__(self) -> str:
         s = self.stats
@@ -61,23 +58,6 @@ def load_player(path: str | Path, device: torch.device) -> Player:
     return Player(f"{path.parent.name}@{path.stem.rpartition('_')[2]}", model.eval(), config)
 
 
-def human_positions(path: str | Path, position: str, max_players: int) -> np.ndarray:
-    """State rows of a start file's 4-player games: ``sr1``, each game's first
-    position in the first stock round, or ``q1`` to ``q4``, a quarter of its decisions."""
-    file = load_start_positions(Path(path), max_players)
-    rows = file.num_players == PLAYERS
-    if position == "sr1":
-        order = np.lexsort((file.decision_index, file.source_game))
-        order = order[rows[order]]
-        first = order[np.unique(file.source_game[order], return_index=True)[1]]
-        rows = first[(file.round_type[first] == int(K.ROUND_STOCK)) & (file.game_phase[first] == 0)]
-    else:
-        quarter = int(position[1:])
-        share = file.decision_index / (file.decision_index + file.decisions_left)
-        rows &= (share > (quarter - 1) / 4) & (share <= quarter / 4)
-    return file.rows[rows]
-
-
 def play_match(
     a: Player, b: Player, *,
     games: int, positions: Sequence[str] = ("opening",), positions_path: str = PPOConfig.eval_positions_path,
@@ -87,6 +67,9 @@ def play_match(
 
     Every game started counts, so short ones are not favored.
     """
+    from games.g1889_ppo import human_positions
+    from games.g1889_tournament import SEAT_OPTIONS, resolve_game_rules
+
     configs = [a.config, b.config]
     config = resolve_game_rules([a.name, b.name], configs).game_config(a.config)
     if packed_layout(a.config) != packed_layout(b.config) or len({c.effective_max_players for c in configs}) > 1:
@@ -102,14 +85,14 @@ def play_match(
     env = VecEnv(
         config, num_envs=num_games, num_workers=num_workers, seed=seed,
         opening_weight=float("opening" in positions),
-        starts=[(human_positions(ROOT / positions_path, p, config.effective_max_players), 1.0) for p in humans],
+        starts=[(human_positions(ROOT / positions_path, p, PLAYERS, config.effective_max_players), 1.0) for p in humans],
         player_count_weights=[float(n == PLAYERS) for n in counts],
         sides=np.where(is_a, 0, 1),
         side_options=[{name: getattr(c, name) for name in SEAT_OPTIONS} for c in configs],
     )
     generator = torch.Generator(device).manual_seed(seed)
     unfinished, values = np.ones(num_games, bool), np.zeros_like(is_a, np.float32)
-    net_worths, stats = np.zeros(is_a.shape, int), np.zeros((num_games, len(STAT_NAMES)), np.float32)
+    net_worths, stats = np.zeros(is_a.shape, int), np.zeros(env.stats.shape, np.float32)
     with env, torch.inference_mode():
         for g in range(env.groups):
             env.wait(g)
@@ -143,7 +126,7 @@ def play_match(
         n = max(int(rows.sum()), 1)
         results[position] = MatchResult(
             int(rows.sum()), float(score[rows].mean()), float(score[rows].std() / n ** 0.5),
-            float(first[rows].mean()), dict(zip(STAT_NAMES, stats[rows].mean(0).tolist())))
+            float(first[rows].mean()), dict(zip(env.stat_names, stats[rows].mean(0).tolist())))
     return results
 
 
