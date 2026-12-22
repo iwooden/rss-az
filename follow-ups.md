@@ -84,4 +84,17 @@ Improvements noticed while working on the 1889 v3 experiments, 2026-12-21. None 
     minibatch) never change, but it is unreliable on local ROCm, so it needs a cloud instance to add and test.
 28. A resume starts every game anew. Saving the games in progress (3.7 MB of rows, plus each game's auction statistics) would avoid the few
     iterations after it that see too many early decisions.
-29. It has only run in fp16 on ROCm and fp32 on the CPU. Check fp16 and bf16 on NVIDIA against each other before a long cloud run.
+29. (Checked 2026-12-22 on a 5090.) fp16 is right for the 4.4M and 13.7M networks: values within 0.003 of fp32 on the CPU, 300 repeats identical.
+    bf16 is about 10 times coarser (values off by up to 0.03), so the config's fp16 is the better choice there too.
+
+## Tests on the cloud box (torch 2.15, CUDA 13.2, 2026-12-22)
+
+30. The three GPU tests `test_eval_server_round_trip_gives_nn_evaluator_s_outputs[cuda-bucketed-40]` (`tests/g1889/test_packed_transport.py`,
+    `test_pipeline_v1.py`, `test_relation_transport.py`) fail: the compiled server's probabilities differ from the evaluator's by up to 0.002,
+    with a tolerance of 2e-5. Find out which of the two is off, and whether compilation is why, before the next search run. PPO uses neither.
+31. `tests/g1889/test_model_v1.py::test_with_the_trunk_fixed_each_slot_moves_the_logits_listed_for_it_only[initial]` fails there on the CPU and
+    not here: changing CANDIDATE slot 105 moves no logit. Not explained; only the retired v1 network is involved.
+32. `test_human_positions_are_the_same_and_play_out` and `test_the_game_log_plays_a_v2_checkpoint_and_ruby_replays_it` fail, and should skip,
+    without the scraped games or Ruby.
+33. In a container, PyTorch starts a thread for every core of the host, whatever the CPU quota, and the threads choke each other. Set
+    `OMP_NUM_THREADS` there (`cloud/setup.sh` should, and should not take pytest's `-n` from `nproc`).
