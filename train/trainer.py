@@ -24,6 +24,7 @@ from games import RELATION_RECORD_WIDTH, get_game
 from nn import get_model_input_spec
 from nn.model_contract import FLAT_RELATION_RECORD_WIDTH, flatten_relation_records
 from train.config import TrainingConfig
+from train.optimizers import make_optimizers
 from train.replay_buffer import ReplayBuffer
 
 _PHASE_SAMPLES = "policy_samples_"
@@ -202,10 +203,7 @@ class Trainer:
         self._last_row_aux_nw: tuple[np.ndarray, np.ndarray] | None = None
 
         # --- Optimizer setup ---
-        if config.optimizer == "muon":
-            self._setup_muon(model, config)
-        else:
-            self._setup_adamw(model, config)
+        self.optimizer, self._aux_optimizer = make_optimizers(model, config)
 
         # --- LR schedule (shared shape for all optimizers) ---
         decay_epochs = config.lr_decay_end_epoch or config.num_epochs
@@ -258,196 +256,6 @@ class Trainer:
             if scheduler is not None:
                 for group, base_lr in zip(scheduler.optimizer.param_groups, scheduler.base_lrs):
                     group["lr"] = base_lr * factor
-
-    @staticmethod
-    def _is_value_head_module(module_name: str) -> bool:
-        """Whether ``module_name`` belongs to the model's ``value_head``."""
-        clean = module_name.removeprefix("_orig_mod.")
-        return clean == "value_head" or clean.startswith("value_head.")
-
-    def _setup_adamw(
-        self, model: torch.nn.Module, config: TrainingConfig
-    ) -> None:
-        """Standard AdamW with decay/no-decay param groups (and optional
-        separate ``value_head`` LR groups)."""
-        scale = float(config.value_head_lr_scale)
-        split_vh = scale != 1.0
-        decay_params: list[torch.nn.Parameter] = []
-        no_decay_params: list[torch.nn.Parameter] = []
-        vh_decay_params: list[torch.nn.Parameter] = []
-        vh_no_decay_params: list[torch.nn.Parameter] = []
-        for module_name, module in model.named_modules():
-            in_vh = split_vh and self._is_value_head_module(module_name)
-            for pname, param in module.named_parameters(recurse=False):
-                if not param.requires_grad:
-                    continue
-                no_weight_decay = (
-                    isinstance(
-                        module,
-                        (
-                            torch.nn.Embedding,
-                            torch.nn.LayerNorm,
-                            torch.nn.RMSNorm,
-                        ),
-                    )
-                    or pname == "bias"
-                    or pname.endswith("embeds")
-                    or pname in ("relation_bias_mult", "relation_gains")
-                    or (module_name.endswith("phase_mod") and pname == "weight")
-                )
-                if in_vh:
-                    if no_weight_decay:
-                        vh_no_decay_params.append(param)
-                    else:
-                        vh_decay_params.append(param)
-                elif no_weight_decay:
-                    no_decay_params.append(param)
-                else:
-                    decay_params.append(param)
-        groups: list[dict[str, Any]] = [
-            {"params": decay_params, "weight_decay": config.weight_decay},
-            {"params": no_decay_params, "weight_decay": 0.0},
-        ]
-        if split_vh:
-            value_lr = config.learning_rate * scale
-            if vh_decay_params:
-                groups.append({
-                    "params": vh_decay_params,
-                    "weight_decay": config.weight_decay,
-                    "lr": value_lr,
-                })
-            if vh_no_decay_params:
-                groups.append({
-                    "params": vh_no_decay_params,
-                    "weight_decay": 0.0,
-                    "lr": value_lr,
-                })
-        self.optimizer: torch.optim.Optimizer = torch.optim.AdamW(
-            groups, lr=config.learning_rate,
-        )
-        self._aux_optimizer: torch.optim.Optimizer | None = None
-
-    def _setup_muon(
-        self, model: torch.nn.Module, config: TrainingConfig
-    ) -> None:
-        """Muon for 2D hidden-layer weights, auxiliary AdamW for other params.
-
-        Uses adjust_lr_fn="match_rms_adamw" (Moonshot) so Muon reuses
-        the same LR and weight decay as AdamW — no separate tuning needed.
-        When ``config.value_head_lr_scale != 1.0``, ``value_head`` parameters
-        get their own Muon / AdamW param groups with scaled LR.
-        """
-        # Input projections read raw features and output layers emit logits
-        # or values; several are rank-1, where orthogonalization only rescales.
-        # Muon's scope is hidden layers, so these go to AdamW with decay.
-        input_output_layers: Any = getattr(self._base_model, "input_output_layers", None)
-        if input_output_layers is None:
-            raise TypeError("Muon requires the model to define input_output_layers()")
-        io_layer_ids = {id(layer) for layer in input_output_layers()}
-        scale = float(config.value_head_lr_scale)
-        split_vh = scale != 1.0
-        muon_params: list[torch.nn.Parameter] = []
-        vh_muon_params: list[torch.nn.Parameter] = []
-        adam_decay: list[torch.nn.Parameter] = []
-        adam_no_decay: list[torch.nn.Parameter] = []
-        vh_adam_decay: list[torch.nn.Parameter] = []
-        vh_adam_no_decay: list[torch.nn.Parameter] = []
-        for module_name, module in model.named_modules():
-            in_vh = split_vh and self._is_value_head_module(module_name)
-            for pname, param in module.named_parameters(recurse=False):
-                if not param.requires_grad:
-                    continue
-                is_norm = isinstance(module, (torch.nn.LayerNorm, torch.nn.RMSNorm))
-                is_embedding = (
-                    isinstance(module, torch.nn.Embedding)
-                    or pname.endswith("embeds")
-                )
-                no_weight_decay = (
-                    is_norm
-                    or is_embedding
-                    or pname == "bias"
-                    or pname in ("relation_bias_mult", "relation_gains")
-                    or (module_name.endswith("phase_mod") and pname == "weight")
-                )
-                # Muon only supports 2D matrix params. Stacked (3D+) tensors —
-                # e.g. the per-offset ACQ bilinear factors — go to AdamW decay:
-                # Newton-Schulz orthogonalization across the stack axis isn't
-                # what Muon means by "matrix." Embedding/anchor tables are
-                # also kept on AdamW per Muon's intended hidden-layer scope.
-                if (
-                    param.ndim == 2
-                    and not no_weight_decay
-                    and id(module) not in io_layer_ids
-                ):
-                    if in_vh:
-                        vh_muon_params.append(param)
-                    else:
-                        muon_params.append(param)
-                elif no_weight_decay:
-                    if in_vh:
-                        vh_adam_no_decay.append(param)
-                    else:
-                        adam_no_decay.append(param)
-                else:
-                    if in_vh:
-                        vh_adam_decay.append(param)
-                    else:
-                        adam_decay.append(param)
-
-        value_lr = config.learning_rate * scale
-        if not split_vh:
-            self.optimizer = torch.optim.Muon(
-                muon_params,
-                lr=config.learning_rate,
-                weight_decay=config.weight_decay,
-                adjust_lr_fn="match_rms_adamw",
-            )
-        else:
-            muon_groups: list[dict[str, Any]] = []
-            if muon_params:
-                muon_groups.append({
-                    "params": muon_params,
-                    "weight_decay": config.weight_decay,
-                    "lr": config.learning_rate,
-                })
-            if vh_muon_params:
-                muon_groups.append({
-                    "params": vh_muon_params,
-                    "weight_decay": config.weight_decay,
-                    "lr": value_lr,
-                })
-            self.optimizer = torch.optim.Muon(
-                muon_groups,
-                lr=config.learning_rate,
-                weight_decay=config.weight_decay,
-                adjust_lr_fn="match_rms_adamw",
-            )
-
-        aux_groups: list[dict[str, Any]] = []
-        if adam_decay:
-            aux_groups.append({
-                "params": adam_decay, "weight_decay": config.weight_decay,
-            })
-        if adam_no_decay:
-            aux_groups.append({
-                "params": adam_no_decay, "weight_decay": 0.0,
-            })
-        if vh_adam_decay:
-            aux_groups.append({
-                "params": vh_adam_decay,
-                "weight_decay": config.weight_decay,
-                "lr": value_lr,
-            })
-        if vh_adam_no_decay:
-            aux_groups.append({
-                "params": vh_adam_no_decay,
-                "weight_decay": 0.0,
-                "lr": value_lr,
-            })
-        self._aux_optimizer = (
-            torch.optim.AdamW(aux_groups, lr=config.learning_rate)
-            if aux_groups else None
-        )
 
     def _ensure_scratch(self, n: int) -> None:
         """Grow preallocated pinned-host + device scratch to fit ``n`` rows.
