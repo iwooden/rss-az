@@ -75,7 +75,10 @@ Self-play PPO: every seat plays the current policy; the critic predicts every pl
   From human positions it scores +0.083 ± 0.016 (first quarter) and -0.002 ± 0.017 (second) against v2. The end beats iteration 90 by
   +0.198 ± 0.011, so it was still improving fast. For scale, v2@20 scores about -0.36 against v2@57. The speed comes mostly from cheaper
   games: v2 had played about 28,500 by epoch 57, at 800 or more evaluations a decision instead of one.
-- **A distilled start still saves time:** `s2` loses to `p1`'s and `l1`'s final checkpoints by -0.229 and -0.247 (± 0.014).
+- **A distilled start saves about an hour and a half, not strength.** At 45 minutes `s2` loses to `p1`'s and `l1`'s final checkpoints by
+  -0.229 and -0.247 (± 0.014). After 88 more (`s2c`, 133 minutes in all) it is level with both from the opening, scores +0.370 ± 0.010 against v2
+  and beats its own 45-minute checkpoint by +0.408 ± 0.011. From human positions it scores +0.182 ± 0.015 (first quarter) and +0.037 ± 0.017
+  (second) against v2.
 - **It holds in other settings,** iteration 50 against v2, 240 games each (even share of top scores in brackets):
 
   | Setting | Value | Top score |
@@ -139,11 +142,16 @@ d128, 6 layers, 1,000 steps, two seeds, error against v2's search targets on hel
 
 | Change | Plies saved a game | What is lost |
 |---|---|---|
-| A stock buy ends the turn; add "buy c, then sell c" slots | 77 (13.4%) | 0.15% of turns differ, only in the "bank broken" flag |
+| A stock buy ends the turn; add "buy c, then sell c" slots | 77 (13.4%) | 0.15% of turns differ, only in the "bank broken" flag; and "buy c, sell c, then sell d" in one turn, which v2's search picks 0.2 times a game |
 | AUCTION opens at the minimum bid; drop the 16-point bid grid | 6 (1.0%) | jump bids, 0.9% of human bids |
 | A corp buys a private at the maximum price | 5 (0.9%) | 4% of human prices |
 
-Shorter games mean more games per hour and less noise between a decision and its result. Not tested in training.
+The savings depend on who plays. For a PPO checkpoint (`long1`, iteration 60; 96 games) the first change cuts a game from 519 to 450 decisions
+and all three cut it to 414 (-20%), because it bids longer auctions than v2. At the start of training the change costs nothing measurable:
++0.016 ± 0.018 for the first change alone against the same checkpoint without it, 256 games.
+
+Shorter games mean more games per hour and less noise between a decision and its result. **Pending:** `d7` (these changes), `d6` (the inputs
+of 2.5) and `d67` (both), 75 minutes of PPO each against the control `c1`.
 
 ### 2.7 The economy
 
@@ -159,17 +167,23 @@ The question is whether that is a trap that better training escapes, or what goo
 - **Human results do not contradict this.** Within 87 human games, a player's first par price is unrelated to the final
   result (correlation +0.02, 95% interval -0.08 to +0.12). Withholding goes with *worse* results (-0.38), though poor
   companies withhold more, so that is not a cause.
-- **But the runs that go furthest are moving toward later trains by themselves.** Per game, in self-play from the opening:
+- **Some runs move toward later trains by themselves, but not because they are stronger.** Self-play from the opening, 256 games each
+  (for `p1` and `l1`, their training games at the end of the run):
 
-  | Run | Point | 5s | 6s | Ds | Average par |
-  |---|---|---|---|---|---|
-  | `p1`, distilled start | 9 / 20 / 38 minutes | 1.13 / 0.70 / 2.30 | 0 / 0 / 0.04 | 0 / 0 / 0.04 | ¥66 / ¥65 / ¥71 |
-  | `l1`, distilled start | 12 / 32 minutes | 1.52 / 2.60 | 0 / 0.07 | 0 / 0 | ¥66 / ¥72 |
-  | `long1`, continuing `l1` | 11 minutes more | 2.66 | 0.08 | 0.02 | ¥73 |
-  | `s2`, random weights | 15 / 45 minutes | 1.19 / 0.70 | 0 / 0 | 0 / 0 | ¥66 / ¥65 |
+  | Model | PPO so far | 5s a game | Average par | v v2@57 |
+  |---|---|---|---|---|
+  | v2@57 | none | 1.10 | ¥66 | |
+  | the distilled start | none | 0.82 | ¥67 | +0.130 ± 0.018 |
+  | `p1`, from the distilled start | 40 minutes | 2.30 | ¥71 | +0.37 |
+  | `l1`, from the distilled start | 32 minutes | 2.60 | ¥72 | +0.39 |
+  | `long1`, continuing `l1` | 51 minutes | 2.36 | ¥71 | |
+  | `s2`, from random weights | 45 minutes | 0.70 | ¥65 | +0.104 ± 0.016 |
+  | `s2c`, continuing `s2` | 133 minutes | 1.00 | ¥65 | +0.370 ± 0.010 |
 
-  `s2` is weaker than the others' final checkpoints and has not started. One reading, the user's, is that climbing the trains needs more
-  training and the distilled runs are further along; another is that they inherited it from v2's games. **Pending:** `s2c`, 90 more minutes of `s2`.
+  `s2c` is as strong as `p1` and `l1` from the opening (+0.032 ± 0.013 and +0.039 ± 0.016) with an economy that never moved. The distilled start
+  did not buy late trains either, so its descendants learned to in PPO. **Inferred:** at this strength there is more than one stable way to
+  play, and a run's start or settings decide which it finds. `s2c` also differs in learning rate, λ, entropy bonus and past opponents, so the
+  start is not proven to be the cause. `long1`, which buys more, is a little stronger (+0.064 ± 0.017 over `s2c`).
 - **Humans are still far off:** 92% of their games reach the 6s. Withholding stayed at zero in every run.
 
 **Inferred:** do not force or reward an economy in v3. Watch these numbers as a sign of strength, not as a target. If humans
@@ -246,8 +260,9 @@ quarters. The panel: v2@57, `p1`'s last checkpoint and `l1`'s last checkpoint.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
   dropped, like withholding, are effectively gone. This also weakens search on top of it.
 - **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
-- **Longer runs** may level off. The longest here is 45 minutes and was still improving. **Pending:** `long1`, 90 more minutes from
-  `l1`'s final checkpoint with varied starts and no past opponents, evaluated against that checkpoint.
+- **Longer runs** may level off. The longest here is 45 minutes and was still improving. `long1`, which continues
+  `l1` with varied starts and no past opponents, beats `l1`'s final checkpoint by +0.060 ± 0.017 after 10 minutes and +0.182 ± 0.017 after 19.
+  It then hung and was stopped, probably because other jobs were sharing the GPU. **Pending:** `c1`, 75 more minutes from there.
 - **Precision.** All of this ran in fp16 on ROCm. The cloud's bf16 has about 10 times fp16's rounding error; PPO in bf16 is untested.
 
 ## 6. Reproducing it
