@@ -16,8 +16,8 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 4. **Take four cheap input groups; leave the hex rows out** (2.5).
 5. **Shorten the game's decision list** by 15-20% with changes shown to lose nothing, or almost nothing (2.6).
 6. **Judge runs by cross-play between checkpoints,** not by a score against v2, which saturates (2.2).
-7. **Do not reward a D-train economy** (2.7), **but train against a separate network that plays one.** It makes the value head more accurate on
-   human games; it has not won more matches from human positions yet (2.9).
+7. **Do not reward a D-train economy** (2.7). Training against a separate network that plays one teaches how to beat it. It also makes value
+   estimates on human games more accurate, mostly by making them less confident. At half the games it costs ordinary strength (2.9).
 8. **Change the auction rule used in training.** The current pass cap lets self-play collapse into a bidding war that ruins one player; a small change
    prevents it at no cost in strength (2.10).
 
@@ -270,7 +270,7 @@ main policy prefers.
 
   The gain from the opening is large (+0.146). On human positions it averages +0.026 ± 0.014 over the first three quarters, close to noise.
   It costs about 0.05 against ordinary opponents from the opening. `c1` beats `x1` without ever having met it.
-- **It does make the value head better on human games.** Value error on 49,238 positions of 87 human games, lower is better. `m2` and `c1` had
+- **It lowers the value head's error on human games.** Value error on 49,238 positions of 87 human games, lower is better. `m2` and `c1` had
   the same start positions, seed and minutes:
 
   | Positions | `c1` | `m2` | Difference, 95% interval | v2@57 | Net-worth formula |
@@ -284,7 +284,31 @@ main policy prefers.
   The first quarter does not change. The intervals cover the choice of human games, not the luck of a run.
 - **The gain is larger than the difference between runs.** Three runs without the D player (`c1`, `d7`, `g1`) score 0.219-0.224, averaged over
   their checkpoints from iteration 60 on; `m2` scores 0.213, and is the best at each of those checkpoints. It is still one run with a D player.
-- `m2` was tested in play against the one D player it trained with. **Pending:** `x2`, a D player from another start and seed.
+- **A bigger dose costs ordinary strength.** `m3` met `x1` in 50% of its games and trained under the auction rule of 2.10; `g1` is the same run
+  without `x1`. 384 games a cell, ± 0.017 or less:
+
+  | Match | Opening | Start of SR1 | Human games, quarters 1 / 2 / 3 |
+  |---|---|---|---|
+  | `m3` v `g1` | +0.042 | -0.071 | -0.042 / +0.001 / -0.011 |
+  | `m3` v `c1` | -0.070 | -0.053 | -0.023 / -0.011 / -0.005 |
+  | `m3` v `x1` | +0.313 | +0.199 | +0.170 / +0.138 / +0.100 |
+  | `m3` v v2@57 | +0.410 | +0.362 | +0.222 / +0.104 / +0.022 |
+
+  Against its own start its score from the opening fell during the run, from +0.069 at iteration 30 to -0.028 at 210.
+- **Most of the value gain is lower confidence.** On human games the PPO networks are too sure early on: the best scale for `g1`'s predictions is 0.46,
+  0.70, 0.80 and 0.96 in the four quarters. With each network rescaled that way (fitted on other games, a sixth of the positions), most of
+  the gain goes:
+
+  | Network | Share of games with `x1` | Error | Rescaled | Rescaled, against `g1` |
+  |---|---|---|---|---|
+  | `g1` | 0 | 0.222 | 0.211 | |
+  | `m2` | 20% | 0.212 | 0.206 | -0.004 [-0.007, -0.002] |
+  | `m3` | 50% | 0.209 | 0.207 | -0.004 [-0.008, +0.001] |
+  | `x1` | it is the D player | 0.205 | 0.205 | -0.006 [-0.015, +0.005] |
+
+  Scaling every value alike rarely changes which move looks best, so only the small remainder should help play.
+- **Pending:** a clone of human play, fine-tuned on the human games, as a more relevant opponent to test and train against; and `x2`, a D player from
+  another start and seed.
 
 ### 2.10 The company auction
 
@@ -351,7 +375,7 @@ main policy prefers.
 | D8 | No exploration floor for DIVIDEND | restored withholding was rejected within minutes (2.7) | medium-high |
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
-| D11 | A separate D-train network as an opponent in a fifth of the games | 2.9 | medium: better value estimates on human games, no clear gain in matches from them |
+| D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence; **Pending:** a human clone instead |
 | D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must | 2.10 | high |
 
 **Order of work.** Each step ends with something that runs.
