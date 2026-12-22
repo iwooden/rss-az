@@ -20,6 +20,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
    estimates on human games more accurate, mostly by making them less confident. At half the games it costs ordinary strength (2.9).
 8. **Change the auction rule used in training.** The current pass cap lets self-play collapse into a bidding war that ruins one player; a small change
    prevents it at no cost in strength (2.10).
+9. **Train on the third of the decisions that carry the policy gradient.** It doubles the games an hour and lost nothing (2.11).
 
 ## 2. Evidence
 
@@ -361,6 +362,29 @@ main policy prefers.
 
   Its value error on human positions is the same as `c1`'s (0.222 against 0.221).
 
+### 2.11 Training on a third of the decisions
+
+Most decisions teach the policy nothing. **Measured** on 48,000 self-play decisions of `g1`: 65% have an entropy below 0.01, and the 5% with the largest
+policy gradient (advantage times distance between the move and the policy) hold 97% of its square, the top 10% 99.6%. PPO spends three quarters of its
+time training on all of them alike.
+
+- **The change:** train on a third of the rows, each drawn with a chance in proportion to its policy gradient (at least 0.2) and weighted by one over that
+  chance, so the average gradient is the same.
+- **It keeps the policy gradient.** On 8,192 decisions the whole network's policy gradient is off by 3%, against 83% for a random third. The value
+  gradient is off by 52%, against 45%, which the extra games have to make up for.
+- **It doubles the games.** `s1` ran as `g1`, 75 minutes with the same seed: 9.4 seconds an iteration instead of 20, and 138,000 games instead of
+  65,000. 384 games a cell, ± 0.016 or less:
+
+  | `s1` against | Opening | Start of SR1 | Human games, quarters 1 / 2 |
+  |---|---|---|---|
+  | `g1` | +0.058 | +0.039 | +0.059 / +0.025 |
+  | `c1` | -0.003 | +0.023 | +0.041 / +0.017 |
+  | `m2` | +0.156 | +0.012 | +0.050 / +0.034 |
+  | v2@57 | +0.399 | +0.370 | +0.301 / +0.153 |
+
+  The value error on human games is about the same (0.217 against 0.222). This is one run of each. The gain is small beside twice the games, so
+  the number of games is not the only thing that limits these runs.
+
 ## 3. What to build
 
 | # | Decision | Rests on | Confidence |
@@ -377,6 +401,7 @@ main policy prefers.
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence; **Pending:** a human clone instead |
 | D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must | 2.10 | high |
+| D13 | Train on a third of the decisions, drawn by the size of their policy gradient and reweighted | 2.11 | high that it loses nothing and halves the cost of a game; medium that it gains strength |
 
 **Order of work.** Each step ends with something that runs.
 
