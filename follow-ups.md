@@ -72,3 +72,8 @@ Improvements noticed while working on the 1889 v3 experiments, 2026-12-21. None 
 
 25. On the 9070 XT, fp16 autocast is accurate and 5-7 times faster than fp32 for the 1889 v2 model, while fp32 at batches of 1,024 or more
     gives wrong values (off by up to 0.74; exact at 256). Local jobs that use fp32 should move to fp16 or keep batches small.
+
+## Before porting the v3 inputs
+
+26. The layout 4 prototype (worktree `rss-az-cython2_v3exp`) leaves the hex rows out only through the test hook `_set_profile3(256)`, and its
+    vector keeps their 810 columns as zeros. A port should drop both the rows and the columns.

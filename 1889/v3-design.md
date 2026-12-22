@@ -16,7 +16,8 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 4. **Take four cheap input groups; leave the hex rows out** (2.5).
 5. **Shorten the game's decision list** by 15-20% with changes shown to lose nothing, or almost nothing (2.6).
 6. **Judge runs by cross-play between checkpoints,** not by a score against v2, which saturates (2.2).
-7. **Do not reward a D-train economy; train against a separate network that plays one** (2.7, 2.9). The second half is still being tested.
+7. **Do not reward a D-train economy** (2.7). Training against a separate network that plays one teaches the main network to beat it from the
+   opening, with no clear gain on human positions yet (2.9).
 
 ## 2. Evidence
 
@@ -152,7 +153,8 @@ and all three cut it to 414 (-20%), because it bids longer auctions than v2. At 
 +0.016 ± 0.018 for the first change alone against the same checkpoint without it, 256 games.
 
 Shorter games mean more games per hour and less noise between a decision and its result. **Pending:** `d7` (these changes), `d6` (the inputs
-of 2.5) and `d67` (both), 75 minutes of PPO each against the control `c1`.
+of 2.5) and `d67` (both), 75 minutes of PPO each against the control `c1` and `c1b`, a repeat of it with another seed that shows how far two
+equal runs differ.
 
 ### 2.7 The economy
 
@@ -234,6 +236,9 @@ use 384 games. The first column gives the scale: how far v2 itself came between 
 - **Plain self-play stops improving on human positions.** From iteration 30 to its end, `p1`'s lead over v2 went from +0.156 to +0.124
   (first quarter) and from +0.018 to +0.030 (second), while it beat its own iteration 30 by +0.205 from the opening. `l1` went from
   +0.181 to +0.188 and from +0.046 to +0.072.
+- **Longer runs with varied starts do keep improving there.** `c1`, about two hours into `l1`'s line, scores +0.282 and +0.137 (± 0.015) against v2
+  from the first and second quarters, where `l1` had +0.188 and +0.072. From the third and last quarters it has no lead worth the name
+  (+0.039 ± 0.017 and +0.010 ± 0.017).
 
 ### 2.9 An opponent that goes for D-trains
 
@@ -243,7 +248,22 @@ main policy prefers.
 - **Not in the main network.** `ch1` played both roles with one network, told by an input when it was the D player, in 15% of games. After 10
   minutes its normal play scored -0.166 ± 0.017 against its own start; the same run without D players (`c1`) scored +0.019 ± 0.013. Its D
   players reached a 6 in only 4-11% of seats.
-- **A separate network works** (`x1`, 2.7). **Pending:** `m2`, 75 minutes from `long1` with `x1` playing half the seats in 20% of games, against `c1`.
+- **A separate network does reach the Ds** (`x1`, 2.7), so it can play the part.
+- **Training against it teaches how to beat it, and so far little else.** `m2` ran as `c1` did, 75 minutes from `long1`, but with `x1` in half the
+  seats of 20% of its games. 384 games a cell, ± 0.017 or less:
+
+  | Match | Opening | Human games, quarters 1 / 2 / 3 / 4 |
+  |---|---|---|
+  | `m2` v `x1` | +0.251 | +0.107 / +0.095 / +0.078 / +0.028 |
+  | `c1` v `x1` | +0.105 | +0.069 / +0.073 / +0.059 / +0.028 |
+  | `m2` v `c1` | -0.056 | +0.002 / +0.011 / -0.006 / -0.003 |
+  | `m2` v v2@57 | +0.402 | +0.246 / +0.140 / +0.035 / +0.003 |
+  | `c1` v v2@57 | +0.448 | +0.282 / +0.137 / +0.039 / +0.010 |
+
+  The gain from the opening is large (+0.146). On human positions it averages +0.026 ± 0.014 over the first three quarters, close to noise.
+  It costs about 0.05 against ordinary opponents from the opening. `c1` beats `x1` without ever having met it.
+- `m2` was tested against the one D player it trained with. **Pending:** `x2`, a D player from another start and seed, and each network's value
+  error on human positions with 6s and Ds out.
 - **Do not train on random moves as if the policy had chosen them.** `x1` did for dividends, and its logit gap between paying out and withholding
   grew from 17 to 106 nats.
 
@@ -261,7 +281,7 @@ main policy prefers.
 | D8 | No exploration floor for DIVIDEND | restored withholding was rejected within minutes (2.7) | medium-high |
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
-| D11 | A separate D-train network as a regular opponent | 2.9 | **Pending:** `m2` |
+| D11 | A separate D-train network as an opponent in a small share of games | 2.9 | low: beats that opponent, no clear gain on human positions; **Pending:** `x2` |
 
 **Order of work.** Each step ends with something that runs.
 
