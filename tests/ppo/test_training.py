@@ -6,6 +6,7 @@ import dataclasses
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +21,12 @@ from games import get_game
 from games.g1889_ppo import human_positions
 from games.g1889_starts import load_start_positions
 from mcts.evaluator import NNEvaluator
-from train.checkpoint import load_checkpoint, load_model_from_checkpoint
+from nn import create_model
+from train.checkpoint import load_checkpoint, load_model_from_checkpoint, save_checkpoint
 from train.config import TrainingConfig
 from train.ppo.__main__ import train
 from train.ppo.config import EVAL_POSITIONS, load_config
+from train.ppo.learner import Learner
 from train.ppo.match import Player, play_match
 from train.ppo.vec_env import ROOT
 
@@ -45,7 +48,8 @@ def test_a_search_config_is_refused(tmp_path):
     with pytest.raises(ValueError, match='no "ppo" section'):
         load_config(CONFIGS / "1889-v2b.json")
     data = json.loads((CONFIGS / "1889-v3.json").read_text())
-    for changes, message in ((dict(learning_rat=1), "learning_rat"), (dict(aux_nw_loss_weight=0.1), "auxiliary")):
+    for changes, message in ((dict(learning_rat=1), "learning_rat"), (dict(aux_nw_loss_weight=0.1), "auxiliary"),
+                             (dict(checkpoint_interval=0), "checkpoint_interval")):
         path = tmp_path / "config.json"
         path.write_text(json.dumps(data | changes))
         with pytest.raises(ValueError, match=message):
@@ -70,6 +74,12 @@ def test_training_checkpoints_and_resumes(tmp_path, capsys):
     state = game.new_game(4, 5, 0)
     NNEvaluator(game, model.eval(), CPU, 5).evaluate(state)
 
+    # An older checkpoint, or a new run, would be mixed up with the later ones.
+    with pytest.raises(ValueError, match="already has checkpoint_epoch_0001"):
+        train(config, ppo, CPU, resume=str(path.with_name("checkpoint_epoch_0000.pt")))
+    with pytest.raises(ValueError, match="already has checkpoint_epoch_0001"):
+        train(config, ppo, CPU)
+
     # Two more iterations go on from the same weights, optimizer, and counts.
     resumed = train(dataclasses.replace(config, num_epochs=3), ppo, CPU, resume="latest")
     assert "Resumed" in capsys.readouterr().out
@@ -77,6 +87,7 @@ def test_training_checkpoints_and_resumes(tmp_path, capsys):
     saved: Any = load_checkpoint(path, CPU)["trainer_state"]["ppo"]
     assert saved["iteration"] == 4 and saved["lr_scale"] == first.lr_scale
     assert _logged_iterations(config) == [1, 2, 3, 4, 5, 6]
+    path.with_name("checkpoint_epoch_0002.pt").unlink()
     done = train(config, ppo, CPU, resume=str(path))  # finished already
     assert done.iteration == 4
     for a, b in zip(done.model.parameters(), first.model.parameters(), strict=True):
@@ -118,17 +129,54 @@ def test_stopping_partway_saves_and_resumes_in_the_same_epoch(tmp_path, monkeypa
     assert state["iteration"] == 3 and len(list(path.parent.iterdir())) == 1
 
 
+def test_longer_epochs_after_a_resume_keep_the_numbers_rising(tmp_path):
+    config = tiny_config(num_epochs=3, num_workers=2, checkpoint_interval=1, keep_last_n=2,
+                         checkpoint_dir=str(tmp_path / "checkpoints"), tensorboard_dir=str(tmp_path / "runs"))
+    train(config, tiny_ppo(iterations_per_epoch=1), CPU)
+    longer = train(dataclasses.replace(config, num_epochs=4), tiny_ppo(iterations_per_epoch=2), CPU, resume="latest")
+    assert (longer.iteration, longer.epoch) == (5, 4)
+    names = sorted(path.name for path in (tmp_path / "checkpoints").iterdir())
+    assert names == ["checkpoint_epoch_0002.pt", "checkpoint_epoch_0003.pt"]
+
+
+def test_a_resume_follows_the_config_s_optimizer_settings(tmp_path):
+    config = tiny_config()
+    first = Learner(config, tiny_ppo(), CPU)
+    state = first.state_dict()
+    state["scaler"] = {}  # as a run without fp16 saves it
+    changed = Learner(dataclasses.replace(config, weight_decay=0.1), tiny_ppo(), CPU)
+    changed.load_state_dict(first.average.state_dict(), state)
+    decays = {group["weight_decay"] for optimizer in changed.optimizers for group in optimizer.param_groups}
+    assert decays == {0.0, 0.1}
+
+
+def test_an_opponent_that_cannot_be_played_fails_at_once(tmp_path):
+    config = tiny_config(num_epochs=1, num_workers=2, checkpoint_dir=str(tmp_path / "checkpoints"),
+                         tensorboard_dir=str(tmp_path / "runs"))
+    for changes, message in (
+        (dict(max_players=4), "different inputs"), (dict(auction_pass_payout_cap=2), "auction_pass_payout_cap"),
+        (dict(model_path="nn/transformer-1889-v1.py"), "packed input layout"),
+    ):
+        other = dataclasses.replace(config, **changes)  # type: ignore[arg-type]
+        path = tmp_path / "other" / "checkpoint_epoch_0000.pt"
+        save_checkpoint(path, 0, create_model(other), {}, other, {}, {})
+        with pytest.raises(ValueError, match=message):
+            train(config, tiny_ppo(eval_interval=1, eval_opponents=[str(path)]), CPU)
+    assert not (tmp_path / "runs").exists()  # no games were started
+
+
 def test_matches_run_at_their_interval(tmp_path):
-    """Against its own first checkpoint, by the config's path."""
+    """Against its own first checkpoint, by the config's path, which pruning spares."""
     config = tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1,
                          checkpoint_dir=str(tmp_path / "a"), tensorboard_dir=str(tmp_path / "runs_a"))
     ppo = tiny_ppo(iterations_per_epoch=1)
     train(config, ppo, CPU)
     opponent = tmp_path / "a" / "checkpoint_epoch_0000.pt"
-    config = dataclasses.replace(config, num_epochs=2, checkpoint_dir=str(tmp_path / "b"),
-                                 tensorboard_dir=str(tmp_path / "runs_b"))
+    config = dataclasses.replace(config, num_epochs=3, keep_last_n=1, tensorboard_dir=str(tmp_path / "runs_b"))
     train(config, tiny_ppo(iterations_per_epoch=1, eval_interval=2, eval_opponents=[str(opponent)], eval_games=4,
-                           eval_positions=["opening", "q4"]), CPU)
+                           eval_positions=["opening", "q4"]), CPU, resume="latest")
+    assert sorted(path.name for path in opponent.parent.iterdir()) == [
+        "checkpoint_epoch_0000.pt", "checkpoint_epoch_0002.pt"]
     events = EventAccumulator(config.tensorboard_dir)
     events.Reload()
     tags = [tag for tag in events.Tags()["scalars"] if tag.startswith("match/")]
@@ -147,6 +195,26 @@ def test_init_takes_only_the_weights(tmp_path):
     assert started.iteration == 1
     for a, b in zip(started.average.parameters(), first.average.parameters(), strict=True):
         torch.testing.assert_close(a, b, atol=1e-6, rtol=0)
+
+
+def test_a_hung_worker_does_not_outlive_its_run():
+    code = """
+import os, signal
+from tests.ppo.conftest import tiny_config
+from train.ppo.vec_env import VecEnv
+env = VecEnv(tiny_config(), num_envs=2, num_workers=1)
+env.wait(0); env.wait(1)
+worker = env._workers[0].pid
+os.kill(worker, signal.SIGSTOP)
+print(worker, flush=True)
+os._exit(1)
+"""
+    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=30)
+    worker = Path(f"/proc/{int(result.stdout)}")
+    deadline = time.monotonic() + 5
+    while worker.exists() and "State:\tZ" not in (worker / "status").read_text() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not worker.exists() or "State:\tZ" in (worker / "status").read_text()
 
 
 def test_a_stalled_run_exits():

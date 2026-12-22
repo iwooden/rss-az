@@ -257,7 +257,10 @@ that checkpoint's weights:
 until .venv/bin/python -m train.ppo --config train_configs/1889-v3.json --resume latest; do sleep 5; done
 ```
 
-Its checkpoints work in tournaments, analysis, and live play like any other.
+The config's matches need `checkpoints/1889-v2/checkpoint_epoch_0057.pt`, which
+is not in the repo: copy it over first, or empty `eval_opponents`. The run's
+checkpoints work in tournaments and `utils_18xx.g1889_selfplay_log` like any
+other.
 For a quick comparison, play them without search, from the opening and from
 positions of human games (0 is even, 1 is winning everything):
 

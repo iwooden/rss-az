@@ -13,7 +13,7 @@ from games import get_game
 from train.ppo.config import PPOConfig
 from train.ppo.learner import Learner, Rollout, advantages, forward, keep_chances
 
-from tests.ppo.conftest import tiny_ppo
+from tests.ppo.conftest import tiny_config, tiny_ppo
 
 CPU = torch.device("cpu")
 
@@ -78,6 +78,17 @@ def test_a_rollout_records_what_the_policy_saw_and_did(config):
             torch.testing.assert_close(rollout.gradients.flatten(), gradient.norm(dim=1), atol=1e-3, rtol=1e-3)
             np.testing.assert_array_less(-1, rollout.actors.numpy())
             assert (rollout.actors < rollout.num_players).all()
+    finally:
+        rollout.close()
+
+
+def test_start_files_give_only_the_config_s_player_counts():
+    ppo = tiny_ppo(num_envs=32, opening_weight=0.0)
+    rollout = Rollout(dataclasses.replace(tiny_config(), min_players=4), ppo, CPU, seed=0)
+    try:
+        for g in range(2):
+            rollout.env.wait(g)
+        assert set(rollout.env.num_players.tolist()) == {4, 5}
     finally:
         rollout.close()
 
@@ -172,8 +183,9 @@ def test_config_checks():
 
 
 @pytest.mark.gpu
-def test_an_iteration_on_the_gpu(config):
-    ppo = tiny_ppo(num_envs=64, rollout_steps=16, minibatch_size=128, amp_dtype="float16")
+@pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
+def test_an_iteration_on_the_gpu(config, dtype):
+    ppo = tiny_ppo(num_envs=64, rollout_steps=16, minibatch_size=128, amp_dtype=dtype)
     device = torch.device("cuda")
     learner = Learner(config, ppo, device)
     rollout = Rollout(config, ppo, device, seed=0)

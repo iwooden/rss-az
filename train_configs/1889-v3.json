@@ -34,6 +34,7 @@
   "tensorboard_dir": "runs/1889-v3",
   "num_simulations": 64,
   "search_batch_size": 8,
+  "c_puct_initial": 1.7,
   "c_puct_final": 1.7,
   "fpu_reduction": 0.2,
   "min_real_sims_fraction": 0.5,

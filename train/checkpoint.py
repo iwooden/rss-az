@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
@@ -99,10 +100,12 @@ def find_latest_checkpoint(checkpoint_dir: Path) -> Path | None:
     return checkpoints[-1] if checkpoints else None
 
 
-def cleanup_checkpoints(checkpoint_dir: Path, keep_last_n: int) -> None:
-    """Remove old checkpoints, keeping only the N most recent."""
+def cleanup_checkpoints(checkpoint_dir: Path, keep_last_n: int, keep: Collection[Path] = ()) -> None:
+    """Remove old checkpoints, keeping only the N most recent and those in ``keep``."""
     if not checkpoint_dir.is_dir():
         return
     checkpoints = sorted(checkpoint_dir.glob("checkpoint_epoch_*.pt"))
+    kept = {path.resolve() for path in keep}
     for cp in checkpoints[:-keep_last_n]:
-        cp.unlink()
+        if cp.resolve() not in kept:
+            cp.unlink()

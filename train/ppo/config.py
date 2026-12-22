@@ -118,6 +118,8 @@ def load_config(path: str | Path) -> tuple[TrainingConfig, PPOConfig]:
     config = TrainingConfig(**data)
     if config.aux_nw_loss_weight:
         raise ValueError(f"{path}: PPO does not train the auxiliary net-worth head; set aux_nw_loss_weight to 0")
+    if config.checkpoint_interval < 1 or config.num_workers < 1:
+        raise ValueError(f"{path}: checkpoint_interval and num_workers must be at least 1")
     if config.value_head_lr_scale != 1.0:
         raise ValueError(f"{path}: PPO has one learning rate; set value_head_lr_scale to 1")
     return config, ppo

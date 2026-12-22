@@ -86,11 +86,17 @@ class Rollout:
         from games.g1889_ppo import withhold_probe
         from games.g1889_starts import load_start_positions
 
+        counts = list(config.iter_player_counts())
+        starts = []
+        for path, weight in ppo.starts:
+            positions = load_start_positions(ROOT / path, config.effective_max_players)
+            starts.append((positions.rows[np.isin(positions.num_players, counts)], weight))
+            if not len(starts[-1][0]):
+                raise ValueError(f"{path} has no positions with {counts} players")
         self.env = env = VecEnv(
             config, num_envs=ppo.num_envs, num_workers=config.num_workers, seed=seed,
             opening_weight=ppo.opening_weight,
-            starts=[(load_start_positions(ROOT / path, config.effective_max_players).rows, weight)
-                    for path, weight in ppo.starts],
+            starts=starts,
             player_count_weights=ppo.player_count_weights or None,
         )
         steps, envs, players = ppo.rollout_steps, ppo.num_envs, env.max_players
@@ -176,6 +182,8 @@ class Learner:
         self.scaler = torch.amp.GradScaler(  # type: ignore[attr-defined]
             device.type, init_scale=1024.0, enabled=self.amp_dtype == torch.float16)
         self.iteration = 0  # finished
+        self.epoch = 0  # finished
+        self.epoch_start = 0  # iterations before the epoch in progress
         self.games = 0
         self.decisions = 0
         self.lr_scale = 1.0
@@ -192,6 +200,8 @@ class Learner:
         collected = time.perf_counter()
         metrics = self.update(rollout)
         self.iteration += 1
+        if self.iteration - self.epoch_start >= self.ppo.iterations_per_epoch:
+            self.epoch, self.epoch_start = self.epoch + 1, self.iteration
         self.games += len(finished)
         self.decisions += rollout.done.numel()
         metrics |= {f"games/{name}": value for name, value in played.items()}
@@ -321,6 +331,8 @@ class Learner:
             "optimizers": [optimizer.state_dict() for optimizer in self.optimizers],
             "scaler": self.scaler.state_dict(),
             "iteration": self.iteration,
+            "epoch": self.epoch,
+            "epoch_start": self.epoch_start,
             "games": self.games,
             "decisions": self.decisions,
             "lr_scale": self.lr_scale,
@@ -330,7 +342,13 @@ class Learner:
         self.average.load_state_dict(average)
         self.model.load_state_dict(state["model"])
         for optimizer, saved in zip(self.optimizers, state["optimizers"], strict=True):
+            # The settings are this run's config's, not the checkpoint's.
+            settings = [{k: v for k, v in group.items() if k != "params"} for group in optimizer.param_groups]
             optimizer.load_state_dict(saved)
-        self.scaler.load_state_dict(state["scaler"])
+            for group, configured in zip(optimizer.param_groups, settings, strict=True):
+                group.update(configured)
+        if state["scaler"]:  # empty from a run without fp16
+            self.scaler.load_state_dict(state["scaler"])
         self.iteration, self.games = state["iteration"], state["games"]
+        self.epoch, self.epoch_start = state["epoch"], state["epoch_start"]
         self.decisions, self.lr_scale = state["decisions"], state["lr_scale"]

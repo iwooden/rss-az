@@ -2,8 +2,8 @@
 
 An epoch is ``iterations_per_epoch`` iterations, and ends with a checkpoint and,
 every ``eval_interval`` epochs, matches against ``eval_opponents``. Checkpoints
-are ``train.checkpoint``'s, so tournaments, live play, and analysis load them;
-the model in them is the average of the weights. ``--resume latest`` continues
+are ``train.checkpoint``'s, so tournaments and ``utils_18xx.g1889_selfplay_log``
+load them; the model in them is the average of the weights. ``--resume latest`` continues
 from the newest one with new games, or starts afresh if there is none, so
 this keeps a run going through crashes and hangs (``stall_minutes``):
 
@@ -28,7 +28,8 @@ from train.gpu import detect_gpu
 from train.main import _start_shutdown_listener
 from train.ppo.config import PPOConfig, load_config
 from train.ppo.learner import Learner, Rollout
-from train.ppo.match import Player, load_player, play_match
+from train.ppo.match import PLAYERS, Player, load_player, match_config, play_match
+from train.ppo.vec_env import ROOT
 
 
 class Watchdog:
@@ -41,13 +42,11 @@ class Watchdog:
         if self.minutes:
             faulthandler.dump_traceback_later(self.minutes * 60, exit=True)
 
-    def stop(self) -> None:
-        faulthandler.cancel_dump_traceback_later()
-
 
 def save(learner: Learner, metrics: dict[str, float]) -> Path:
-    """Write the checkpoint of the epoch in progress, over any earlier one of its own."""
-    epoch = (learner.iteration - 1) // learner.ppo.iterations_per_epoch
+    """Write the checkpoint of the epoch just finished or, partway through one,
+    of that one, which its end overwrites."""
+    epoch = learner.epoch - (learner.iteration == learner.epoch_start)
     path = Path(learner.config.checkpoint_dir) / f"checkpoint_epoch_{epoch:04d}.pt"
     partial = path.with_suffix(".tmp")
     state: dict[str, Any] = {"ppo": learner.state_dict(), "ppo_config": dataclasses.asdict(learner.ppo)}
@@ -87,14 +86,44 @@ def evaluate(learner: Learner, opponents: list[Player], writer: SummaryWriter, w
             writer.add_scalar(f"match/{opponent.name}/{position}", result.value, learner.iteration)
 
 
+def refuse_later_checkpoints(directory: Path, resumed: Path | None) -> None:
+    """``--resume latest`` takes the highest number, and pruning removes the
+    lowest: neither may meet checkpoints of an abandoned line of the run."""
+    latest = find_latest_checkpoint(directory)
+    if latest is not None and (resumed is None or latest.name > resumed.name):
+        raise ValueError(f"{directory} already has {latest.name}: use --resume latest, or move it and any other later "
+                         "checkpoints away, or set another checkpoint_dir")
+
+
+def load_opponents(learner: Learner) -> list[Player]:
+    """The evaluation's opponents, checked now rather than after an epoch."""
+    from games.g1889_ppo import human_positions
+
+    ppo, opponents = learner.ppo, [load_player(path, learner.device) for path in learner.ppo.eval_opponents]
+    for opponent in opponents:
+        match_config(Player("this run", learner.average, learner.config), opponent)
+    for position in ppo.eval_positions:
+        if opponents and position != "opening" and not len(human_positions(
+                ROOT / ppo.eval_positions_path, position, PLAYERS, learner.config.effective_max_players)):
+            raise ValueError(f"{ppo.eval_positions_path} has no {PLAYERS}-player positions for {position}")
+    return opponents
+
+
 def train(
     config: TrainingConfig, ppo: PPOConfig, device: torch.device, *, resume: str = "", init: str = "",
 ) -> Learner:
+    """Train until ``config.num_epochs`` epochs are done, or ``q``.
+
+    Leaves the watchdog on, so that it also ends a process that hangs as it exits.
+    """
+    watchdog = Watchdog(ppo.stall_minutes)
+    watchdog.pat()
     torch.manual_seed(config.seed)
     learner = Learner(config, ppo, device)
     checkpoint = None
     if resume:
         checkpoint = find_latest_checkpoint(Path(config.checkpoint_dir)) if resume == "latest" else Path(resume)
+    refuse_later_checkpoints(Path(config.checkpoint_dir), checkpoint)
     if checkpoint is not None:
         saved = load_checkpoint(checkpoint, device)
         state: Any = saved["trainer_state"]
@@ -102,45 +131,42 @@ def train(
             raise ValueError(f"{checkpoint} is not a PPO checkpoint: start from its weights with --init")
         learner.load_state_dict(saved["model_state_dict"], state["ppo"])
         torch.manual_seed(config.seed + learner.iteration)
-        print(f"Resumed {checkpoint} at iteration {learner.iteration}")
+        print(f"Resumed {checkpoint} at iteration {learner.iteration}, epoch {learner.epoch}")
     elif init:
         learner.start_from(load_checkpoint(Path(init), device)["model_state_dict"])
         print(f"Starting from the weights of {init}")
-    # Before the games start: a bad path should fail now, not after an epoch.
-    opponents = [load_player(path, device) for path in ppo.eval_opponents] if ppo.eval_interval else []
-    total = config.num_epochs * ppo.iterations_per_epoch
-    print(f"{sum(p.numel() for p in learner.model.parameters()):,} parameters; iterations {learner.iteration} to {total}")
+    opponents = load_opponents(learner) if ppo.eval_interval else []
+    print(f"{sum(p.numel() for p in learner.model.parameters()):,} parameters; epochs {learner.epoch} to "
+          f"{config.num_epochs} of {ppo.iterations_per_epoch} iterations")
 
     stop = _start_shutdown_listener()
     print("Press q + Enter to save and quit")
-    watchdog = Watchdog(ppo.stall_minutes)
-    watchdog.pat()
-    # purge_step hides what a run logged after the checkpoint it resumes from.
-    writer = SummaryWriter(config.tensorboard_dir, purge_step=learner.iteration + 1 if learner.iteration else None)
+    # purge_step hides what the run logged after the checkpoint it resumes from.
+    writer = SummaryWriter(config.tensorboard_dir, purge_step=learner.iteration + 1)
     writer.add_text("config", f"```\n{config.to_json()}\n{ppo}\n```", learner.iteration)
     rollout = Rollout(config, ppo, device, seed=f"{config.seed}/{learner.iteration}")
     metrics: dict[str, float] = {}
     saved_at = learner.iteration
     try:
-        while learner.iteration < total and not stop.is_set():
+        while learner.epoch < config.num_epochs and not stop.is_set():
             watchdog.pat()
             metrics = learner.iterate(rollout)
             for tag, value in metrics.items():
                 writer.add_scalar(tag, value, learner.iteration)
             print(summary(learner, metrics), flush=True)
-            epoch, partway = divmod(learner.iteration, ppo.iterations_per_epoch)
-            if partway:
+            if learner.iteration != learner.epoch_start:  # partway through an epoch
                 continue
-            if epoch % config.checkpoint_interval == 0:
+            if learner.epoch % config.checkpoint_interval == 0:
                 print(f"Saved {save(learner, metrics)}", flush=True)
                 saved_at = learner.iteration
-                cleanup_checkpoints(Path(config.checkpoint_dir), config.keep_last_n)
-            if opponents and epoch % ppo.eval_interval == 0:
+                cleanup_checkpoints(Path(config.checkpoint_dir), config.keep_last_n,
+                                    [Path(path) for path in ppo.eval_opponents])
+            if opponents and learner.epoch % ppo.eval_interval == 0:
                 evaluate(learner, opponents, writer, watchdog)
         if learner.iteration > saved_at:
             print(f"Saved {save(learner, metrics)}")
     finally:
-        watchdog.stop()
+        watchdog.pat()
         rollout.close()
         writer.close()
     return learner

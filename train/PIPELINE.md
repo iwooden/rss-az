@@ -462,5 +462,8 @@ Notes below name RSS's implementations where they matter
 - **Matches** (`train/ppo/match.py`) play two seats against two at 4 players with
   no search at temperature 0.5. Each side keeps to the moves it was trained with.
   The human positions come from the file that training also starts games from.
-- **Watchdog.** An iteration or an evaluation longer than `stall_minutes` prints
-  every thread's traceback and exits with status 1.
+- **Watchdog.** Startup, an iteration, an evaluation, or an exit longer than
+  `stall_minutes` prints every thread's traceback and exits with status 1.
+- **Checkpoints** are numbered by epoch. A run refuses to start, or to resume an
+  older checkpoint, beside later ones, which `--resume latest` would prefer.
+  Settings such as the weight decay are the config's, not the checkpoint's.

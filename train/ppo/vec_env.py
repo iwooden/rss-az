@@ -24,11 +24,13 @@ are signalled with one-byte pipe messages, and exit when the parent does.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import mmap
 import os
 import random
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -46,6 +48,7 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[2]
 TIMING_NAMES = ("apply", "reset", "enumerate", "fill", "idle")
+_PR_SET_PDEATHSIG = 1  # prctl's, <linux/prctl.h>
 _FILL_CHUNK = 32  # rows filled per float16 conversion: 640 KB, within a core's L2
 
 
@@ -114,6 +117,8 @@ class VecEnv:
         weights = list(player_count_weights if player_count_weights is not None else [1.0] * len(counts))
         if num_envs % groups or num_envs < groups:
             raise ValueError(f"num_envs {num_envs} is not a multiple of groups {groups}")
+        if num_workers < 1:
+            raise ValueError(f"num_workers must be at least 1, got {num_workers}")
         if inputs_dtype not in ("float32", "float16"):
             raise ValueError(f"inputs_dtype must be float32 or float16, got {inputs_dtype!r}")
         if len(weights) != len(counts) or min(weights) < 0 or not sum(weights) > 0:
@@ -406,7 +411,6 @@ class _Worker:
 
     def run(self) -> None:
         import gc
-        import signal
 
         signal.signal(signal.SIGINT, signal.SIG_IGN)  # the parent's EOF stops it
         gc.collect()
@@ -431,6 +435,9 @@ class _Worker:
 
 
 def _worker_main(shared: dict[str, Any]) -> None:
+    # A worker exits on its parent's EOF; if it hangs instead, the kernel kills
+    # it with the parent.
+    ctypes.CDLL(None).prctl(_PR_SET_PDEATHSIG, signal.SIGKILL)
     try:
         _Worker(shared).run()
     except BrokenPipeError:

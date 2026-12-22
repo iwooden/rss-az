@@ -58,6 +58,19 @@ def load_player(path: str | Path, device: torch.device) -> Player:
     return Player(f"{path.parent.name}@{path.stem.rpartition('_')[2]}", model.eval(), config)
 
 
+def match_config(a: Player, b: Player) -> TrainingConfig:
+    """The config their games are played under; raises if they cannot meet."""
+    from games.g1889_tournament import resolve_game_rules
+
+    configs = [a.config, b.config]
+    if packed_layout(a.config) != packed_layout(b.config) or len({c.effective_max_players for c in configs}) > 1:
+        raise ValueError(f"{a.name} and {b.name} read different inputs; play them with train.tournament")
+    config = resolve_game_rules([a.name, b.name], configs).game_config(a.config)
+    if PLAYERS not in config.iter_player_counts():
+        raise ValueError(f"matches are at {PLAYERS} players, which {a.name} was not trained for")
+    return config
+
+
 def play_match(
     a: Player, b: Player, *,
     games: int, positions: Sequence[str] = ("opening",), positions_path: str = PPOConfig.eval_positions_path,
@@ -68,12 +81,9 @@ def play_match(
     Every game started counts, so short ones are not favored.
     """
     from games.g1889_ppo import human_positions
-    from games.g1889_tournament import SEAT_OPTIONS, resolve_game_rules
+    from games.g1889_tournament import SEAT_OPTIONS
 
-    configs = [a.config, b.config]
-    config = resolve_game_rules([a.name, b.name], configs).game_config(a.config)
-    if packed_layout(a.config) != packed_layout(b.config) or len({c.effective_max_players for c in configs}) > 1:
-        raise ValueError(f"{a.name} and {b.name} read different inputs; play them with train.tournament")
+    config = match_config(a, b)
     device = next(a.model.parameters()).device
     num_games = games * len(positions)
     seats = list(itertools.combinations(range(PLAYERS), PLAYERS // 2))
@@ -88,7 +98,7 @@ def play_match(
         starts=[(human_positions(ROOT / positions_path, p, PLAYERS, config.effective_max_players), 1.0) for p in humans],
         player_count_weights=[float(n == PLAYERS) for n in counts],
         sides=np.where(is_a, 0, 1),
-        side_options=[{name: getattr(c, name) for name in SEAT_OPTIONS} for c in configs],
+        side_options=[{name: getattr(c, name) for name in SEAT_OPTIONS} for c in (a.config, b.config)],
     )
     generator = torch.Generator(device).manual_seed(seed)
     unfinished, values = np.ones(num_games, bool), np.zeros_like(is_a, np.float32)

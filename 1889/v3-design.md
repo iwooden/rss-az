@@ -436,7 +436,8 @@ time training on all of them alike.
 **Order of work.** Each step ends with something that runs.
 
 1. **Port the trainer (built).** `python -m train.ppo --config train_configs/1889-v3.json`: D1-D5, D12 and D13, with TensorBoard logging, resume,
-   a watchdog and tests. Its checkpoints are in `train/checkpoint.py`'s format, so tournaments, live play and analysis load them unchanged.
+   a watchdog and tests. Its checkpoints are in `train/checkpoint.py`'s format, so tournaments and `g1889_selfplay_log` load them unchanged
+   (live play, `utils_18xx/live.py`, supports only RSS).
    `train/PIPELINE.md` ("PPO") has the details. D12 is the engine option `auction_no_stalling`. RSS and its v2 lock are not touched.
 2. **Inputs and actions together (D6, D7),** since each breaks checkpoints. Bring layout 4 over from the worktree without the hex rows
    and TRACK's misleading slots 24-25. The engine keeps the full legal set for replay and live play.
