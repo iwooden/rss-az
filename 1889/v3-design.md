@@ -213,9 +213,12 @@ The question is whether that is a trap that better training escapes, or what goo
   kept (KL 0.0013 on other moves). Plain self-play cut that to 0.4% in two minutes and 0.02% in four.
 - **Humans are still far off:** 92% of their games reach the 6s, and no run withholds.
 
-**Inferred:** the ¥65-75 par, 5-train economy is where self-play settles from three directions: forced high pars (`f1`), a D bonus (`y1`) and
-restored withholding (`w1`). These tests change one habit at a time, so a plan that needs withholding, high pars and Ds together could still be
-missed, and all of it is models judging models. Do not reward an economy in the main network. A D player is useful as an *opponent*: `long1`
+- **A start from human play goes the same way.** `h1` began at a clone of the human games (2.12), which withholds 13% of its dividends, as humans do.
+  Within 15 iterations that was 1.6%, soon none, and its games ended at 2.6 5s, 0.06 6s and 0.01 Ds with ¥71 pars.
+
+**Inferred:** the ¥65-75 par, 5-train economy is where self-play settles from four directions: forced high pars (`f1`), a D bonus (`y1`),
+restored withholding (`w1`) and human play as a whole (`h1`). The first three change one habit at a time; `h1` changed all of them, though only as far as its
+clone had learned them (0.3 Ds a game against most human games). All of it is models judging models. Do not reward an economy in the main network. A D player is useful as an *opponent*: `long1`
 lost to one, and humans will play that way (2.9).
 
 ### 2.8 League and randomized starts
@@ -387,6 +390,30 @@ time training on all of them alike.
 
   The value error on human games is about the same (0.217 against 0.222). This is one run of each. The gain is small beside twice the games, so
   the number of games is not the only thing that limits these runs.
+
+### 2.12 Starting from human play
+
+`h1` ran for 75 minutes with `s1`'s settings (2.11), but from the clone of 2.9 instead of `long1`, and with a penalty for moving away from the clone
+(weight 0.1 × the KL divergence, falling to 0.01 by the end).
+
+- **PPO made up for a much weaker start.** The clone loses to v2 by 0.40. At the end, 384 games a cell, ± 0.017 or less:
+
+  | Match | Opening | Start of SR1 | Human games, quarters 1 / 2 / 3 |
+  |---|---|---|---|
+  | `h1` v `s1` | -0.047 | -0.056 | -0.016 / +0.002 / -0.018 |
+  | `h1` v v2@57 | +0.455 | +0.371 | +0.265 / +0.113 / +0.037 |
+
+- **It stays closer to human play, less so as it trains.** On the 44 games the clone never saw:
+
+  | Network | Picks the human's move | Nats a human move | Value error, rescaled |
+  |---|---|---|---|
+  | `s1` | 57.5% | 2.86 | 0.194 |
+  | the clone | 71.0% | 0.80 | 0.215 |
+  | `h1`, iteration 60 | 66.4% | 1.40 | 0.198 |
+  | `h1`, the end (355) | 62.5% | 2.23 | 0.195 |
+
+- So it is a way to a network that expects human moves more, at a cost of about 0.05 from the opening and nothing measurable later. It does not improve
+  the value head. One run; a penalty that does not fade is untested.
 
 ## 3. What to build
 
