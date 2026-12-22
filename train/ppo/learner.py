@@ -36,7 +36,7 @@ def forward(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """fp32 logits (illegal slots at about -1e9) and every player's value."""
     with torch.autocast(inputs.device.type, amp_dtype, enabled=amp_dtype is not None):
-        logits, values = model(inputs if amp_dtype is not None else inputs.float(), legal)
+        logits, values = model(inputs, legal)
     return logits.float(), values.float()
 
 

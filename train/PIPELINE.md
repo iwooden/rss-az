@@ -425,3 +425,41 @@ Notes below name RSS's implementations where they matter
   `phase_conditioning`, `d_proj`, and `price_slot_fourier_bands` are v2-only,
   `relation_input_mixing` is v3-only, and `zero_sum_values` is v3's and 1889's.
   Engine flags `v3_behavior` and `acq_same_president` are independent of the model (see `README.md`).
+
+## PPO (`train/ppo/`)
+
+`python -m train.ppo` trains 1889 without search or replay. Its settings are the
+`"ppo"` section of the config (`PPOConfig`); the evidence for them is in
+[`1889/v3-design.md`](../1889/v3-design.md). Where it departs from textbook PPO:
+
+- **Every seat learns.** All players in all games play the current weights,
+  sampling from the raw policy at temperature 1.
+- **Advantages.** The critic predicts every player's terminal value. GAE runs
+  over all decisions, whoever makes them, once for each player, without a
+  discount; the policy trains on the actor's own. Advantages are normalized over
+  the iteration's decisions that had a choice, and only those train the policy.
+- **Row sampling.** An iteration trains once, on about `keep_fraction` of its
+  decisions. A row's chance is proportional to the length of its policy gradient
+  on the logits, |advantage| times that of log pi, between `keep_floor` and 1,
+  and its loss is weighted by 1 / chance, so the expected gradient is all rows'.
+- **Learning rate.** No schedule: a warmup, then a factor that rises 10% after an
+  iteration whose KL ended below `target_kl` / 1.5 and falls by 1.3 above
+  `target_kl` × 1.5. The KL is measured in the pass's last quarter, over moves
+  that had a probability above e^-6.
+- **Averaged weights.** Checkpoints' `model_state_dict` and the matches use a
+  moving average over iterations. The trained weights are in `trainer_state`.
+- **Losses.** The value loss is the mean squared error on the GAE targets, over
+  the players in the game, unclipped. The entropy bonus is constant.
+- **Overflow.** With fp16, a step whose gradient is not finite is skipped for
+  both optimizers (`ppo/skipped_steps`).
+- **Games run on** from one iteration to the next: a rollout stops them anywhere,
+  and bootstraps from the critic. A resume starts new games, so its first few
+  iterations see more early decisions than usual. It restores weights, optimizers,
+  and counts, but not the RNG state.
+- **Start positions** only have to offer a move under the run's engine options,
+  which may differ from those their file was made under.
+- **Matches** (`train/ppo/match.py`) play two seats against two at 4 players with
+  no search at temperature 0.5. Each side keeps to the moves it was trained with.
+  The human positions come from the file that training also starts games from.
+- **Watchdog.** An iteration or an evaluation longer than `stall_minutes` prints
+  every thread's traceback and exits with status 1.

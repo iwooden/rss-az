@@ -5,7 +5,9 @@
 - The current branch (`az-1889`) adapts the engine and training pipeline to
   Shikoku 1889, a standard 18xx game, alongside Rolling Stock Stars. Docs for
   this work, including the rules spec and model blueprint, live in
-  [`1889/`](1889/).
+  [`1889/`](1889/). 1889's runs up to v2 trained by search (`python -m train`);
+  v3 trains by PPO self-play without it (`python -m train.ppo`,
+  [`1889/v3-design.md`](1889/v3-design.md)).
 - The RSS work on `main` develops and trains a successor to
   `nn/transformer-v2.py` (`nn/transformer-v3.py`, currently trained with
   `train_configs/v3-09-20-26.json`). A v2 checkpoint performed well against
@@ -38,7 +40,8 @@
   and the token spec for the model being changed (`token-data.md` for v2,
   `token-data-v3.md` for v3) as needed, checking their claims against current
   code. `train/PIPELINE.md` lists where search, self-play targets, and training
-  depart from textbook AlphaZero; read it before changing or diagnosing them.
+  depart from textbook AlphaZero, and `train/ppo/` from textbook PPO; read it
+  before changing or diagnosing them.
   Read files relevant to the task; these references are not a mandatory tour.
 
 ## Boundaries worth preserving

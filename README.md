@@ -33,6 +33,7 @@ for development guidance.
   Cython search helpers.
 - `train/` - self-play workers, replay buffer, trainer, checkpointing,
   TensorBoard logging, analysis-game rendering, and tournament tools.
+  `train/ppo/` trains 1889 by policy gradient instead, without search.
 - `train_configs/` - JSON training configs. `bigger-multi.json` is the current
   transformer-v2 mixed 3-5 player config; `1889-v0.json` is the first Shikoku 1889
   run, and `1889-v0-smoke.json` its local smoke test (run with `--no-compile`).
@@ -40,6 +41,7 @@ for development guidance.
   `nn/transformer-1889-v1.py` ([`1889/v1-design.md`](1889/v1-design.md)), and
   `1889-v2.json` and `1889-v2-smoke.json` the third's, on
   `nn/transformer-1889-v2.py` ([`1889/v2-design.md`](1889/v2-design.md)).
+  `1889-v3.json` is for `train.ppo` ([`1889/v3-design.md`](1889/v3-design.md)).
   [`1889/model-design.md`](1889/model-design.md) Section 11 is the runs' runbook:
   11.1 for v1's launch, with `cloud/setup.sh` and `cloud/profile_1889.py`, 11.2
   for v0's run, with `cloud/rescale_1889.py` and `train/capacity_probe.py`, and
@@ -244,6 +246,24 @@ local GPU:
 
 ```bash
 .venv/bin/python -m train --config train_configs/1889-v2-smoke.json --no-compile
+```
+
+Train 1889 by PPO self-play, without search ([`1889/v3-design.md`](1889/v3-design.md)).
+The loop resumes the run after a crash, or after its watchdog ends a hung one,
+and stops at the last epoch or on `q` + Enter. `--init CHECKPOINT` starts from
+that checkpoint's weights:
+
+```bash
+until .venv/bin/python -m train.ppo --config train_configs/1889-v3.json --resume latest; do sleep 5; done
+```
+
+Its checkpoints work in tournaments, analysis, and live play like any other.
+For a quick comparison, play them without search, from the opening and from
+positions of human games (0 is even, 1 is winning everything):
+
+```bash
+.venv/bin/python -m train.ppo.match checkpoints/1889-v3/checkpoint_epoch_0010.pt \
+  checkpoints/1889-v2/checkpoint_epoch_0057.pt --games 512
 ```
 
 Watch training metrics:
