@@ -10,7 +10,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 
 1. **Replace AlphaZero self-play with PPO self-play.** Search was not improving v2's policy, so training on it had little
    to teach (2.1). PPO on one local GPU passed v2@57 within minutes and kept improving (2.2).
-2. **Use a network about a third of v2's size:** d_model 192, 8 layers, 4.4M parameters (2.3).
+2. **Use a network about a third of v2's size:** d_model 192, 8 layers, 4.4M parameters (2.3, 2.13).
 3. **Train the critic on fresh games, and on their final results rather than GAE targets** (2.4, 2.13). It is the largest gain from one change so far, measured from trained
    networks. From random weights it hurts, so switch once play has settled (`value_targets`, `final_from`).
    Start half the games from varied positions, which helps a little on human-like ones (2.8).
@@ -487,12 +487,28 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   | `finlong` at 2,880 v `s1` | +0.267 | +0.213 | +0.195 / +0.125 / +0.069 |
 
   **Against strangers the second half gained more.** Alone among three of a network neither had met, averaged over three such networks, it went from +0.088 to +0.188 from SR1 and from
-  +0.153 to +0.197 in quarter 1. **Pending:** whether the flattening is the learning rate or the size.
+  +0.153 to +0.197 in quarter 1. The flattening is partly the learning rate (next point) and not the size (below).
+- **End a long run with small steps.** From `finlong` at 2,880, 240 more iterations at `learning_rate` 0.00005 (`cool`) or, as before, at about 0.00024 (`warm`), 20 minutes each, ± 0.01:
+
+  | Match | Opening | Start of SR1 | Human games, quarters 1 / 2 / 3 |
+  |---|---|---|---|
+  | `cool` v `warm` | +0.110 | +0.013 | +0.024 / +0.013 / +0.014 |
+  | `cool` v its start | +0.157 | +0.029 | +0.034 / +0.025 / +0.021 |
+  | `warm` v its start | +0.140 | +0.002 | +0.014 / +0.008 / -0.002 |
+
+  `cool` is the strongest network so far. The averaged weights alone did not do this. **Pending:** whether 480 more such iterations go on helping.
 - **Credit over a shorter range is as good or slightly better.** Against λ 0.98 on final results, 480 iterations, one seed: λ 0.95 +0.042 from the opening, -0.002 from SR1,
   +0.026 and +0.012 in quarters 1 and 2; λ 0.995 -0.030, -0.048, -0.053 and -0.014.
-- **Size gains a little a game, nothing a minute.** 13.7M parameters against 4.4M from the same start. Under GAE targets: level after the same number of games (+0.018 opening,
-  within 0.005 elsewhere). On final results: +0.103 from the opening, +0.040 from SR1, +0.012 and +0.005 in quarters 1 and 2 after the same games (80 minutes against 39), but -0.002, -0.036,
-  -0.034 and -0.036 after roughly the same time. **Pending:** 1,440 iterations of the large one against `finlong`.
+- **A larger network is no stronger for the same games, and weaker for the same time.** 13.7M parameters against 4.4M, same start and seed, two against two, ± 0.01:
+
+  | Large against small | Opening | Start of SR1 | Human games, quarters 1 / 2 / 3 |
+  |---|---|---|---|
+  | GAE targets, 480 iterations each | +0.018 | +0.004 | +0.005 / -0.002 / -0.001 |
+  | final results, 480 each | +0.103 | +0.040 | +0.012 / +0.005 / +0.004 |
+  | final results, 1,440 each | +0.092 | -0.005 | +0.006 / +0.010 / +0.018 |
+  | final results, 1,440 v 2,880: about 4 hours each | -0.108 | -0.081 | -0.032 / -0.023 / -0.005 |
+
+  From 480 to 1,440 iterations it improves as the small one does (+0.100 from SR1, +0.098 in quarter 1), so nothing suggests that it pulls ahead later.
 - **Practice against strangers makes no stronger player than plain self-play, but may steady the bidding.** In 30% of games one learning seat met three copies of an older network from a pool. Each run against a control
   given the same start and minutes of its own games:
 
@@ -506,6 +522,10 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   From the opening, alone among nine such networks, `mix2` and `mix3` average +0.18 ± 0.08 above their controls, and `mixa` -0.05 ± 0.10. **Pending:** a repeat from `finlong` at 2,880.
 - **An opening score against one unfamiliar network says little.** Ten networks alone at the same nine tables: one score is mostly the table (standard deviation 0.21) and the pairing
   (0.21), and hardly the network (0.04). Five checkpoints of `finlong` range from -0.46 to +0.71 and all average +0.05 to +0.16. Even a mean over nine tables is only good to ± 0.07.
+- **Varied games did not help.** With half the games drawn from a family (6 to 19 trains before the Ds, banks of ¥4,100 to ¥12,000), `famf` loses to its control `flc` by -0.132 from the
+  opening, -0.043 from SR1, -0.027 and -0.010 in quarters 1 and 2, and buys the same trains in the normal game. **Inferred:** few 6s and Ds are what self-play settles on, not a lack of
+  exposure to them.
+- **Nor did a larger entropy bonus in the auction** (`aent`, six times as large, against `flc`: within 0.012 everywhere). The auction's entropy rose, then fell back.
 - **A pull towards a slow average of itself did not help either** (`nsf`, 90 minutes, against `mixc`: -0.031, -0.026, -0.028, -0.013 and -0.007).
 - **A network trained only to beat `fin2` found its auction, not its play.** After 45 minutes alone among three `fin2` it scores +0.405 from the opening, but -0.021 from SR1 and -0.034 in
   quarter 1. It is a short search for weaknesses, not proof that there are none.
@@ -521,7 +541,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
 | # | Decision | Rests on | Confidence |
 |---|---|---|---|
 | D1 | Train by PPO self-play instead of search and a replay buffer | 2.1, 2.2 | high |
-| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high for GAE targets: three times the parameters gained nothing; on final results a little a game and nothing a minute, longer run pending |
+| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours. 4 attention heads (48 wide) were carried over from v2, untested; 3 and 6 are queued |
 | D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high from a trained start (two seeds, two machines, and a lead that grew to 1,440 iterations); from random weights use GAE targets first |
 | D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | medium: a small, measured gain on human positions, no cost from the opening |
 | D5 | No past opponents and no pool of other networks | 2.8, 2.13 | medium-high: three pools were no stronger than plain self-play of the same length; whether they steady the bidding is open |
