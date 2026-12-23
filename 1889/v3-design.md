@@ -469,7 +469,10 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   In self-play both buy 0.3-1.0 6s and 0.1-0.6 Ds a game, with no reward for it; the controls mostly stay below 0.2 and 0.1.
 - **From random weights they make it weaker.** After 300 iterations with the lower learning-rate ceiling (2.2), final results against GAE targets: -0.247 from the opening, -0.140 from
   SR1, -0.146 and -0.036 in quarters 1 and 2. **Inferred:** while play changes fast and blunders decide games, results are stale and mostly luck. So
-  `value_targets` is `"gae"` by default. **Pending:** GAE targets first and final results after 300 iterations, against GAE targets throughout.
+  `value_targets` is `"gae"` by default.
+- **Switching to them once play has settled works.** Both from the same 300 iterations on GAE targets (random weights, seed 42), then 600 more on final results or on GAE targets
+  (about 75 minutes in all on the 5090): final results win by +0.089 from the opening, +0.045 from SR1, +0.052, +0.016 and +0.006 in quarters 1 to 3 (± 0.01). After those 900 iterations the
+  run is level with `s1` after the auction (-0.003 from SR1, +0.027 and +0.035 in quarters 1 and 2) and 0.14 behind `finlong` at 1,440.
 - **Long runs on them keep improving, then flatten.** `finlong` is seed 12's run continued to 2,880 iterations (775,000 games, 3.8 hours on the 5090); `zlong` is its control
   continued on GAE targets. Two against two, ± 0.01:
 
@@ -563,6 +566,9 @@ and in the first and second quarters. Read an auction or two before trusting the
   positions may be flattered: `l2`, with varied starts, was only 0.016 and 0.051 ahead of `p1`, without, in the first two quarters. Since then
   17 of the 33 four-player games are held out (`human_starts_v3_{train,test}.npz`), in `1889-v3.json` and its matches.
 - **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
+- **The company auction is the weakest part of the network's play.** The move audit of `finlong` (480 decisions of its own games, 64 play-outs an option): the best option beats its first choice
+  by 0.219 ± 0.041 when it chooses to buy, bid or pass in the auction, against 0.040 ± 0.006 over all kinds of decision (0.126 ± 0.031 and 0.046 ± 0.006 on human positions). It takes its first
+  choice 91% of the time. Under test: more varied bidding, and extra practice of the auction alone.
 - **The move audit finds blunders, not habits.** It plays out alternatives with the network's own policy in every seat, so a move that pays only if the
   player or the table then plays differently looks bad.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
