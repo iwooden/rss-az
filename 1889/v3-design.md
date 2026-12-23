@@ -96,6 +96,9 @@ Self-play PPO: every seat plays the current policy; the critic predicts every pl
 
   So one of three runs got stuck at the old ceiling and neither of two at the new one: too few to call it cured, but it costs nothing.
   `1889-v3.json` has the new ceiling.
+- **Every run from random weights first settles on ¥65 pars and about one 5 a game, and leaves that at its own time.** Of eight on the 5090, four left at about iterations
+  150, 210, 240 (`fslr`) and 270, and four had not by 300: `fsc`, both runs on final results (2.13), and one with another network design. "Stuck" may only mean late.
+  A match after 300 iterations therefore compares mostly who left first. To compare designs, let each copy a trained network, then train it on (as the size test did, 2.13).
 - **A distilled start saves about an hour and a half, not strength.** At 45 minutes `s2` loses to `p1`'s and `l1`'s final checkpoints by
   -0.229 and -0.247 (± 0.014). After 88 more (`s2c`, 133 minutes in all) it is level with both from the opening, scores +0.370 ± 0.010 against v2
   and beats its own 45-minute checkpoint by +0.408 ± 0.011. From human positions it scores +0.182 ± 0.015 (first quarter) and +0.037 ± 0.017
@@ -469,7 +472,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   In self-play both buy 0.3-1.0 6s and 0.1-0.6 Ds a game, with no reward for it; the controls mostly stay below 0.2 and 0.1.
 - **From random weights they make it weaker.** After 300 iterations with the lower learning-rate ceiling (2.2), final results against GAE targets: -0.247 from the opening, -0.140 from
   SR1, -0.146 and -0.036 in quarters 1 and 2. **Inferred:** while play changes fast and blunders decide games, results are stale and mostly luck. So
-  `value_targets` is `"gae"` by default.
+  `value_targets` is `"gae"` by default. But both runs on final results were still in the ¥65 phase (2.2), so they may only be later out of it.
 - **Switching to them once play has settled works.** Both from the same 300 iterations on GAE targets (random weights, seed 42), then 600 more on final results or on GAE targets
   (about 75 minutes in all on the 5090): final results win by +0.089 from the opening, +0.045 from SR1, +0.052, +0.016 and +0.006 in quarters 1 to 3 (± 0.01). After those 900 iterations the
   run is level with `s1` after the auction (-0.003 from SR1, +0.027 and +0.035 in quarters 1 and 2) and 0.14 behind `finlong` at 1,440.
@@ -526,6 +529,8 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   opening, -0.043 from SR1, -0.027 and -0.010 in quarters 1 and 2, and buys the same trains in the normal game. **Inferred:** few 6s and Ds are what self-play settles on, not a lack of
   exposure to them.
 - **Nor did a larger entropy bonus in the auction** (`aent`, six times as large, against `flc`: within 0.012 everywhere). The auction's entropy rose, then fell back.
+- **Two other readouts did not win from random weights,** but the test was poor. Against `fslr`, 300 iterations: a readout for each kind of decision (`hdlr`) -0.074 from the opening, -0.039 from SR1,
+  -0.047 in quarter 1; the same with the choices compared (`hdclr`) -0.112, -0.133 and -0.099, still in the ¥65 phase (2.2). **Pending:** both again from copies of `s1`, with 3 and 6 attention heads.
 - **A pull towards a slow average of itself did not help either** (`nsf`, 90 minutes, against `mixc`: -0.031, -0.026, -0.028, -0.013 and -0.007).
 - **A network trained only to beat `fin2` found its auction, not its play.** After 45 minutes alone among three `fin2` it scores +0.405 from the opening, but -0.021 from SR1 and -0.034 in
   quarter 1. It is a short search for weaknesses, not proof that there are none.
@@ -541,7 +546,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
 | # | Decision | Rests on | Confidence |
 |---|---|---|---|
 | D1 | Train by PPO self-play instead of search and a replay buffer | 2.1, 2.2 | high |
-| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours. 4 attention heads (48 wide) were carried over from v2, untested; 3 and 6 are queued |
+| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours. 4 attention heads (48 wide) were carried over from v2, untested; 3 and 6, and other readouts, are queued |
 | D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high from a trained start (two seeds, two machines, and a lead that grew to 1,440 iterations); from random weights use GAE targets first |
 | D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | medium: a small, measured gain on human positions, no cost from the opening |
 | D5 | No past opponents and no pool of other networks | 2.8, 2.13 | medium-high: three pools were no stronger than plain self-play of the same length; whether they steady the bidding is open |
