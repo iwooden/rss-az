@@ -230,6 +230,12 @@ The question is whether that is a trap that better training escapes, or what goo
   and ¥74, while scoring -0.222, -0.158 and -0.076 (± 0.02) against `c1` at 10, 20 and 30 minutes.
 - **Withholding is rejected, not forgotten.** In `w1`, the policy of `c1` was reset to withhold at 20% of its dividend decisions, with everything else
   kept (KL 0.0013 on other moves). Plain self-play cut that to 0.4% in two minutes and 0.02% in four.
+- **But sometimes it pays, and no network can find out when.** 100 dividends from 100 self-play games of `cool`, each side played out 96 times: withholding costs 0.143 ± 0.020 on average and is
+  worse by two standard errors in 81, but better in 5, by up to 0.35. `cool` gives it at most 0.007%, so training never sees it. A second sample of 40, where withholding buys a train at
+  once: -0.106 ± 0.033 on average, clearly better in 4. In a game the user reviewed, KO spent its last yen in OR 4.1 and paid out ever after, so no token and no hex upgrade was
+  affordable; withholding in OR 5.1 was better by 0.18, and led to 1.25 6s instead of none. **Pending:** two runs that keep withholding at 5% throughout.
+- **It is one case of a general fault: near-certain, and sometimes wrong.** Of 530 audited decisions of `finlong` with a first choice above 99.9%, the second choice was better by two standard
+  errors in 11% (2% by chance). On average the sure choice is right (the second costs about 0.1).
 - **Humans are still far off:** 92% of their games reach the 6s, and no run withholds.
 
 - **A start from human play goes the same way.** `h1` began at a clone of the human games (2.12), which withholds 13% of its dividends, as humans do.
@@ -528,6 +534,8 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
 - **Varied games did not help.** With half the games drawn from a family (6 to 19 trains before the Ds, banks of ¥4,100 to ¥12,000), `famf` loses to its control `flc` by -0.132 from the
   opening, -0.043 from SR1, -0.027 and -0.010 in quarters 1 and 2, and buys the same trains in the normal game. **Inferred:** few 6s and Ds are what self-play settles on, not a lack of
   exposure to them.
+- **Extra practice of the auction gains next to nothing.** An eighth of the environments playing only auctions (`drill`, 60 minutes from `finlong` at 2,880) against the same hour of plain play: +0.023 from the
+  opening, +0.016 from SR1, +0.012 and +0.016 in quarters 1 and 2 (± 0.01), and level for a lone seat from the opening.
 - **Nor did a larger entropy bonus in the auction** (`aent`, six times as large, against `flc`: within 0.012 everywhere). The auction's entropy rose, then fell back.
 - **Two other readouts did not win from random weights,** but the test was poor. Against `fslr`, 300 iterations: a readout for each kind of decision (`hdlr`) -0.074 from the opening, -0.039 from SR1,
   -0.047 in quarter 1; the same with the choices compared (`hdclr`) -0.112, -0.133 and -0.099, still in the ¥65 phase (2.2). **Pending:** both again from copies of `s1`, with 3 and 6 attention heads.
@@ -548,11 +556,11 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
 | D1 | Train by PPO self-play instead of search and a replay buffer | 2.1, 2.2 | high |
 | D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours. 4 attention heads (48 wide) were carried over from v2, untested; 3 and 6, and other readouts, are queued |
 | D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high from a trained start (two seeds, two machines, and a lead that grew to 1,440 iterations); from random weights use GAE targets first |
-| D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | medium: a small, measured gain on human positions, no cost from the opening |
+| D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | low to medium: a small gain on human positions, no cost from the opening, but from one pair of 20-minute runs on GAE targets, and judged on positions the varied run had started games from |
 | D5 | No past opponents and no pool of other networks | 2.8, 2.13 | medium-high: three pools were no stronger than plain self-play of the same length; whether they steady the bidding is open |
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only. Weakest on the hex rows: they were judged by value error, which GAE targets limited (2.13), not by tile play |
 | D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that nothing is lost; no gain seen in 75 minutes, so optional |
-| D8 | No exploration floor for DIVIDEND | restored withholding was rejected within minutes (2.7) | medium-high |
+| D8 | Open again: an exploration floor for DIVIDEND | 2.7: `w1` rejected withholding on average, but it pays in some 5% of cases that training never sees | pending |
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
