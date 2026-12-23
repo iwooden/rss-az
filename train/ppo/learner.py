@@ -167,32 +167,58 @@ class Rollout:
 
 
 class FinalResults:
-    """Decisions held back until their games end, to train the critic on the results."""
+    """Decisions held back until their games end, to train the critic on the results.
 
-    def __init__(self, share: float, num_envs: int, device: torch.device) -> None:
+    They keep their places in fixed blocks of memory: on ROCm, blocks that grow
+    and shrink with the games fill the card within a few iterations.
+    """
+
+    def __init__(self, share: float, rollout: Rollout) -> None:
+        steps, envs, players = rollout.terminal.shape
+        # Room for 12 rollouts' decisions; a game lasts about 7, and one waits for half of it.
+        room, device = int(12 * share * steps * envs) + 1, rollout.done.device
         self.share = share
-        self.over = torch.zeros(num_envs, dtype=torch.long, device=device)  # games each environment has finished
-        self.waiting: tuple[torch.Tensor, ...] | None = None
+        self.inputs = rollout.inputs.new_zeros(room, rollout.inputs.shape[2])
+        self.legal = rollout.legal.new_zeros(room, rollout.legal.shape[2])
+        self.results = rollout.terminal.new_zeros(room, players)
+        self.players, self.env, self.game = torch.zeros(3, room, dtype=torch.long, device=device)
+        self.waiting, self.ready = torch.zeros(2, room, dtype=torch.bool, device=device)
+        self.over = torch.zeros(envs, dtype=torch.long, device=device)  # games each environment has finished
 
-    def add(self, rollout: Rollout) -> tuple[torch.Tensor, ...]:
-        """Hold back a share of the rollout's decisions, and let go of those
-        held so far whose games it ended: their (inputs, legal, seated players, results)."""
-        steps, done = rollout.steps, rollout.done.long()
-        t, n = torch.nonzero(torch.rand(done.shape, device=done.device) < self.share, as_tuple=True)
+    def add(self, rollout: Rollout) -> None:
+        """Hold back a share of the rollout's decisions, and give those held
+        whose games it ended their results."""
+        done = rollout.done.long()
+        chosen = torch.nonzero(torch.rand(done.shape, device=done.device) < self.share)
+        places = torch.nonzero(~(self.waiting | self.ready)).squeeze(1)[:len(chosen)]
+        t, n = chosen[torch.randperm(len(chosen), device=done.device)[:len(places)]].unbind(1)
         games = self.over + done.cumsum(0) - done  # each decision's game, counted in its environment
-        new = (rollout.inputs[:steps][t, n], rollout.legal[:steps][t, n], rollout.num_players[t, n], n, games[t, n])
-        inputs, legal, players, n, game = (
-            tuple(map(torch.cat, zip(self.waiting, new, strict=True))) if self.waiting else new)
+        self.inputs[places], self.legal[places] = rollout.inputs[t, n], rollout.legal[t, n]
+        self.players[places], self.env[places], self.game[places] = rollout.num_players[t, n], n, games[t, n]
+        self.waiting[places] = True
+
         ended = done.sum(0)
         results = rollout.terminal.new_zeros(len(ended), int(ended.max()) + 1, rollout.terminal.shape[2])
         at, env = torch.nonzero(done, as_tuple=True)
         results[env, (games - self.over)[at, env]] = rollout.terminal[at, env]
-        order = game - self.over[n]  # among the games the environment ended in this rollout
-        ready = order < ended[n]
-        self.waiting = tuple(x[~ready] for x in (inputs, legal, players, n, game))
+        order = self.game - self.over[self.env]  # among the games the environment ended in this rollout
+        now = torch.nonzero(self.waiting & (order < ended[self.env])).squeeze(1)
+        self.results[now] = results[self.env[now], order[now]]
+        self.waiting[now], self.ready[now] = False, True
         self.over += ended
-        seated = torch.arange(results.shape[2], device=n.device) < players[ready][:, None]
-        return inputs[ready], legal[ready], seated.float(), results[n[ready], order[ready]]
+
+    def take(self, batches: int, size: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """The places of ready decisions, (batches, size), and which players of
+        them to train on: none where there were too few. They are free again at the next ``add``."""
+        ready = torch.nonzero(self.ready).squeeze(1)
+        ready = ready[torch.randperm(len(ready), device=ready.device)[:batches * size]]
+        self.ready[ready] = False
+        # Spread over the batches, the short ones filled up with place 0.
+        places = torch.zeros(batches * size, dtype=torch.long, device=ready.device)
+        places[:len(ready)] = ready
+        seated = torch.arange(self.results.shape[1], device=ready.device) < self.players[places][:, None]
+        seated[len(ready):] = False
+        return places.view(size, batches).T, seated.view(size, batches, -1).transpose(0, 1).float()
 
 
 class Learner:
@@ -210,7 +236,7 @@ class Learner:
         self.amp_dtype = amp_dtype(ppo, device)
         self.scaler = torch.amp.GradScaler(  # type: ignore[attr-defined]
             device.type, init_scale=1024.0, enabled=self.amp_dtype == torch.float16)
-        self.final_results = FinalResults(ppo.final_share, ppo.num_envs, device) if ppo.value_targets == "final" else None
+        self.final_results: FinalResults | None = None
         self.iteration = 0  # finished
         self.epoch = 0  # finished
         self.epoch_start = 0  # iterations before the epoch in progress
@@ -273,19 +299,24 @@ class Learner:
         rows = rows[torch.rand(len(rows), device=device) < chances[rows]]
         minibatches = rows[:len(rows) // size * size].view(-1, size)
         assert len(minibatches), "an iteration keeps less than a minibatch"
-        final = self.final_results.add(rollout) if self.final_results else None
-        # The critic's own rows, if it has any, are spread evenly over the minibatches.
-        final_rows = torch.randperm(len(final[0]) if final else 0, device=device).tensor_split(len(minibatches))
+        final = None
+        places, in_final = torch.zeros(2, len(minibatches), 0, device=device)
+        if ppo.value_targets == "final":
+            # The critic has rows of its own: up to a quarter more than are held
+            # back an iteration, so that when many games end at once it catches up.
+            final = self.final_results = self.final_results or FinalResults(ppo.final_share, rollout)
+            final.add(rollout)
+            places, in_final = final.take(len(minibatches), round(1.25 * size * ppo.final_share / ppo.keep_fraction))
 
         for optimizer in self.optimizers:
             for group in optimizer.param_groups:
                 group["lr"] = self.learning_rate
         self.model.train()
         history = []
-        for i, j in zip(minibatches, final_rows, strict=True):
+        for i, j, players in zip(minibatches, places, in_final, strict=True):
             x, mask = inputs[i], legal[i]
             if final:
-                x, mask = torch.cat([x, final[0][j]]), torch.cat([mask, final[1][j]])
+                x, mask = torch.cat([x, final.inputs[j]]), torch.cat([mask, final.legal[j]])
             logits, values = forward(self.model, x, mask, self.amp_dtype)
             logits = logits[:size]
             weight = 1 / chances[i]
@@ -298,7 +329,7 @@ class Learner:
             policy_loss = -(torch.min(ratio * advantage[i], clipped * advantage[i]) * decided).sum()
             entropy = -((log_probs.exp() * log_probs.clamp_min(-50)).sum(1) * decided).sum()
             if final:
-                values, wanted, valued = values[size:], final[3][j], final[2][j]
+                values, wanted, valued = values[size:], final.results[j], players
             else:
                 wanted, valued = targets[i], seated[i] * weight[:, None]
             value_loss = ((values - wanted).square() * valued).sum() / valued.sum().clamp_min(1e-8)
@@ -324,7 +355,7 @@ class Learner:
             "ppo/learning_rate": self.learning_rate,
             "ppo/skipped_steps": skipped,
             "ppo/trained_share": minibatches.numel() / len(actions),
-            "ppo/final_rows": len(final[0]) if final else 0,
+            "ppo/final_rows": int(in_final[..., 0].sum()) if final else 0,
         }
         self._adapt_learning_rate(final_kl)
         self._update_average()

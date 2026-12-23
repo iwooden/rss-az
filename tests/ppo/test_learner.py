@@ -45,24 +45,31 @@ def test_decisions_wait_for_their_own_game_s_result():
     rng, steps, envs = np.random.default_rng(3), 6, 40
     ends = np.where(rng.random((5 * steps, envs)) < 0.12, 1, 0)
     ends[-1] = 1
-    game = (np.cumsum(ends, 0) - ends) * envs + np.arange(envs)
-    held, got = FinalResults(0.5, envs, CPU), []
+    game = (np.cumsum(ends, 0) - ends) * envs + np.arange(envs) + 1
+    # The rollout in which each game ends.
+    last = {int(g): t // steps for t, row in enumerate(np.where(ends, game, -1)) for g in row if g >= 0}
+    held, count = None, 0
     for k in range(5):
         s = slice(k * steps, (k + 1) * steps)
-        numbers = torch.from_numpy(game[s]).float()
-        got.append(held.add(cast(Rollout, SimpleNamespace(
-            steps=steps, inputs=numbers[..., None], legal=numbers[..., None] > 0,
-            num_players=torch.full((steps, envs), 2), done=torch.from_numpy(ends[s]).bool(),
+        numbers, over = torch.from_numpy(game[s]).float()[..., None], torch.from_numpy(ends[s]).bool()
+        rollout = cast(Rollout, SimpleNamespace(
+            inputs=numbers, legal=numbers > 0, num_players=torch.full((steps, envs), 2), done=over,
             # What a decision that ends no game leaves here must not matter.
-            terminal=torch.where(torch.from_numpy(ends[s])[..., None].bool(), numbers[..., None], torch.nan)))))
-    inputs, _, seated, results = (torch.cat(x) for x in zip(*got))
-    assert 0.4 < len(inputs) / game.size < 0.6
-    assert held.waiting is not None and not len(held.waiting[0])  # every game has ended
-    assert torch.equal(inputs, results) and seated.shape == results.shape
-    # A game's decisions come out in the rollout that ends it.
-    last = {int(g): t // steps for t, row in enumerate(np.where(ends, game, -1)) for g in row if g >= 0}
-    for k, (numbers, *_) in enumerate(got):
-        assert {last[int(g)] for g in numbers} <= {k}
+            terminal=torch.where(over[..., None], numbers, torch.nan).expand(-1, -1, 3)))
+        held = held or FinalResults(0.5, rollout)
+        held.add(rollout)
+        places, seated = held.take(4, 150)
+        assert places.shape == (4, 150) and seated.shape == (4, 150, 3)
+        real = seated[..., 0] == 1
+        assert (seated[real] == torch.tensor([1, 1, 0])).all() and not seated[~real].any()
+        assert real.sum(1).max() - real.sum(1).min() <= 1  # spread evenly
+        got = held.inputs[places[real]]
+        assert torch.equal(held.results[places[real]], got.expand(-1, 3))
+        assert {last[int(g)] for g in got} <= {k}
+        assert not held.ready.any()
+        count += len(got)
+    assert held is not None and not held.waiting.any()  # every game has ended
+    assert 0.4 < count / game.size < 0.6
 
 
 def test_keep_chances_follow_the_sizes_and_average_the_fraction():
