@@ -18,6 +18,7 @@ from typing import Any
 from train.config import TrainingConfig
 
 AMP_DTYPES = (None, "float16", "bfloat16")
+VALUE_TARGETS = ("gae", "final")
 EVAL_POSITIONS = ("opening", "sr1", "q1", "q2", "q3", "q4")
 
 
@@ -37,6 +38,11 @@ class PPOConfig:
     iterations_per_epoch: int = 60
     minibatch_size: int = 1024
     gae_lambda: float = 0.98  # over every player's decisions, not only one's own
+    # The critic's targets. "gae": the advantage's own, which bootstrap from the
+    # critic within gae_lambda's reach. "final": the games' results, for
+    # final_share of the decisions, once their games are over.
+    value_targets: str = "gae"
+    final_share: float = 0.125
     clip: float = 0.2         # of the new/old probability ratio
     entropy_weight: float = 0.005
     # The learning rate is scaled up or down, within lr_scale_range, to keep the
@@ -80,6 +86,8 @@ class PPOConfig:
         require(self.minibatch_size <= self.num_envs * self.rollout_steps * self.keep_fraction / 2,
                 "minibatch_size must be at most half the rows an iteration trains on")
         require(0 <= self.gae_lambda <= 1, f"gae_lambda must be in [0, 1], got {self.gae_lambda}")
+        require(self.value_targets in VALUE_TARGETS, f"value_targets must be one of {VALUE_TARGETS}")
+        require(0 < self.final_share <= self.keep_fraction, "final_share must be in (0, keep_fraction]")
         require(self.clip > 0 and self.target_kl > 0, "clip and target_kl must be positive")
         require(self.entropy_weight >= 0, "entropy_weight must be >= 0")
         low, high = self.lr_scale_range

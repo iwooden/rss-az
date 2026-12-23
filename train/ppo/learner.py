@@ -166,6 +166,35 @@ class Rollout:
         self.env.close()
 
 
+class FinalResults:
+    """Decisions held back until their games end, to train the critic on the results."""
+
+    def __init__(self, share: float, num_envs: int, device: torch.device) -> None:
+        self.share = share
+        self.over = torch.zeros(num_envs, dtype=torch.long, device=device)  # games each environment has finished
+        self.waiting: tuple[torch.Tensor, ...] | None = None
+
+    def add(self, rollout: Rollout) -> tuple[torch.Tensor, ...]:
+        """Hold back a share of the rollout's decisions, and let go of those
+        held so far whose games it ended: their (inputs, legal, seated players, results)."""
+        steps, done = rollout.steps, rollout.done.long()
+        t, n = torch.nonzero(torch.rand(done.shape, device=done.device) < self.share, as_tuple=True)
+        games = self.over + done.cumsum(0) - done  # each decision's game, counted in its environment
+        new = (rollout.inputs[:steps][t, n], rollout.legal[:steps][t, n], rollout.num_players[t, n], n, games[t, n])
+        inputs, legal, players, n, game = (
+            tuple(map(torch.cat, zip(self.waiting, new, strict=True))) if self.waiting else new)
+        ended = done.sum(0)
+        results = rollout.terminal.new_zeros(len(ended), int(ended.max()) + 1, rollout.terminal.shape[2])
+        at, env = torch.nonzero(done, as_tuple=True)
+        results[env, (games - self.over)[at, env]] = rollout.terminal[at, env]
+        order = game - self.over[n]  # among the games the environment ended in this rollout
+        ready = order < ended[n]
+        self.waiting = tuple(x[~ready] for x in (inputs, legal, players, n, game))
+        self.over += ended
+        seated = torch.arange(results.shape[2], device=n.device) < players[ready][:, None]
+        return inputs[ready], legal[ready], seated.float(), results[n[ready], order[ready]]
+
+
 class Learner:
     """The network, its average, the optimizers, and the PPO update.
 
@@ -181,6 +210,7 @@ class Learner:
         self.amp_dtype = amp_dtype(ppo, device)
         self.scaler = torch.amp.GradScaler(  # type: ignore[attr-defined]
             device.type, init_scale=1024.0, enabled=self.amp_dtype == torch.float16)
+        self.final_results = FinalResults(ppo.final_share, ppo.num_envs, device) if ppo.value_targets == "final" else None
         self.iteration = 0  # finished
         self.epoch = 0  # finished
         self.epoch_start = 0  # iterations before the epoch in progress
@@ -243,14 +273,21 @@ class Learner:
         rows = rows[torch.rand(len(rows), device=device) < chances[rows]]
         minibatches = rows[:len(rows) // size * size].view(-1, size)
         assert len(minibatches), "an iteration keeps less than a minibatch"
+        final = self.final_results.add(rollout) if self.final_results else None
+        # The critic's own rows, if it has any, are spread evenly over the minibatches.
+        final_rows = torch.randperm(len(final[0]) if final else 0, device=device).tensor_split(len(minibatches))
 
         for optimizer in self.optimizers:
             for group in optimizer.param_groups:
                 group["lr"] = self.learning_rate
         self.model.train()
         history = []
-        for i in minibatches:
-            logits, values = forward(self.model, inputs[i], legal[i], self.amp_dtype)
+        for i, j in zip(minibatches, final_rows, strict=True):
+            x, mask = inputs[i], legal[i]
+            if final:
+                x, mask = torch.cat([x, final[0][j]]), torch.cat([mask, final[1][j]])
+            logits, values = forward(self.model, x, mask, self.amp_dtype)
+            logits = logits[:size]
             weight = 1 / chances[i]
             log_probs = F.log_softmax(logits, -1)
             log_ratio = log_probs.gather(1, actions[i][:, None]).squeeze(1) - old_log_probs[i]
@@ -260,8 +297,11 @@ class Learner:
             clipped = ratio.clamp(1 - ppo.clip, 1 + ppo.clip)
             policy_loss = -(torch.min(ratio * advantage[i], clipped * advantage[i]) * decided).sum()
             entropy = -((log_probs.exp() * log_probs.clamp_min(-50)).sum(1) * decided).sum()
-            valued = seated[i] * weight[:, None]
-            value_loss = ((values - targets[i]).square() * valued).sum() / valued.sum()
+            if final:
+                values, wanted, valued = values[size:], final[3][j], final[2][j]
+            else:
+                wanted, valued = targets[i], seated[i] * weight[:, None]
+            value_loss = ((values - wanted).square() * valued).sum() / valued.sum().clamp_min(1e-8)
             loss = policy_loss - ppo.entropy_weight * entropy + config.value_loss_weight * value_loss
             norm = self._step(loss)
             with torch.no_grad():
@@ -284,6 +324,7 @@ class Learner:
             "ppo/learning_rate": self.learning_rate,
             "ppo/skipped_steps": skipped,
             "ppo/trained_share": minibatches.numel() / len(actions),
+            "ppo/final_rows": len(final[0]) if final else 0,
         }
         self._adapt_learning_rate(final_kl)
         self._update_average()
