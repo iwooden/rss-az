@@ -48,6 +48,10 @@ class PPOConfig:
     final_from: int = 0
     clip: float = 0.2         # of the new/old probability ratio
     entropy_weight: float = 0.005
+    # Keep the chance of withholding at or above this at every dividend with a
+    # choice (0 = off). Withholding loses on average, so a policy left alone
+    # drops it within minutes, and then never sees the cases where it pays.
+    withhold_floor: float = 0.0
     # The learning rate is scaled up or down, within lr_scale_range, to keep the
     # KL from the policy that played to the updated one near target_kl.
     target_kl: float = 0.02
@@ -96,6 +100,7 @@ class PPOConfig:
         require(not self.final_from or self.value_targets == "final", 'final_from needs value_targets "final"')
         require(self.clip > 0 and self.target_kl > 0, "clip and target_kl must be positive")
         require(self.entropy_weight >= 0, "entropy_weight must be >= 0")
+        require(0 <= self.withhold_floor < 0.5, f"withhold_floor must be in [0, 0.5), got {self.withhold_floor}")
         low, high = self.lr_scale_range
         require(0 < low <= 1 <= high, f"lr_scale_range must hold 1, got {self.lr_scale_range}")
         require(0 < self.keep_floor <= self.keep_fraction <= 1,

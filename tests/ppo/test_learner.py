@@ -127,9 +127,10 @@ def test_start_files_give_only_the_config_s_player_counts():
         rollout.close()
 
 
-def _fake_rollout(rollout_steps: int, learner: Learner, seed: int = 0) -> tuple[Rollout, int]:
+def _fake_rollout(rollout_steps: int, learner: Learner, seed: int = 0, lose: float | None = 0.5) -> tuple[Rollout, int]:
     """A rollout of the opening's first decision over and over, in which one move
-    (returned) always wins and one other always loses."""
+    (returned) always wins and one other, played with chance ``lose`` (None: the
+    policy's), always loses."""
     torch.manual_seed(seed)
     ppo, model = learner.ppo, learner.model
     steps, envs, players = rollout_steps, ppo.num_envs, learner.config.effective_max_players
@@ -141,7 +142,7 @@ def _fake_rollout(rollout_steps: int, learner: Learner, seed: int = 0) -> tuple[
     assert game.input_size is not None and game.fill_inputs is not None
     inputs = np.zeros(game.input_size(players, layout_version=3), np.float32)
     game.fill_inputs(state, inputs, players, layout_version=3)
-    rollout.steps = steps
+    rollout.steps, rollout.withhold_slot = steps, int(bad)
     rollout.inputs = torch.from_numpy(inputs).half().expand(steps + 1, envs, -1).clone()
     rollout.legal = torch.zeros(steps + 1, envs, game.policy.unified_dim, dtype=torch.bool)
     rollout.legal[..., [good, bad]] = True
@@ -149,7 +150,7 @@ def _fake_rollout(rollout_steps: int, learner: Learner, seed: int = 0) -> tuple[
         logits, values = forward(model, rollout.inputs.flatten(0, 1), rollout.legal.flatten(0, 1), None)
     rollout.values = values.view(steps + 1, envs, players)
     log_probs = F.log_softmax(logits, -1).view(steps + 1, envs, -1)[:-1]
-    lost = torch.randint(0, 2, (steps, envs))
+    lost = (torch.rand(steps, envs) < (log_probs[..., bad].exp() if lose is None else lose)).long()
     rollout.actions = torch.where(lost == 1, bad, good)
     rollout.log_probs = log_probs.gather(2, rollout.actions[..., None]).squeeze(2)
     rollout.gradients = torch.ones(steps, envs)
@@ -184,6 +185,22 @@ def test_updates_learn_the_better_move_and_the_values(config, keep, value_target
     assert chances[-1] > 0.75 > 0.65 > chances[0]
     # The average trails the trained weights, and moves toward them.
     assert 0.55 < chance(learner.average, rollout, good) < chances[-1]
+
+
+@pytest.mark.parametrize("floor", [0.0, 0.2])
+def test_the_withhold_floor_keeps_a_losing_move_in_play(config, floor):
+    """The floor's slot is the move that always loses: with no floor it goes."""
+    torch.manual_seed(0)
+    ppo = tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64, target_kl=0.1, withhold_floor=floor)
+    learner = Learner(dataclasses.replace(config, learning_rate=0.003), ppo, CPU)
+    for i in range(20):
+        learner.update(_fake_rollout(8, learner, seed=i, lose=None)[0])
+        learner.iteration += 1
+    rollout, good = _fake_rollout(8, learner)
+    with torch.no_grad():
+        logits, _ = forward(learner.model, rollout.inputs[0, :1], rollout.legal[0, :1], None)
+    chance = 1 - float(logits.softmax(-1)[0, good])
+    assert 0.1 < chance < 0.3 if floor else chance < 0.05
 
 
 def test_the_critic_switches_to_final_results(config):
@@ -228,6 +245,7 @@ def test_config_checks():
         (dict(minibatch_size=60_000), "half the rows"), (dict(eval_positions=["q9"]), "q9"),
         (dict(lr_scale_range=[2, 3]), "hold 1"), (dict(typo=1), "typo"), (dict(rollout_steps=2.5), "rollout_steps"),
         (dict(final_from=300), "needs value_targets"), (dict(value_targets="final", final_from=-1), ">= 0"),
+        (dict(withhold_floor=0.5), "withhold_floor"),
     ):
         with pytest.raises(ValueError, match=message):
             PPOConfig.from_dict(changes)

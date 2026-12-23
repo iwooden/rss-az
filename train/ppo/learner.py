@@ -8,6 +8,7 @@ once and throws them away.
 from __future__ import annotations
 
 import copy
+import math
 import time
 from typing import Any
 
@@ -24,6 +25,8 @@ from train.ppo.vec_env import ROOT, VecEnv
 # A rare move's probability moves by large factors without mattering, so the KL
 # that sets the learning rate leaves out moves likelier than this to be noise.
 _KL_MIN_LOG_PROB = -6.0
+# Weight of the loss on how far log P(withhold) lies below the floor's log.
+_FLOOR_WEIGHT = 0.5
 
 
 def forward(
@@ -337,6 +340,10 @@ class Learner:
                 wanted, valued = targets[i], seated[i] * weight[:, None]
             value_loss = ((values - wanted).square() * valued).sum() / valued.sum().clamp_min(1e-8)
             loss = policy_loss - ppo.entropy_weight * entropy + config.value_loss_weight * value_loss
+            if ppo.withhold_floor:
+                withhold = log_probs[:, rollout.withhold_slot].where(legal[i, rollout.withhold_slot], 0.0)
+                shortfall = (math.log(ppo.withhold_floor) - withhold).clamp_min(0)
+                loss = loss + _FLOOR_WEIGHT * (shortfall * decided).sum()
             norm = self._step(loss)
             with torch.no_grad():
                 likely = old_log_probs[i] > _KL_MIN_LOG_PROB

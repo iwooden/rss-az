@@ -455,7 +455,9 @@ Notes below name RSS's implementations where they matter
   games' results instead: `final_share` of the decisions wait in GPU memory until
   their games end, and only they train the critic. `final_from` has the run's first
   iterations use the GAE targets, as final results slow a start from random weights.
-  The entropy bonus is constant.
+  The entropy bonus is constant. `withhold_floor` adds a loss on each dividend
+  whose chance of withholding is below it: withholding loses on average, so the
+  policy otherwise drops it, and the cases where it pays go with it.
 - **Overflow.** With fp16, a step whose gradient is not finite is skipped for
   both optimizers (`ppo/skipped_steps`).
 - **Games run on** from one iteration to the next: a rollout stops them anywhere,
