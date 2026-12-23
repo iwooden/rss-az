@@ -27,10 +27,12 @@ follow the contract's tables, as v1's raw slots follow layout 2's.
   tile_proj(tile_k) + hex_embed[hex_k]`` and the final rows of GLOBAL, the
   actor, the decision corp, and the subject, each choice alone. Its scores
   land on the phase's unified slots.
-- **Build distance** (token-data-1889.md, Point 5) is zero until v2-design
-  §10's step 6. Its weights, in the bias, the row projections, and ``W``,
-  start at zero, so they get no gradient while the inputs are zero and a
-  running model can switch it on.
+- **Added inputs.** The engine once left build distance's places and the D
+  trade-in's (token-data-1889.md, Points 5 and 25) at zero. The weights that
+  read them start at zero, and loading weights trained before then zeroes them
+  again (``_load_from_state_dict``), so such a network plays as it did and
+  training can go on from it. The state dict's ``inputs_version`` tells the
+  two apart.
 
 The trunk's block, the value head, zero-sum values, initialization, and the
 optimizer routing are v1's. The file stands alone, as v1's does beside v0's.
@@ -40,7 +42,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import torch
 import torch.nn as nn
@@ -81,9 +83,9 @@ _CENTER_TILE, _CENTER_ROTATION = 2, 3  # integers, looked up in the tile table
 # set at disjoint decisions.
 _SUBJECT = {"PRIVATE": (1,), "CORP": (2, 3), "CENTER": (1,)}
 
-# Build distance's inputs, zero until v2-design §10's step 6: the pair-block
-# channels (closeness (6 - d)/6, Point 5), CORP 70-75, and the phase blocks'
-# bd slots (TRACK 26-29; TILE and ER_BONUS 28-36; TOKEN 5-13).
+# Build distance's inputs: the pair-block channels (closeness (6 - d)/6, Point
+# 5), CORP 70-75, and the phase blocks' bd slots (TRACK 26-29; TILE and ER_BONUS
+# 28-36; TOKEN 5-13).
 _BUILD_DISTANCE_CHANNELS = {"CORP_CENTER": 3, "CENTER_CENTER": 0}
 _BUILD_DISTANCE_SLOTS = {"CORP": range(70, 76)}
 _BUILD_DISTANCE_PHASE_SLOTS = {
@@ -92,6 +94,12 @@ _BUILD_DISTANCE_PHASE_SLOTS = {
     int(K.DPHASE_ER_BONUS): range(28, 37),
     int(K.DPHASE_TOKEN): range(5, 14),
 }
+# The D trade-in's (Point 25): a corp's own, in CORP x CENTER's has_token channel
+# at the offboards, which no token can be in, and the decision corp's at DIVIDEND
+# and on BUY_TRAIN's depot row. Only the CORP row reads the first.
+_TRADE_IN_BLOCK, _TRADE_IN_CHANNEL = "CORP_CENTER", 0
+_TRADE_IN_CENTERS = [r for r in range(int(D.NUM_RCS)) if D.RC_TYPE[r] == D.RC_OFFBOARD]
+_TRADE_IN_PHASE_SLOTS = {int(K.DPHASE_DIVIDEND): range(7, 10), int(K.DPHASE_BUY_TRAIN): range(16, 19)}
 _CLOSENESS_LAYS = 6  # closeness is (6 - d)/6 for a distance of d <= 5 lays
 _DISTANCE_BUCKETS = ((0, 0), (1, 1), (2, 2), (3, 3), (4, 5))  # (nearest, farthest) lays
 
@@ -111,8 +119,7 @@ def _match(tensor: torch.Tensor, ref: torch.Tensor) -> torch.Tensor:
 
 def distance_buckets(closeness: torch.Tensor) -> torch.Tensor:
     """``(..., 5)``: the one-hot of the distance a closeness gives, by
-    ``_DISTANCE_BUCKETS``; all zero for a closeness of 0 (none within 5 lays,
-    or not filled yet)."""
+    ``_DISTANCE_BUCKETS``; all zero for a closeness of 0 (none within 5 lays)."""
     lays = _CLOSENESS_LAYS * (1 - closeness)
     buckets = torch.stack([(lays > near - 0.5) & (lays < far + 0.5) for near, far in _DISTANCE_BUCKETS], dim=-1)
     return (buckets & (closeness > 0).unsqueeze(-1)).to(closeness.dtype)
@@ -318,6 +325,7 @@ class G1889TransformerNet(nn.Module):
 
     _type_ids: torch.Tensor
     _tile_table: torch.Tensor
+    _not_trade_in: torch.Tensor
     _choice_slot_index: torch.Tensor
     _choice_slot_valid: torch.Tensor
     _named_static: torch.Tensor
@@ -357,8 +365,10 @@ class G1889TransformerNet(nn.Module):
         num_seats = _PLAYER_SEATS.stop - _PLAYER_SEATS.start
         self._row_pairs: dict[str, list[_PairSlice]] = {name: [] for name in layout.row_types}
         widths = {name: len(slots) for name, slots in self._own_slots.items()}
-        # Each type's feature columns that build distance fills.
+        # Each type's feature columns that build distance fills, and CORP's that
+        # the trade-in does.
         self._build_distance_columns: dict[str, list[int]] = {name: [] for name in layout.row_types}
+        self._trade_in_columns: list[int] = []
         for name, slots in _BUILD_DISTANCE_SLOTS.items():
             self._build_distance_columns[name] += [self._own_slots[name].index(s) for s in slots]
         for block, (a, b) in layout.pairs.items():
@@ -371,8 +381,15 @@ class G1889TransformerNet(nn.Module):
                 bd = _BUILD_DISTANCE_CHANNELS.get(block)
                 if bd is not None:
                     self._build_distance_columns[own] += [widths[own] + o * channels + bd for o in range(count)]
+                if block == _TRADE_IN_BLOCK and axis == 0:
+                    self._trade_in_columns = [
+                        widths[own] + o * channels + _TRADE_IN_CHANNEL for o in _TRADE_IN_CENTERS
+                    ]
                 widths[own] += count * channels
         self._feature_widths = widths
+        not_trade_in = torch.ones(parts[_TRADE_IN_BLOCK].shape[1:])
+        not_trade_in[_TRADE_IN_CENTERS, _TRADE_IN_CHANNEL] = 0
+        self.register_buffer("_not_trade_in", not_trade_in, persistent=False)
 
         # --- Input projections, identities, and types (v1's) ---
         tile_table = torch.from_numpy(get_tile_table())
@@ -460,11 +477,12 @@ class G1889TransformerNet(nn.Module):
         # The MLP over [g, a, c, s, h_k]: one GELU hidden layer of the trunk's width.
         self.choice_hidden = nn.Linear(5 * d, d)
         self.choice_out = nn.Linear(d, 1)
-        # Each phase's W rows that build distance fills.
+        # Each phase's W rows that build distance and the trade-in fill.
         shared = int(ChoiceTable3.CHOICE3_PHASE) - int(ChoiceTable3.CHOICE3_SHARED)
-        self._build_distance_choice_rows = {
-            phase: [shared + s for s in slots] for phase, slots in _BUILD_DISTANCE_PHASE_SLOTS.items()
-        }
+        self._build_distance_choice_rows, self._trade_in_choice_rows = (
+            {phase: [shared + s for s in slots] for phase, slots in phase_slots.items()}
+            for phase_slots in (_BUILD_DISTANCE_PHASE_SLOTS, _TRADE_IN_PHASE_SLOTS)
+        )
 
         # --- Value head: v1's, applied per player row ---
         self.value_head = nn.Sequential(
@@ -485,6 +503,8 @@ class G1889TransformerNet(nn.Module):
         else:
             self.aux_nw_head = None
 
+        # In the state dict: these weights know the added inputs.
+        self.register_buffer("inputs_version", torch.tensor(1))
         self._init_weights()
 
     def _validate_policy_layout(self, choice_slots: torch.Tensor, named_rows: torch.Tensor, num_rows: int) -> None:
@@ -514,6 +534,12 @@ class G1889TransformerNet(nn.Module):
             for name, part in self._layout.parts.items()
         }
 
+    def _between_rows(self, parts: dict[str, torch.Tensor], block: str) -> torch.Tensor:
+        """The pair block's values as facts about its two rows: without the
+        trade-ins, which are the CORP row's own."""
+        values = parts[block]
+        return values * _match(self._not_trade_in, values) if block == _TRADE_IN_BLOCK else values
+
     def _row_features(
         self,
         parts: dict[str, torch.Tensor],
@@ -534,7 +560,7 @@ class G1889TransformerNet(nn.Module):
                 for sl in self._own_slices[name]
             ]
             for block, axis, other in self._row_pairs[name]:
-                values = parts[block] if axis == 0 else parts[block].transpose(1, 2)
+                values = parts[block] if axis == 0 else self._between_rows(parts, block).transpose(1, 2)
                 if dtype is not None and values.dtype != dtype:
                     values = values.to(dtype)
                 if other == _PLAYER:
@@ -615,7 +641,7 @@ class G1889TransformerNet(nn.Module):
         all layers: its channels, with build distance's as distance buckets."""
         channels = {}
         for block in self._layout.pairs:
-            values = parts[block]
+            values = self._between_rows(parts, block)
             bd = _BUILD_DISTANCE_CHANNELS.get(block)
             if bd is not None:
                 buckets = distance_buckets(values[..., bd])
@@ -913,8 +939,8 @@ class G1889TransformerNet(nn.Module):
     # ------------------------------------------------------------------
 
     def _init_weights(self) -> None:
-        """GPT/LLaMA-style trunc-normal initialization, as v1, with zeros
-        where an input is not filled yet."""
+        """GPT/LLaMA-style trunc-normal initialization, as v1, with zeros for
+        the added inputs and for the hex embedding of code 0 (no hex)."""
         for module in self.modules():
             if isinstance(module, (nn.Linear, nn.Embedding)):
                 nn.init.trunc_normal_(module.weight, std=0.02)
@@ -928,20 +954,37 @@ class G1889TransformerNet(nn.Module):
         nn.init.zeros_(self.relation_bias_mult)
         if self.aux_nw_head is not None:
             nn.init.trunc_normal_(cast(nn.Linear, self.aux_nw_head[2]).weight, std=0.01)
-        self._zero_unfilled_inputs()
+        weights = dict(self.named_parameters())
+        with torch.no_grad():
+            for name, index in self._added_input_weights():
+                weights[name][index] = 0
+            self.hex_embed.weight[0] = 0
 
-    @torch.no_grad()
-    def _zero_unfilled_inputs(self) -> None:
-        """Zero the weights of inputs that are zero until a later step:
-        build distance's, in the row projections, the bias, and W, and the
-        hex embedding of code 0 (no hex). While their inputs are zero these
-        weights get no gradient and stay zero."""
-        for name, columns in self._build_distance_columns.items():
-            cast(nn.Linear, self.row_proj[name]).weight[:, columns] = 0
-        self.relation_bias_mult[:, :, self._build_distance_bias] = 0
-        for phase, rows in self._build_distance_choice_rows.items():
-            self.choice_phase_weight[phase, rows] = 0
-        self.hex_embed.weight[0] = 0
+    def _added_input_weights(self) -> list[tuple[str, tuple[Any, ...]]]:
+        """The weights that read the added inputs: parameters' names and indices into them."""
+        every = slice(None)
+        columns = {name: list(own) for name, own in self._build_distance_columns.items() if own}
+        columns["CORP"] += self._trade_in_columns
+        return [
+            *((f"row_proj.{name}.weight", (every, own)) for name, own in columns.items()),
+            ("relation_bias_mult", (every, every, self._build_distance_bias)),
+            *(("choice_phase_weight", (phase, rows))
+              for by_phase in (self._build_distance_choice_rows, self._trade_in_choice_rows)
+              for phase, rows in by_phase.items()),
+        ]
+
+    def _load_from_state_dict(self, state_dict: dict[str, Any], prefix: str, *args: Any, **kwargs: Any) -> None:
+        """Weights from before the added inputs load with zeros where those are
+        read. Trained on zeros there, some are not zero themselves: weight decay
+        only shrank them from their random start."""
+        version = prefix + "inputs_version"
+        if version not in state_dict:
+            state_dict[version] = self.inputs_version
+            for name, index in self._added_input_weights():
+                if prefix + name in state_dict:
+                    state_dict[prefix + name] = state_dict[prefix + name].clone()
+                    state_dict[prefix + name][index] = 0
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
 
 def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889TransformerNet:

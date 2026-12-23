@@ -1,8 +1,10 @@
 # Shikoku 1889 Build Distance Design
 
-**Status, 2026-11-10: designed, not built.** Nothing here is in the engine, the
-extraction, or a model. Section 9 gives what has to be seen from the v1 run
-before any of it is built. This replaces
+**Status, 2026-12-22: built into layout 3,** in
+`g1889/entities/build.pyx` as Section 3 defines it. Where its values go is
+[`../token-data-1889.md`](../token-data-1889.md)'s "Layout 3", which replaces
+Sections 4 and 6 here: they were written for a layout with HEX and CANDIDATE
+rows. Whether it helps play has not been tested (Section 9). This replaces
 [`extraction-design.md`](extraction-design.md) §8, which planned the same
 feature per corp.
 
@@ -295,6 +297,12 @@ comparison cheap: both arms start from one checkpoint.
 | One candidate: copy, lay, table, 25 searches uncapped | 42.5 (60.6) |
 
 For scale, a leaf's whole extraction in layout 2 averages 20 µs.
+
+**As built,** on the same machine while it trained: about 55 µs for a state's
+own distances and 45 a lay tried. Over a network's PPO self-play that is 49 µs
+a decision for TRACK's slots, which try every lay, and 72 for the rest
+(token-data-1889.md, "Cost"). Reusing the searches that a lay leaves alone does
+not help: 23 of the 25 change on average.
 
 **CPU, estimated** per leaf, averaged over the decision mix:
 

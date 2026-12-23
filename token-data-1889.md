@@ -630,9 +630,11 @@ SELECT_TRAIN, which the driver usually plays by itself.
 
 Layout 3 is the input of `nn/transformer-1889-v2.py`
 ([`1889/v2-design.md`](1889/v2-design.md) §4-7). It is built
-(`fill_inputs`, `g1889/token_data.pyx/.pxd`; v2-design §10, steps 1 and 2)
-but for build distance, whose slots and channels are zero until step 6; the
-sections on them are the contract that step builds against. Where this
+(`fill_inputs`, `g1889/token_data.pyx/.pxd`; v2-design §10, steps 1, 2, and
+6). Build distance and the D trade-in (**Point 25**) were filled last, in
+places that had been zero: a model trained before then needs their weights
+at zero, which loading its checkpoint sees to
+(`nn/transformer-1889-v2.py`, "Added inputs"). Where this
 document and the code differ, the code is right, as for layouts 1 and 2:
 `tests/g1889/test_token_data_doc_layout3.py` pins these tables against it,
 and `tests/g1889/test_extraction_layout3.py` and
@@ -666,13 +668,18 @@ terms:
   with another player to act; what is read from it is read raw. **Δ x** is
   x applied less x on the row.
 - **bd** is [`1889/build-distance-design.md`](1889/build-distance-design.md)'s
-  distance: D_c (its §3.3) and the center matrix (§3.4). Every bd slot and
-  channel is 0 until v2-design §10's step 6.
+  distance, up to 5 lays: D_c (its §3.3) and the center matrix (§3.4), from
+  `g1889/entities/build.pyx`. A city whose slots are full stops every path,
+  even for a corp with a token there, whose D_c starts at that city anyway.
+- **The trade-in** (**Point 25**) is a corp's purchase of a D with a 4, 5,
+  or 6 traded in, whatever its cash and its room, while the depot sells Ds. Of
+  its types it trades the lowest, which never earns less.
 
 **Point n** marks a slot whose definition settles a point that v2-design
 left open, contradicted the code on, or got wrong. The user settled every
-point as the tables have it on 2026-11-13; the list at the end of this
-section keeps each with the options it was chosen from.
+point but 25, which came later, as the tables have it on 2026-11-13; the
+list at the end of this section keeps each with the options it was chosen
+from.
 
 ### Shapes, layout 3
 
@@ -881,11 +888,11 @@ PLAYER × CORP 2, and 25-30 (bids) to PLAYER × PRIVATE 1.
 | PLAYER × PRIVATE | P × 7 × 2 | 0 | owns it | relations 6, 7 |
 | | | 1 | bid on it /100 (`player_bid`) | relations 10, 11; PLAYER 25-30 |
 | CORP × PRIVATE | 7 × 7 × 1 | 0 | owns it | relations 8, 9 |
-| CORP × CENTER | 7 × 25 × 4 | 0 | has a token in it (`hex_tokens`) | relations 14, 15 |
+| CORP × CENTER | 7 × 25 × 4 | 0 | has a token in it (`hex_tokens`); at the offboards F1, J1, and L7, which hold none, the corp's trade-in (**Point 25**) | relations 14, 15 |
 | | | 1 | reaches it (`GRAPH_NODE`) | relations 18, 19 |
 | | | 2 | it is on the routes that earn the corp's route max (`route_hex`) | relations 27, 28 |
-| | | 3 | bd: D_c to it, as closeness (**Point 5**) | new; zero until step 6 |
-| CENTER × CENTER | 25 × 25 × 1 | 0 | bd: the center matrix, as closeness (**Point 5**) | new; zero until step 6 |
+| | | 3 | bd: D_c to it, as closeness (**Point 5**) | new |
+| CENTER × CENTER | 25 × 25 × 1 | 0 | bd: the center matrix, as closeness (**Point 5**) | new |
 
 - **Orientation:** the first type named is the first axis, players in seat
   order, centers in CENTER's row order. CENTER × CENTER is symmetric
@@ -898,7 +905,12 @@ PLAYER × CORP 2, and 25-30 (bids) to PLAYER × PRIVATE 1.
   every path of a tile with a revenue center touches it.
 - **Closeness** is (6 − d)/6 for a distance of d ≤ 5 lays: 1 for a center
   reached now, 1/6 at 5 lays. It is 0 for none within 5, for a corp with no
-  token, on CENTER × CENTER's diagonal, and everywhere before step 6.
+  token, and on CENTER × CENTER's diagonal.
+- **The trade-in's cells** are, in the corp's row: at F1 its route max after
+  the trade-in /100, at J1 the price /1000, and at L7 what its treasury lacks
+  of the price now /1000; all 0 for a corp that can make none. They are facts
+  about the corp, not the offboard, so the model gives them to the CORP row
+  alone, not to the CENTER rows or the attention bias.
 - **A CORP row's player slice** is in canonical seat order. A model that
   appends it may rotate it to start at the actor (PLAYER 2-6 give each
   seat's offset).
@@ -1110,8 +1122,7 @@ over `lay_candidates`' list there. 0-16 are `_fill_hex`'s values; 14 and 15
 are 0 at a plain hex. Each of 18-29 is the best of its own over the
 candidates, which may come from different ones (**Point 2**); with one
 candidate, which the driver lays with no TILE decision, they are its values.
-26-29 are zero until step 6 and optional then (bd §4.4). Layout 2's 78-85,
-103, and 104 are not on the row (**Point 12**).
+Layout 2's 78-85, 103, and 104 are not on the row (**Point 12**).
 
 #### TILE and ER_BONUS (37)
 
@@ -1150,9 +1161,10 @@ at ER_BONUS, where ER's seller pays nothing), 104 (S4), and 108 (S5)
 The pass row is zero. The corp's own gains are S4 (`_fill_token_outcomes`'
 HEX 104) and S5, and the token's price is S6 (**Point 11**). The losses are 0
 or more, and nonzero only where the token fills the city's last slot.
-TOKEN 9 and 10 (bd §4.3's 113, 114) are zero by construction for a token.
+TOKEN 9, 10, and 12 (bd §4.3's 113, 114, 116) are zero by construction: a
+token only closes a city, and its own corp is then in that city.
 
-#### DIVIDEND (7)
+#### DIVIDEND (10)
 
 | Slots | Feature | Layout 2 or engine |
 |---|---|---|
@@ -1160,6 +1172,7 @@ TOKEN 9 and 10 (bd §4.3's 113, 114) are zero by construction for a token.
 | 1 | total paid to holders /1000: each player's ⌈shares × r/10⌉ and the corp's for its pool shares; 0 at withhold (**Point 15**) | new |
 | 2 | the shortfall to the next train's list price after the choice /1000: max(0, price − treasury − r) at withhold, max(0, price − treasury − the pool's payout) at payout; 0 without room | DIVIDEND 8, 9 |
 | 3-6 | the payout to the player 1, 2, 3, 4 seats after the actor /100, ⌈shares × r/10⌉; 0 at withhold and past the player count (**Point 15**) | new |
+| 7, 8, 9 | the corp's trade-in: its Δ route max /100, its price /1000, and what the treasury lacks of the price after the choice /1000, as in 2 (**Point 25**) | new |
 
 The shared block holds the rest of layout 2's DIVIDEND row: S0 the
 president's payout (DIVIDEND 5; the actor is the president), S1 the
@@ -1168,7 +1181,7 @@ payout, DIVIDEND 6), and S2 the price's move (DIVIDEND 2, 3). Its 7 (the
 next train's price) is derivable and dropped, and 10-12 are CORP 55, 59,
 and 58.
 
-#### BUY_TRAIN, SELECT_TRAIN, and TRAIN_PRICE (16)
+#### BUY_TRAIN, SELECT_TRAIN, and TRAIN_PRICE (19)
 
 | Slots | Feature | Layout 2 or engine |
 |---|---|---|
@@ -1183,6 +1196,7 @@ and 58.
 | 13 | BUY_TRAIN's sale of corp c: the largest block the president may sell toward the need /5 (`emergency_sale_limit`) | CORP 55 |
 | 14 | the share price after that sale /100 | CORP 15-19 |
 | 15 | what the president must still raise after it /1000, max(0, need − block × price) | new |
+| 16, 17, 18 | BUY_TRAIN's depot row: the corp's trade-in, as DIVIDEND 7-9, from the treasury now (**Point 25**) | new |
 
 - **SELECT_TRAIN** from the depot or the pool, and its trade-ins, are
   applied: 0-12 from the applied state or closed forms, 7 equal to S4. From
@@ -1192,7 +1206,7 @@ and 58.
 - **BUY_TRAIN's** source rows (1-9) preview slots 0-12 (**Point 6**); its sale
   rows (10-16) fill 13-15; pass and bankruptcy are zero, and bankruptcy's
   shared block is its applied Δ.
-- **Slots 13-15** are BUY_TRAIN's only (**Point 19**).
+- **Slots 13-18** are BUY_TRAIN's only (**Point 19**).
 
 #### DISCARD and PORT (0)
 
@@ -1263,7 +1277,7 @@ blocks** come from the reads `relations._emit` makes, written densely.
 - **Scratch states:** `fill_inputs` keeps a pair per capacity for each
   thread, made on first use; `fill_inputs_batch` makes its own.
 - `_set_profile3(skip)` is a timing hook for the profile scripts: its bits
-  skip parts of the table. Its default, 0, fills everything.
+  skip parts of the fill. Its default, 0, fills everything.
 
 **Tested** (`tests/g1889/test_extraction_layout3.py`,
 `test_extraction_layout3_choices.py`, `test_token_data_doc_layout3.py`,
@@ -1275,7 +1289,9 @@ against the sub-decision's row reached by playing the action, TRACK's best
 against the TILE rows its hex opens and a forced lay against the driver's;
 hidden rows, padding, zero rows, capacity, purity over the whole vector,
 every slot exercised, the exports, and these tables; `apply_alone` against
-`apply_action`'s history.
+`apply_action`'s history. `tests/g1889/test_build_distance.py` checks build
+distance against a plain Python version and the engine's own graph as maps
+change over whole games.
 
 **Cost**, measured on one pinned core of a 9950X3D, default build, on the
 6,385 states of the purity games at stride 3, each fill on a fresh copy
@@ -1297,6 +1313,23 @@ TRACK's best over its candidates (18-25) is 139.8 µs of TRACK's 148.1, 18.0
 µs a leaf weighted: other corps' reach (24-25) 48.4 of it, the next train
 (19) a further 30.5. TOKEN's other corps' solves (0-3) are 12.7 µs a TOKEN
 state, and BUY_TRAIN's source previews 9.5 a BUY_TRAIN state (**Point 2**).
+
+**Build distance and the trade-in, added since, cost far more than the rest.**
+Measured on a 9950X3D that was also training, as the worker's whole CPU step a
+decision (`VecEnv.timing`: apply, enumerate, fill), replaying 38,400 decisions
+of one trained network's PPO self-play:
+
+| | µs a decision |
+|---|---|
+| Before | 18 |
+| With both | 140 |
+| Of which: build distance for TRACK's lays (26-29) | 49 |
+| build distance everywhere else (each state's own, about 55, and TILE's and TOKEN's outcomes) | 72 |
+| the trade-ins | 1-5 |
+
+On 4,000 positions of human games, which have longer routes and more lays to
+try, the fill alone went from 31 to about 245 µs a state: 7 to 80 at STOCK, 141 to
+about 1,250 at TRACK, 30 to 265 at TILE, 135 to 310 at TOKEN.
 
 ### Known unbounded slots, layout 3
 
@@ -1497,3 +1530,14 @@ the tables follow, which the user settled on 2026-11-13.
     ER_BONUS, TOKEN, DISCARD, SELECT_TRAIN, TRAIN_PRICE, and PORT: an entity
     write there (a share, a private's sale) may mark a route cache stale
     without changing a route, and reading it would solve for nothing.
+25. **The D trade-in** (added 2026-12-22). A corp at its train limit may not
+    buy a train, but it may still trade a 4, 5, or 6 in for a D
+    (1889-rules §8.8). The slots on the next train showed nothing then: room
+    is 0, CORP 59 is the route max now, and DIVIDEND 2 is 0, though
+    withholding may be what pays for the D. BUY_TRAIN's depot row did show it,
+    as its previewed train, once the treasury covered it. The facts are in
+    the choice blocks' unused slots at DIVIDEND and BUY_TRAIN, and for every
+    corp in CORP × CENTER 0 at the offboards, the only places in a CORP
+    row's features that were always zero and have weights of their own, so the
+    packed vector keeps its size. Not added: what a lay or a token does to the
+    route max after a trade-in.

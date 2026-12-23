@@ -9,8 +9,8 @@ playouts at every player count and capacity from 3 to 5):
   PLAYER and every pair-block channel equals ``expected``, a reading of the
   state through the entity, map, market, and solver APIs written from
   token-data-1889.md's tables, not from the fill's helpers;
-- **hidden and zero:** privates out of play or closed, padded seats, and
-  build distance's slots and channels are zero;
+- **hidden and zero:** privates out of play or closed and padded seats are
+  zero;
 - **capacity:** the same game at a larger capacity gives the same values,
   its padded seats zero;
 - **purity:** the vector is the same whatever the row's caches hold, and the
@@ -32,6 +32,7 @@ import g1889.actions as A
 import g1889.constants as K
 import g1889.data.tables as D
 from g1889.entities.bank import BANK, BANK_ACCOUNT
+from g1889.entities.build import build_distances_py
 from g1889.entities.corp import CORPS
 from g1889.entities.graph import GRAPH
 from g1889.entities.hexmap import MAP
@@ -65,6 +66,7 @@ from g1889.token_data import (
 )
 from games.g1889 import POLICY_LAYOUT
 
+from tests.g1889.build_distance_reference import corp_distances
 from tests.g1889.test_cache_purity import _random_calls, games
 from tests.g1889.test_layout1_parity import apply_op, new_state
 
@@ -163,6 +165,23 @@ def _next_rust_phase(game_phase):
                  if D.PHASE_ON_TRAIN[p] in [t for t in D.TRAIN_RUSTS_ON if t >= 0]), -1)
 
 
+def trade_in(state, corp):
+    """The corp's best D trade-in, played on a copy with the bank's cash
+    whatever its own: its route max after it and its price, or None."""
+    if not TRAINS.depot_types(state) >> D.D_TRAIN & 1:
+        return None
+    best = None
+    for t in D.TRADE_IN_TYPE:
+        if TRAINS.corp_trains(state, corp, t):
+            after = copy_of(state, stale=True)
+            price = D.TRAIN_PRICE[D.D_TRAIN] - D.TRAIN_TRADE_IN[D.D_TRAIN][t]
+            BANK.transfer(after, BANK_ACCOUNT, K.OWNER_CORP + corp, price)
+            TRAINS.trade_in_for_d(after, corp, t)
+            PHASE.on_train_bought(after, D.D_TRAIN)
+            best = max(best or (0, price), (max_route_revenue(after, corp), price))
+    return best
+
+
 def _payout(shares, revenue):
     return (shares * revenue + 9) // 10
 
@@ -219,6 +238,8 @@ class Facts:
         self.operating = TURN.operating_corp(state)
         self.routes = [max_route_revenue(self.fresh, c) for c in range(D.NUM_CORPS)]
         self.hypotheticals = [route_hypotheticals_py(self.fresh, c) for c in range(D.NUM_CORPS)]
+        self.build = build_distances_py(state)
+        self.trade_ins = [trade_in(state, c) for c in range(D.NUM_CORPS)]
         self.route_hexes = [set(route_hexes_py(self.fresh, c)) for c in range(D.NUM_CORPS)]
         self.emergency = self.corp >= 0 and self.round == K.ROUND_OPERATING and A.in_emergency_py(self.fresh, self.corp)
         self.limit = TRAINS.limit(state)
@@ -384,7 +405,15 @@ class Facts:
             need = TRAINS.cheapest_price(state) - cash - PLAYERS[president].cash(state)
             row[66] = max(need, 0) / 1000
         row[68], row[69] = _log(cash), _log(self.routes[c])
-        return row  # 70-75: build distance, zero until it lands
+        distances = corp_distances(state, self.build, c)
+        if 0 in distances:  # it has a token on the map
+            revenue = [MAP.revenue(state, h, self.game_phase) for h in D.RC_HEX]
+            for lays in (1, 2, 3):
+                row[69 + lays] = distances.count(lays) / 10
+            for lays in (1, 2):
+                row[72 + lays] = sum(v for v, d in zip(revenue, distances) if d == lays) / 300
+            row[75] = min([d for d in distances if 0 < d <= 5], default=6) / 6
+        return row
 
     # --- PRIVATE ------------------------------------------------------------
 
@@ -483,8 +512,17 @@ class Facts:
                 h = D.RC_HEX[r]
                 corp_center[c, r, :3] = (MAP.tokens(state, h) >> c & 1, GRAPH.node_reached(self.fresh, c, h),
                                          h in self.route_hexes[c])
+            corp_center[c, :, 3] = [max(6 - d, 0) / 6 for d in corp_distances(state, self.build, c)]
+            best = self.trade_ins[c]
+            if best:  # in the token channel, at the offboards
+                revenue, price = best
+                offboards = [r for r in range(D.NUM_RCS) if D.RC_TYPE[r] == D.RC_OFFBOARD]
+                corp_center[c, offboards, 0] = (
+                    revenue / 100, price / 1000, max(price - CORPS[c].cash(state), 0) / 1000)
+        center_center = np.maximum(6 - self.build.astype(int), 0) / 6
+        np.fill_diagonal(center_center, 0)
         return {'PLAYER_CORP': player_corp, 'PLAYER_PRIVATE': player_private, 'CORP_PRIVATE': corp_private,
-                'CORP_CENTER': corp_center, 'CENTER_CENTER': np.zeros((D.NUM_RCS, D.NUM_RCS, 1))}
+                'CORP_CENTER': corp_center, 'CENTER_CENTER': center_center[..., None]}
 
     def parts(self, max_players):
         players = np.zeros((max_players, WIDTHS['PLAYER']))
@@ -525,8 +563,8 @@ def _constant_by_the_tables():
     """The slots the tables keep at 0: GLOBAL's depot copies of the unlimited
     D, the pool copies of a type no discard or trade-in puts there (2s and
     Ds), the rust slots of types that never rust, and the phase-start slot of
-    a type that starts no phase; CENTER's terrain, which no revenue center
-    has; and CORP's build distance, until it lands."""
+    a type that starts no phase; and CENTER's terrain, which no revenue center
+    has."""
     constant = {name: set() for name in WIDTHS}
     for t in range(D.NUM_TRAIN_TYPES):
         block = 90 + 7 * t
@@ -541,14 +579,12 @@ def _constant_by_the_tables():
     for slot, bit in ((6, D.TERRAIN_MOUNTAIN), (7, D.TERRAIN_WATER)):
         if not any(D.TILE_TERRAIN[D.NUM_SUPPLY_TILES + D.RC_HEX[r]] & bit for r in range(D.NUM_RCS)):
             constant['CENTER'].add(slot)
-    constant['CORP'] = set(range(70, 76))
     return constant
 
 
 def test_every_value_is_finite_and_every_slot_is_exercised(samples):
-    """Every slot of every row type and every pair-block channel but build
-    distance's is nonzero somewhere, but those the tables keep at 0, and
-    every value is finite."""
+    """Every slot of every row type and every pair-block channel is nonzero
+    somewhere, but those the tables keep at 0, and every value is finite."""
     nonzero = {}
     for s in samples:
         assert np.isfinite(s.vector).all()
@@ -561,19 +597,17 @@ def test_every_value_is_finite_and_every_slot_is_exercised(samples):
         never = set(np.flatnonzero(~nonzero[name]).tolist())
         assert never == constant[name], (name, sorted(never))
     assert nonzero['PLAYER_CORP'].all() and nonzero['PLAYER_PRIVATE'].all() and nonzero['CORP_PRIVATE'].all()
-    assert nonzero['CORP_CENTER'].tolist() == [True, True, True, False]
-    assert not nonzero['CENTER_CENTER'].any()
+    assert nonzero['CORP_CENTER'].all() and nonzero['CENTER_CENTER'].all()
 
 
 # =============================================================================
 # HIDDEN ROWS, PADDING, AND CAPACITY
 # =============================================================================
 
-def test_hidden_privates_padded_seats_and_unfilled_parts_are_zero(samples):
+def test_hidden_privates_and_padded_seats_are_zero(samples):
     """A private out of play or closed is a zero row and zero pair columns; a
-    padded seat is a zero PLAYER row and zero pair rows; build distance's
-    slots and channels are zero, and so is the choice table without a
-    decision."""
+    padded seat is a zero PLAYER row and zero pair rows; the choice table is
+    zero without a decision."""
     closed = out_of_play = padded = 0
     for s in samples:
         parts = s.parts
@@ -592,9 +626,30 @@ def test_hidden_privates_padded_seats_and_unfilled_parts_are_zero(samples):
             assert not parts[name][s.num_players:].any(), name
         padded += s.max_players - s.num_players
         assert parts['GLOBAL'][0, 0] == 1 and parts['CORP'][:, 0].all() and parts['CENTER'][:, 0].all()
-        assert not parts['CENTER_CENTER'].any() and (s.phase >= 0 or not parts['CHOICES'].any())
-        assert not parts['CORP_CENTER'][:, :, 3].any() and not parts['CORP'][:, 70:].any()
+        assert s.phase >= 0 or not parts['CHOICES'].any()
     assert closed > 100 and out_of_play > 100 and padded > 100
+
+
+def test_trade_ins_show_where_the_next_train_does_not(samples):
+    """At its train limit a corp's route with the next train is its route now,
+    but it may still trade a train in, which its row shows; without a train to
+    trade, or before the depot sells Ds, the cells are zero."""
+    offboards = [r for r in range(D.NUM_RCS) if D.RC_TYPE[r] == D.RC_OFFBOARD]
+    full = none = short = 0
+    for s in samples:
+        for c in range(D.NUM_CORPS):
+            cells, row = s.parts['CORP_CENTER'][c, offboards, 0], s.parts['CORP'][c]
+            tradeable = any(TRAINS.corp_trains(s.state, c, t) for t in D.TRADE_IN_TYPE)
+            if not tradeable or not TRAINS.depot_types(s.state) >> D.D_TRAIN & 1:
+                assert not cells.any()
+                none += 1
+                continue
+            assert cells[1] == np.float32(0.8)
+            short += cells[2] > 0
+            if TRAINS.corp_total(s.state, c) >= TRAINS.limit(s.state):
+                assert row[59] == row[29]
+                full += cells[0] > row[29]
+    assert full > 20 and none > 1_000 and short > 20, (full, none, short)
 
 
 def test_selections_mark_at_most_one_row(samples):

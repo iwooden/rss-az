@@ -13,7 +13,7 @@ decision phase, 3-5 players at every capacity:
   the TILE rows its hex opens, and a lay the driver plays by itself (one
   candidate) gives TRACK's values;
 - **zeros:** illegal rows, rows past a phase's size, and the table without a
-  decision; and every slot is exercised but build distance's.
+  decision; and every slot is exercised.
 
 Purity, batches, and capacities over the whole vector are
 ``tests/g1889/test_extraction_layout3.py``'s.
@@ -26,6 +26,7 @@ import g1889.actions as A
 import g1889.constants as K
 import g1889.data.tables as D
 from g1889.driver import DRIVER, STATUS_INVALID, apply_alone
+from g1889.entities.build import build_distances_py
 from g1889.entities.corp import CORPS
 from g1889.entities.graph import GRAPH
 from g1889.entities.hexmap import MAP
@@ -39,7 +40,8 @@ from g1889.routes.solver import max_route_revenue, route_hypotheticals_py
 from g1889.state import GameState
 from g1889.token_data import ChoiceTable3
 
-from tests.g1889.test_extraction_layout3 import Sample, _states, copy_of, hex_slots, split, inputs_of
+from tests.g1889.build_distance_reference import corp_distances
+from tests.g1889.test_extraction_layout3 import Sample, _states, copy_of, hex_slots, split, inputs_of, trade_in
 
 ROWS, WIDTH = int(ChoiceTable3.CHOICE3_ROWS), int(ChoiceTable3.CHOICE3_WIDTH)
 SHARED, PHASE_BLOCK = int(ChoiceTable3.CHOICE3_SHARED), int(ChoiceTable3.CHOICE3_PHASE)
@@ -50,20 +52,23 @@ RARE = {K.DPHASE_PAR, K.DPHASE_SELL_AMOUNT, K.DPHASE_DISCARD, K.DPHASE_SELECT_TR
 # Where S4 and S5 are solved; 0 by construction elsewhere.
 ROUTE_PHASES = {K.DPHASE_TILE, K.DPHASE_ER_BONUS, K.DPHASE_TOKEN, K.DPHASE_DISCARD, K.DPHASE_SELECT_TRAIN,
                 K.DPHASE_TRAIN_PRICE, K.DPHASE_PORT}
-# Each phase block and its decisions; build distance's slots stay zero.
+# Each phase block, its decisions, and its width.
 BLOCKS = {
-    'AUCTION and BID': ((K.DPHASE_AUCTION, K.DPHASE_BID), 4, ()),
-    'STOCK': ((K.DPHASE_STOCK,), 9, ()),
-    'PAR': ((K.DPHASE_PAR,), 3, ()),
-    'SELL_AMOUNT and EMERGENCY_SELL_AMOUNT': ((K.DPHASE_SELL_AMOUNT, K.DPHASE_EMERGENCY_SELL_AMOUNT), 4, ()),
-    'BUY_PRIVATE': ((K.DPHASE_BUY_PRIVATE_PRE, K.DPHASE_BUY_PRIVATE_POST, K.DPHASE_PRIVATE_PRICE), 5, ()),
-    'TRACK': ((K.DPHASE_TRACK,), 30, range(26, 30)),
-    'TILE and ER_BONUS': ((K.DPHASE_TILE, K.DPHASE_ER_BONUS), 37, range(28, 37)),
-    'TOKEN': ((K.DPHASE_TOKEN,), 14, range(5, 14)),
-    'DIVIDEND': ((K.DPHASE_DIVIDEND,), 7, ()),
-    'TRAIN': ((K.DPHASE_BUY_TRAIN, K.DPHASE_SELECT_TRAIN, K.DPHASE_TRAIN_PRICE), 16, ()),
-    'DISCARD and PORT': ((K.DPHASE_DISCARD, K.DPHASE_PORT), 0, ()),
+    'AUCTION and BID': ((K.DPHASE_AUCTION, K.DPHASE_BID), 4),
+    'STOCK': ((K.DPHASE_STOCK,), 9),
+    'PAR': ((K.DPHASE_PAR,), 3),
+    'SELL_AMOUNT and EMERGENCY_SELL_AMOUNT': ((K.DPHASE_SELL_AMOUNT, K.DPHASE_EMERGENCY_SELL_AMOUNT), 4),
+    'BUY_PRIVATE': ((K.DPHASE_BUY_PRIVATE_PRE, K.DPHASE_BUY_PRIVATE_POST, K.DPHASE_PRIVATE_PRICE), 5),
+    'TRACK': ((K.DPHASE_TRACK,), 30),
+    'TILE and ER_BONUS': ((K.DPHASE_TILE, K.DPHASE_ER_BONUS), 37),
+    'TOKEN': ((K.DPHASE_TOKEN,), 14),
+    'DIVIDEND': ((K.DPHASE_DIVIDEND,), 10),
+    'TRAIN': ((K.DPHASE_BUY_TRAIN, K.DPHASE_SELECT_TRAIN, K.DPHASE_TRAIN_PRICE), 19),
+    'DISCARD and PORT': ((K.DPHASE_DISCARD, K.DPHASE_PORT), 0),
 }
+# A token only closes a city, so it brings no two centers and no other corp
+# closer, and its own corp, now in that city, gets no farther from any.
+TOKEN_NEVER = {9, 10, 12}
 SUB_DECISIONS = {  # rows that open one: their shared block is zero
     K.DPHASE_AUCTION: {A.ACTION_SELECT_BID}, K.DPHASE_STOCK: {A.ACTION_SELECT_PAR, A.ACTION_SELECT_SALE,
                                                                A.ACTION_MF_PORT},
@@ -121,6 +126,36 @@ def to_float(state, corp):
 
 def presidency(state, after, corp, player):
     return float(CORPS[corp].president(after) == player) - float(CORPS[corp].president(state) == player)
+
+
+def build_block(state, after, corp):
+    """What a lay or token does to the build distances: the nine slots at
+    TILE 28 and TOKEN 5."""
+    old, new = build_distances_py(state), build_distances_py(after)
+    moves = [list(zip(corp_distances(state, old, c), corp_distances(after, new, c))) for c in range(D.NUM_CORPS)]
+    revenue = [MAP.revenue(state, h, PHASE.current(state)) for h in D.RC_HEX]
+    others = [move for c in range(D.NUM_CORPS) if c != corp for move in moves[c]]
+    pairs = np.triu_indices(D.NUM_RCS, 1)
+    return [
+        sum(now < was and now == 1 for was, now in moves[corp]) / 5,
+        sum(now < was and now == 2 for was, now in moves[corp]) / 5,
+        sum(now < was and now >= 3 for was, now in moves[corp]) / 10,
+        sum(v for v, (was, now) in zip(revenue, moves[corp]) if now < was and now == 1) / 200,
+        sum(now > was for was, now in moves[corp]) / 10,
+        sum(now < was and now <= 3 for was, now in others) / 20,
+        sum(now > was and was <= 3 for was, now in others) / 20,
+        (new[pairs] < old[pairs]).sum() / 50,
+        (new[pairs] > old[pairs]).sum() / 50,
+    ]
+
+
+def trade_in_block(state, corp, income):
+    """A corp's D trade-in: its gain, its price, and what is missing for it
+    after ``income``."""
+    best = trade_in(state, corp)
+    if best is None:
+        return [0, 0, 0]
+    return [(best[0] - route(state, corp)) / 100, best[1] / 1000, max(best[1] - CORPS[corp].cash(state) - income, 0) / 1000]
 
 
 def row_corp(state, phase, info):
@@ -314,6 +349,9 @@ class Expected:
         self.block[18:20] = tile_rows[:, SHARED + 4:SHARED + 6].max(axis=0)
         self.block[20:24] = tile_rows[:, PHASE_BLOCK + 22:PHASE_BLOCK + 26].max(axis=0)
         self.block[24:26] = tile_rows[:, PHASE_BLOCK + 26:PHASE_BLOCK + 28].min(axis=0)
+        self.block[26:28] = tile_rows[:, PHASE_BLOCK + 28:PHASE_BLOCK + 30].max(axis=0)
+        self.block[28] = tile_rows[:, PHASE_BLOCK + 32].min()
+        self.block[29] = tile_rows[:, PHASE_BLOCK + 34].max()
         if len(candidates) == 1:  # the driver lays it with no TILE decision
             laid, history = copy_of(state), []
             assert DRIVER.apply_action(laid, self.k, history) != STATUS_INVALID
@@ -342,6 +380,7 @@ class Expected:
         gains = [reach(after, c)[1] - reach(state, c)[1] for c in range(D.NUM_CORPS) if c != op]
         self.block[26] = sum(g > 0 for g in gains) / 6
         self.block[27] = sum(g for g in gains if g > 0) / 50
+        self.block[28:37] = build_block(state, after, op)
 
     def _tile(self):
         hex_ = TURN.pending_hex(self.state)
@@ -367,6 +406,7 @@ class Expected:
         assert min(lost) >= 0 and min(next_lost) >= 0
         self.block[:4] = [sum(lost) / 100, max(lost) / 100, sum(next_lost) / 100, max(next_lost) / 100]
         self.block[4] = MAP.free_slots(after, h) / 3
+        self.block[5:14] = build_block(state, after, op)
         if max(lost) or max(next_lost):
             self.seen.add('token blocks')
 
@@ -388,6 +428,9 @@ class Expected:
         next_type = TRAINS.cheapest_type(state)
         if TRAINS.corp_total(state, c) < TRAINS.limit(state) and next_type >= 0:
             self.block[2] = max(D.TRAIN_PRICE[next_type] - CORPS[c].cash(state) - (pool if payout else revenue), 0) / 1000
+        self.block[7:10] = trade_in_block(state, c, pool if payout else revenue)
+        if payout and self.block[9] and not self.block[2] and trade_in_block(state, c, revenue)[2] == 0:
+            self.seen.add('only withholding pays the trade-in')
 
     def _discard(self):
         self.applied()
@@ -408,6 +451,8 @@ class Expected:
             ids = legal(opened)
             best = max(ids, key=lambda i: (choices[i, PHASE_BLOCK + 7], -i))
             self.block[:13] = choices[best, PHASE_BLOCK:PHASE_BLOCK + 13]
+            if info.type == A.ACTION_BUY_DEPOT_TRAIN:
+                self.block[16:19] = trade_in_block(state, self.op, 0)
             if self.block[12]:  # an emergency's purchase: the president pays the rest, played
                 bought = alone(opened, best)
                 assert close(self.block[12], (PLAYERS[self.actor].cash(state) - PLAYERS[self.actor].cash(bought)) / 1000)
@@ -496,7 +541,8 @@ def test_every_row_is_its_actions_outcome(decisions):
     assert {phase for phase, _, _ in phases} == set(range(K.NUM_DECISION_PHASES))
     assert {(n, p) for _, n, p in phases} == {(3, 3), (3, 4), (3, 5), (4, 4), (4, 5), (5, 5)}
     assert seen >= {'auction preview', 'sale preview', 'private preview', 'track best', 'forced lay',
-                    'emergency sale preview', 'source preview', 'corp train preview', 'phase start', 'contribution'}, seen
+                    'emergency sale preview', 'source preview', 'corp train preview', 'phase start', 'contribution',
+                    'only withholding pays the trade-in'}, seen
 
 
 def test_drs_exchange_that_floats_its_corp():
@@ -529,17 +575,17 @@ def test_drs_exchange_that_floats_its_corp():
 
 def test_every_slot_is_exercised(decisions):
     """Every column is nonzero somewhere in each phase block's decisions, but
-    build distance's; the shared block's and the integers in some phase."""
-    nonzero = {name: np.zeros(width, bool) for name, (_, width, _) in BLOCKS.items()}
+    TOKEN_NEVER; the shared block's and the integers in some phase."""
+    nonzero = {name: np.zeros(width, bool) for name, (_, width) in BLOCKS.items()}
     shared = np.zeros(PHASE_BLOCK, bool)
     for s in decisions:
         table = s.parts['CHOICES']
         shared |= (table[:, :PHASE_BLOCK] != 0).any(axis=0)
-        for name, (phases, width, _) in BLOCKS.items():
+        for name, (phases, width) in BLOCKS.items():
             if s.phase in phases:
                 nonzero[name] |= (table[:, PHASE_BLOCK:PHASE_BLOCK + width] != 0).any(axis=0)
                 assert not table[:, PHASE_BLOCK + width:].any(), f'{name}: past its width'
     assert shared.all(), np.flatnonzero(~shared)
-    for name, (_, width, zero) in BLOCKS.items():
-        never = set(np.flatnonzero(~nonzero[name]).tolist())
-        assert never == set(zero), (name, sorted(never))
+    for name, seen in nonzero.items():
+        never = set(np.flatnonzero(~seen).tolist())
+        assert never == (TOKEN_NEVER if name == 'TOKEN' else set()), (name, sorted(never))

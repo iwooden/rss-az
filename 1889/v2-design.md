@@ -389,8 +389,8 @@ auxiliary targets; live play. RSS does not change, and
 **Build distance** is in the layout but staged: the engine module is
 [`build-distance-design.md`](build-distance-design.md) Sections 3 and 5 as
 written, and this document replaces that design's Sections 4 and 6 (where its
-outputs go). Layout 3 has the slots from the start, zero until the module
-lands (Section 10, step 6).
+outputs go). Layout 3 had the slots from the start, zero until the module
+landed on 2026-12-22 (Section 10, step 6).
 
 ## 4. Token layout 3
 
@@ -433,7 +433,7 @@ constants and become model buffers. GLOBAL keeps the tile-supply counts.
 BUY_TRAIN choice slots), which become choice features. Its facts about each
 revenue center are the CORP × CENTER pair block (4.3), which the model
 appends to the row as it does every pair block. It gains the six
-build-distance summaries of build-distance-design 4.2, zero until step 6.
+build-distance summaries of build-distance-design 4.2.
 
 **CENTER,** one row per city, town, and offboard, in `HEX_RC` order, with a
 learned identity per row. About 21 slots:
@@ -477,12 +477,12 @@ own learned weight per layer and head, as `relation_bias_mult` does today.
   flattened.** As a pair block it reaches a CORP row as its 25 centers'
   values, a CENTER row as its 7 corps' values (which corps token it, reach
   it, and run it), and the attention between the two as bias.
-- **The distance channels are zero until step 6.** A distance of d lays
+- **The distance channels were zero until step 6.** A distance of d lays
   travels as closeness, (6 − d)/6: 1 for a center reached now, 1/6 at five
   lays, and 0 for none within 5. Zero then means both "far" and "not filled
   yet", so the bias weights and the feature projections' columns for these
-  channels start at zero and get no gradient until the channels are filled,
-  and build distance can be switched on in a running model. For the bias a
+  channels start at zero and got no gradient until the channels were filled,
+  and build distance could be switched on for a trained model. For the bias a
   nonzero closeness is bucketed in the model (one-hot of distance 0, 1, 2,
   3, 4-5), so the bias is not linear in distance (build-distance-design
   4.1's reason).
@@ -571,12 +571,15 @@ the next train, and the cost paid. Zero where an action leaves one unchanged.
 - **New against layout 2:** TOKEN's opponents' loss (blocking is invisible
   today; v0 places 4-5 tokens a game against humans' 7.4), the trains a
   purchase rusts for each side, and rivals' income at DIVIDEND.
-- **What blocking the model still cannot see** until build distance (step 6):
+- **What blocking the model could not see** before build distance (step 6):
   a lay or a token that costs a rival no route it runs now or with its next
   train, but puts a center farther from it. TILE's rows say only whether a
   lay *helps* other corps (CANDIDATE 106, 107). Build-distance-design 4.3's
   slots 113-115 add the centers a lay puts farther, for the corp and for the
-  others; TOKEN's rows take all nine of its slots at step 6.
+  others; TOKEN's rows take all nine of its slots.
+- **The D trade-in** (added 2026-12-22; token-data-1889.md, Point 25): what
+  trading a 4, 5, or 6 in for a D would do, on DIVIDEND, BUY_TRAIN's depot row,
+  and every CORP row. At the train limit no other input showed it.
 - **Where an item above equals a shared slot on every row,** the phase block
   does not repeat it: a lay's cost and route gains, a token's own gains and
   price, a discard's loss, the president's dividend.
@@ -812,7 +815,7 @@ From 2.6's measurements; the profile of v2 itself is Section 9's:
 | 3 | `nn/transformer-1889-v2.py` | Section 6's Tests |
 | 4 | The packed input through the adapter, evaluator, eval server, trainer | Section 7's Tests; a smoke run with a resume |
 | 5 | Offline parity and the profile (Section 9, items 1 and 2) | v2 within v1's seed spread by phase, or the user's decision on what it is short of |
-| 6 | Build distance: `g1889/entities/build.pyx`, its CORP summaries, the distance channels of the two CENTER pair blocks, and its choice slots | build-distance-design Section 5's Tests; gated as its Section 9 says |
+| 6 | (Built 2026-12-22, for PPO's runs) Build distance: `g1889/entities/build.pyx`, its CORP summaries, the distance channels of the two CENTER pair blocks, and its choice slots | build-distance-design Section 5's Tests; gated as its Section 9 says |
 
 Steps 1-3 can be checked on v1's saved buffer before any self-play runs.
 
@@ -845,7 +848,8 @@ All settled by the user on 2026-11-13:
    seat on average, so a second length would save about 5% of trunk work
    and split every launch in two.
 6. **Build distance is staged** behind the layout, not in the first v2 run:
-   its gate (the economy) has not opened.
+   its gate (the economy) had not opened. It was filled later, for v3's
+   training.
 7. **TRACK and TILE stay two decisions,** and TRACK's row carries the best
    outcome over its hex's tiles. One decision over (hex,
    tile, rotation) would score every lay by its own outcome and take one
