@@ -566,9 +566,10 @@ and in the first and second quarters. Read an auction or two before trusting the
   positions may be flattered: `l2`, with varied starts, was only 0.016 and 0.051 ahead of `p1`, without, in the first two quarters. Since then
   17 of the 33 four-player games are held out (`human_starts_v3_{train,test}.npz`), in `1889-v3.json` and its matches.
 - **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
-- **The company auction is the weakest part of the network's play.** The move audit of `finlong` (480 decisions of its own games, 64 play-outs an option): the best option beats its first choice
-  by 0.219 ± 0.041 when it chooses to buy, bid or pass in the auction, against 0.040 ± 0.006 over all kinds of decision (0.126 ± 0.031 and 0.046 ± 0.006 on human positions). It takes its first
-  choice 91% of the time. Under test: more varied bidding, and extra practice of the auction alone.
+- **Buying, bidding or passing in the company auction may be the weakest part of the network's play, but the size varies between checkpoints.** The move audit plays decisions of a network's own games
+  out 64 times an option. The best option beats the first choice by 0.219 ± 0.053 for `finlong` at 1,440 iterations, by 0.069 ± 0.021 for `flc` (the same after an hour more of self-play) and
+  by 0.105 ± 0.024 for `aent` (the same hour with six times the entropy bonus there), against 0.040 ± 0.006 for `finlong` over all kinds of decision. The errors allow for auctions that
+  repeat the same position. The higher bonus did not keep the bidding varied and left the network level with `flc`. Under test: extra practice of the auction alone.
 - **The move audit finds blunders, not habits.** It plays out alternatives with the network's own policy in every seat, so a move that pays only if the
   player or the table then plays differently looks bad.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
