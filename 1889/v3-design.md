@@ -12,7 +12,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
    to teach (2.1). PPO on one local GPU passed v2@57 within minutes and kept improving (2.2).
 2. **Use a network about a third of v2's size:** d_model 192, 8 layers, 4.4M parameters (2.3).
 3. **Train the critic on fresh games, and on their final results rather than GAE targets** (2.4, 2.13). It is the largest gain from one change so far, measured from trained networks;
-   from random weights it is still open.   The code is on branch `v3-final-values`.
+   from random weights it is still open. The code is on branch `v3-final-values`.
    Start half the games from varied positions, which helps a little on human-like ones (2.8).
 4. **Take four cheap input groups; leave the hex rows out** (2.5).
 5. **Shorten the game's decision list** by 15-20% with changes shown to lose nothing, or almost nothing (2.6).
