@@ -453,7 +453,9 @@ Notes below name RSS's implementations where they matter
 - **Losses.** The value loss is the mean squared error on the GAE targets, over
   the players in the game, unclipped. With `value_targets: "final"` it is on the
   games' results instead: `final_share` of the decisions wait in GPU memory until
-  their games end, and only they train the critic. The entropy bonus is constant.
+  their games end, and only they train the critic. `final_from` has the run's first
+  iterations use the GAE targets, as final results slow a start from random weights.
+  The entropy bonus is constant.
 - **Overflow.** With fp16, a step whose gradient is not finite is skipped for
   both optimizers (`ppo/skipped_steps`).
 - **Games run on** from one iteration to the next: a rollout stops them anywhere,

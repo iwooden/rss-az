@@ -186,6 +186,21 @@ def test_updates_learn_the_better_move_and_the_values(config, keep, value_target
     assert 0.55 < chance(learner.average, rollout, good) < chances[-1]
 
 
+def test_the_critic_switches_to_final_results(config):
+    """Before final_from, a run is the one on GAE targets."""
+    options = dict(num_envs=64, rollout_steps=8, minibatch_size=64, keep_fraction=0.5)
+    weights, final_rows = [], []
+    for changes in (dict(), dict(value_targets="final", final_from=2)):
+        torch.manual_seed(0)
+        learner = Learner(config, tiny_ppo(**options, **changes), CPU)
+        for i in range(3):
+            final_rows.append(learner.update(_fake_rollout(8, learner, seed=i)[0])["ppo/final_rows"])
+            learner.iteration += 1
+            weights.append(torch.cat([p.detach().flatten() for p in learner.model.parameters()]))
+    assert final_rows[:5] == [0] * 5 and final_rows[5] > 0
+    assert [torch.equal(a, b) for a, b in zip(weights[:3], weights[3:])] == [True, True, False]
+
+
 def test_an_overflowed_gradient_changes_no_weights(config):
     learner = Learner(config, tiny_ppo(), CPU)
     before = [p.detach().clone() for p in learner.model.parameters()]
@@ -212,6 +227,7 @@ def test_config_checks():
         (dict(num_envs=7), "even"), (dict(keep_floor=0.5), "keep_floor"), (dict(amp_dtype="float8"), "amp_dtype"),
         (dict(minibatch_size=60_000), "half the rows"), (dict(eval_positions=["q9"]), "q9"),
         (dict(lr_scale_range=[2, 3]), "hold 1"), (dict(typo=1), "typo"), (dict(rollout_steps=2.5), "rollout_steps"),
+        (dict(final_from=300), "needs value_targets"), (dict(value_targets="final", final_from=-1), ">= 0"),
     ):
         with pytest.raises(ValueError, match=message):
             PPOConfig.from_dict(changes)

@@ -301,10 +301,13 @@ class Learner:
         assert len(minibatches), "an iteration keeps less than a minibatch"
         final = None
         places, in_final = torch.zeros(2, len(minibatches), 0, device=device)
-        if ppo.value_targets == "final":
+        if ppo.value_targets == "final" and not self.final_results:
+            # Before final_from too: a run short of memory for them fails at its start.
+            self.final_results = FinalResults(ppo.final_share, rollout)
+        if self.final_results and self.iteration >= ppo.final_from:
             # The critic has rows of its own: up to a quarter more than are held
             # back an iteration, so that when many games end at once it catches up.
-            final = self.final_results = self.final_results or FinalResults(ppo.final_share, rollout)
+            final = self.final_results
             final.add(rollout)
             places, in_final = final.take(len(minibatches), round(1.25 * size * ppo.final_share / ppo.keep_fraction))
 

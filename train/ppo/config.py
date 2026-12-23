@@ -41,9 +41,11 @@ class PPOConfig:
     # The critic's targets. "gae": the advantage's own, which bootstrap from the
     # critic within gae_lambda's reach. "final": the games' results, for
     # final_share of the decisions, once their games are over. "final" makes a
-    # trained network stronger, and one that starts from random weights weaker.
+    # trained network stronger, and one that starts from random weights weaker:
+    # final_from has that many iterations use "gae" first.
     value_targets: str = "gae"
     final_share: float = 0.125
+    final_from: int = 0
     clip: float = 0.2         # of the new/old probability ratio
     entropy_weight: float = 0.005
     # The learning rate is scaled up or down, within lr_scale_range, to keep the
@@ -89,6 +91,9 @@ class PPOConfig:
         require(0 <= self.gae_lambda <= 1, f"gae_lambda must be in [0, 1], got {self.gae_lambda}")
         require(self.value_targets in VALUE_TARGETS, f"value_targets must be one of {VALUE_TARGETS}")
         require(0 < self.final_share <= self.keep_fraction, "final_share must be in (0, keep_fraction]")
+        require(isinstance(self.final_from, int) and self.final_from >= 0,
+                f"final_from must be an integer >= 0, got {self.final_from!r}")
+        require(not self.final_from or self.value_targets == "final", 'final_from needs value_targets "final"')
         require(self.clip > 0 and self.target_kl > 0, "clip and target_kl must be positive")
         require(self.entropy_weight >= 0, "entropy_weight must be >= 0")
         low, high = self.lr_scale_range

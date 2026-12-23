@@ -12,7 +12,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
    to teach (2.1). PPO on one local GPU passed v2@57 within minutes and kept improving (2.2).
 2. **Use a network about a third of v2's size:** d_model 192, 8 layers, 4.4M parameters (2.3).
 3. **Train the critic on fresh games, and on their final results rather than GAE targets** (2.4, 2.13). It is the largest gain from one change so far, measured from trained
-   networks. From random weights it hurts, so switch once play has settled (`value_targets`).
+   networks. From random weights it hurts, so switch once play has settled (`value_targets`, `final_from`).
    Start half the games from varied positions, which helps a little on human-like ones (2.8).
 4. **Take four cheap input groups; leave the hex rows out** (2.5).
 5. **Shorten the game's decision list** by 15-20% with changes shown to lose nothing, or almost nothing (2.6).
@@ -473,6 +473,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
 - **Switching to them once play has settled works.** Both from the same 300 iterations on GAE targets (random weights, seed 42), then 600 more on final results or on GAE targets
   (about 75 minutes in all on the 5090): final results win by +0.089 from the opening, +0.045 from SR1, +0.052, +0.016 and +0.006 in quarters 1 to 3 (± 0.01). After those 900 iterations the
   run is level with `s1` after the auction (-0.003 from SR1, +0.027 and +0.035 in quarters 1 and 2) and 0.14 behind `finlong` at 1,440.
+  `value_targets` `"final"` with `final_from` 300 does this in one run.
 - **Long runs on them keep improving, then flatten.** `finlong` is seed 12's run continued to 2,880 iterations (775,000 games, 3.8 hours on the 5090); `zlong` is its control
   continued on GAE targets. Two against two, ± 0.01:
 
