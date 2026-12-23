@@ -444,12 +444,16 @@ Notes below name RSS's implementations where they matter
   and its loss is weighted by 1 / chance, so the expected gradient is all rows'.
 - **Learning rate.** No schedule: a warmup, then a factor that rises 10% after an
   iteration whose KL ended below `target_kl` / 1.5 and falls by 1.3 above
-  `target_kl` × 1.5. The KL is measured in the pass's last quarter, over moves
+  `target_kl` × 1.5, within `lr_scale_range`. `1889-v3.json` lets it only lower
+  the rate: at up to 3 times, one of three runs from random weights got stuck.
+  The KL is measured in the pass's last quarter, over moves
   that had a probability above e^-6.
 - **Averaged weights.** Checkpoints' `model_state_dict` and the matches use a
   moving average over iterations. The trained weights are in `trainer_state`.
 - **Losses.** The value loss is the mean squared error on the GAE targets, over
-  the players in the game, unclipped. The entropy bonus is constant.
+  the players in the game, unclipped. With `value_targets: "final"` it is on the
+  games' results instead: `final_share` of the decisions wait in GPU memory until
+  their games end, and only they train the critic. The entropy bonus is constant.
 - **Overflow.** With fp16, a step whose gradient is not finite is skipped for
   both optimizers (`ppo/skipped_steps`).
 - **Games run on** from one iteration to the next: a rollout stops them anywhere,

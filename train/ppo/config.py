@@ -40,7 +40,8 @@ class PPOConfig:
     gae_lambda: float = 0.98  # over every player's decisions, not only one's own
     # The critic's targets. "gae": the advantage's own, which bootstrap from the
     # critic within gae_lambda's reach. "final": the games' results, for
-    # final_share of the decisions, once their games are over.
+    # final_share of the decisions, once their games are over. "final" makes a
+    # trained network stronger, and one that starts from random weights weaker.
     value_targets: str = "gae"
     final_share: float = 0.125
     clip: float = 0.2         # of the new/old probability ratio
