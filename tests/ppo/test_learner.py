@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+from types import SimpleNamespace
+from typing import cast
 
 import numpy as np
 import pytest
@@ -11,7 +13,7 @@ from torch.nn import functional as F
 
 from games import get_game
 from train.ppo.config import PPOConfig
-from train.ppo.learner import Learner, Rollout, advantages, forward, keep_chances
+from train.ppo.learner import FinalResults, Learner, Rollout, advantages, forward, keep_chances
 
 from tests.ppo.conftest import tiny_config, tiny_ppo
 
@@ -36,6 +38,38 @@ def test_advantages_are_gae_over_all_decisions():
             weights = [(1 - lam) * lam ** j for j in range(len(returns) - 1)] + [lam ** (len(returns) - 1)]
             want = sum(w * r for w, r in zip(weights, returns)) - values[t, n]
             np.testing.assert_allclose(got[t, n], want, atol=1e-12)
+
+
+def test_decisions_wait_for_their_own_game_s_result():
+    """Games of known length and result; each input is its game's number."""
+    rng, steps, envs = np.random.default_rng(3), 6, 40
+    ends = np.where(rng.random((5 * steps, envs)) < 0.12, 1, 0)
+    ends[-1] = 1
+    game = (np.cumsum(ends, 0) - ends) * envs + np.arange(envs) + 1
+    # The rollout in which each game ends.
+    last = {int(g): t // steps for t, row in enumerate(np.where(ends, game, -1)) for g in row if g >= 0}
+    held, count = None, 0
+    for k in range(5):
+        s = slice(k * steps, (k + 1) * steps)
+        numbers, over = torch.from_numpy(game[s]).float()[..., None], torch.from_numpy(ends[s]).bool()
+        rollout = cast(Rollout, SimpleNamespace(
+            inputs=numbers, legal=numbers > 0, num_players=torch.full((steps, envs), 2), done=over,
+            # What a decision that ends no game leaves here must not matter.
+            terminal=torch.where(over[..., None], numbers, torch.nan).expand(-1, -1, 3)))
+        held = held or FinalResults(0.5, rollout)
+        held.add(rollout)
+        places, seated = held.take(4, 150)
+        assert places.shape == (4, 150) and seated.shape == (4, 150, 3)
+        real = seated[..., 0] == 1
+        assert (seated[real] == torch.tensor([1, 1, 0])).all() and not seated[~real].any()
+        assert real.sum(1).max() - real.sum(1).min() <= 1  # spread evenly
+        got = held.inputs[places[real]]
+        assert torch.equal(held.results[places[real]], got.expand(-1, 3))
+        assert {last[int(g)] for g in got} <= {k}
+        assert not held.ready.any()
+        count += len(got)
+    assert held is not None and not held.waiting.any()  # every game has ended
+    assert 0.4 < count / game.size < 0.6
 
 
 def test_keep_chances_follow_the_sizes_and_average_the_fraction():
@@ -127,9 +161,10 @@ def _fake_rollout(rollout_steps: int, learner: Learner, seed: int = 0) -> tuple[
     return rollout, int(good)
 
 
-@pytest.mark.parametrize("keep", [1.0, 0.5])
-def test_updates_learn_the_better_move_and_the_values(config, keep):
-    ppo = tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64, keep_fraction=keep, target_kl=0.1)
+@pytest.mark.parametrize("keep, value_targets", [(1.0, "gae"), (0.5, "gae"), (0.5, "final")])
+def test_updates_learn_the_better_move_and_the_values(config, keep, value_targets):
+    ppo = tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64, keep_fraction=keep, target_kl=0.1,
+                   value_targets=value_targets, final_share=0.5)
     torch.manual_seed(0)
     learner = Learner(dataclasses.replace(config, learning_rate=0.003), ppo, CPU)
     chances = []
