@@ -496,6 +496,14 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   (about 75 minutes in all on the 5090): final results win by +0.089 from the opening, +0.045 from SR1, +0.052, +0.016 and +0.006 in quarters 1 to 3 (± 0.01). After those 900 iterations the
   run is level with `s1` after the auction (-0.003 from SR1, +0.027 and +0.035 in quarters 1 and 2) and 0.14 behind `finlong` at 1,440.
   `value_targets` `"final"` with `final_from` 300 does this in one run.
+- **A run from random weights catches up with the networks that had a head start.** `two_long` is that run taken to 2,880 iterations (300 on GAE targets, 2,340 on final results, 240 of small steps; about
+  4.5 hours on the 5090), with nothing taken from v2 or search. `finlong`, as long, began as a copy of `s1`, whose line goes back to v2's search. Two against two, ± 0.01:
+
+  | `two_long` against | opening | SR1 | quarters 1 / 2 / 3 |
+  |---|---|---|---|
+  | `s1` | +0.179 | +0.198 | +0.155 / +0.115 / +0.059 |
+  | `finlong` at 2,880 | -0.069 | -0.019 | -0.009 / -0.013 / +0.001 |
+  | `cool` at 3,120 | +0.040 | -0.053 | -0.050 / -0.038 / -0.021 |
 - **Long runs on them keep improving, then flatten.** `finlong` is seed 12's run continued to 2,880 iterations (775,000 games, 3.8 hours on the 5090); `zlong` is its control
   continued on GAE targets. Two against two, ± 0.01:
 
