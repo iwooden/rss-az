@@ -11,8 +11,8 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 1. **Replace AlphaZero self-play with PPO self-play.** Search was not improving v2's policy, so training on it had little
    to teach (2.1). PPO on one local GPU passed v2@57 within minutes and kept improving (2.2).
 2. **Use a network about a third of v2's size:** d_model 192, 8 layers, 4.4M parameters (2.3).
-3. **Train the critic on fresh games, and on their final results rather than GAE targets** (2.4, 2.13). It is the largest gain from one change so far.
-   The code is on branch `v3-final-values`.
+3. **Train the critic on fresh games, and on their final results rather than GAE targets** (2.4, 2.13). It is the largest gain from one change so far, measured from trained networks;
+   from random weights it is still open.   The code is on branch `v3-final-values`.
    Start half the games from varied positions, which helps a little on human-like ones (2.8).
 4. **Take four cheap input groups; leave the hex rows out** (2.5).
 5. **Shorten the game's decision list** by 15-20% with changes shown to lose nothing, or almost nothing (2.6).
@@ -84,6 +84,9 @@ Self-play PPO: every seat plays the current policy; the critic predicts every pl
 - **`1889-v3.json` itself learns from random weights, and faster than `s2`.** Run `fs`: 300 iterations, 106,000 games, 48 minutes with its matches.
   Against v2@57: +0.214 from the opening, +0.184 from SR1, +0.129 and +0.033 from quarters 1 and 2 (± 0.02). At iteration 20 it bought 1.4 Ds a
   game, playing nearly at random; from iteration 30 on, none.
+- **Not every run from random weights gets that far.** A repeat on the 5090 (`fsc`) differs only in its human positions, some now held out, and its number of workers. It
+  stayed at ¥65 pars with one 5 a game, scored +0.049, -0.099, +0.022 and +0.006 against v2, and loses to `fs` by 0.27 from SR1. The two look the
+  same up to iteration 60; then `fs`'s learning rate fell to about 0.0006 and `fsc`'s stayed near 0.0013. **Pending:** whether a lower ceiling on the learning rate prevents this.
 - **A distilled start saves about an hour and a half, not strength.** At 45 minutes `s2` loses to `p1`'s and `l1`'s final checkpoints by
   -0.229 and -0.247 (± 0.014). After 88 more (`s2c`, 133 minutes in all) it is level with both from the opening, scores +0.370 ± 0.010 against v2
   and beats its own 45-minute checkpoint by +0.408 ± 0.011. From human positions it scores +0.182 ± 0.015 (first quarter) and +0.037 ± 0.017
@@ -454,8 +457,9 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   | seed 12, alone among three controls | -0.159 | -0.003 | +0.050 / +0.013 / +0.013 |
   | seed 11, alone among three controls | -0.404 | +0.012 | +0.062 / +0.015 / +0.017 |
 
-  In self-play both buy 0.3-1.0 6s and 0.1-0.6 Ds a game, with no reward for it; the controls mostly stay below 0.2 and 0.1. **Pending:** the
-  same from random weights.
+  In self-play both buy 0.3-1.0 6s and 0.1-0.6 Ds a game, with no reward for it; the controls mostly stay below 0.2 and 0.1.
+- **From random weights that gain is not confirmed.** After 300 iterations: -0.175 from the opening, +0.097 from SR1, +0.010, -0.038 and -0.003 in quarters 1 to 3. Neither
+  run got past v2 (2.2), so this compares two poor runs. `value_targets` stays at `"gae"` by default until it is settled.
 - **Size is not the limit under the old targets.** 13.7M parameters against 4.4M from the same start: level after the same number of games (+0.018 opening,
   within 0.005 elsewhere), and slightly behind after the same time (-0.016 and -0.025 in quarters 1 and 2). Size is to be tested again with the new targets.
 - **Build distance and the D trade-in as inputs gain little.** Against the control +0.041 from SR1, +0.020 and +0.019 in quarters 1 and 2 (one seed), nothing measurable for
@@ -471,7 +475,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
 |---|---|---|---|
 | D1 | Train by PPO self-play instead of search and a replay buffer | 2.1, 2.2 | high |
 | D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high for GAE targets: three times the parameters gained nothing; untested with final results |
-| D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high: two seeds on two machines, from a trained start |
+| D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high from a trained start (two seeds, two machines); open from random weights |
 | D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | medium: a small, measured gain on human positions, no cost from the opening |
 | D5 | No past opponents to begin with; add them if cycling shows up | 2.8 | medium |
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only. Weakest on the hex rows: they were judged by value error, which GAE targets limited (2.13), not by tile play |
