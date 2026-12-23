@@ -233,7 +233,20 @@ The question is whether that is a trap that better training escapes, or what goo
 - **But sometimes it pays, and no network can find out when.** 100 dividends from 100 self-play games of `cool`, each side played out 96 times: withholding costs 0.143 ± 0.020 on average and is
   worse by two standard errors in 81, but better in 5, by up to 0.35. `cool` gives it at most 0.007%, so training never sees it. A second sample of 40, where withholding buys a train at
   once: -0.106 ± 0.033 on average, clearly better in 4. In a game the user reviewed, KO spent its last yen in OR 4.1 and paid out ever after, so no token and no hex upgrade was
-  affordable; withholding in OR 5.1 was better by 0.18, and led to 1.25 6s instead of none. **Pending:** two runs that keep withholding at 5% throughout.
+  affordable; withholding in OR 5.1 was better by 0.18, and led to 1.25 6s instead of none.
+- **Kept in play, it is learned.** `wf47` trained `finlong` (at 2,880) for an hour with a loss that keeps the chance of withholding at 5% or more at every dividend
+  (`withhold_floor`); `c47` is the same hour without. It came to withhold 13.5% of its dividends, as humans do (13%), and its games buy 1.7 6s and 1.4 Ds, against 0.3 and 0.1.
+  It learned when: where it gives withholding over 50% (41 of 397 audited dividends), withholding is better by 0.127 ± 0.033; at the floor (331) it is worse by 0.090 ± 0.009.
+  `wfree` trained it 40 minutes more with no floor: withholding fell to about 4%, still falling, but the strength stayed. At SR1, ± 0.02, quarters 1 and 2 much alike:
+
+  | One seat or two of A | `wf47` v `c47` | `wfree` v `c47` | `wf47` v `cool2` |
+  |---|---|---|---|
+  | two A, two B | +0.165 | +0.113 | +0.115 |
+  | one A, three B | -0.125 | -0.037 | -0.202 |
+  | one B, three A (B's score) | -0.456 | -0.332 | -0.442 |
+
+  Most of a table settles whether the late trains come, and the outsider pays. At even numbers the withholders win, though `cool2` had 720 more iterations.
+  **Not yet known:** whether a second run repeats it, and what it is worth against strong humans. Alone among three clones of human play `wf47` was no better than `c47` (0.717 against 0.736).
 - **It is one case of a general fault: near-certain, and sometimes wrong.** Of 530 audited decisions of `finlong` with a first choice above 99.9%, the second choice was better by two standard
   errors in 11% (2% by chance). On average the sure choice is right (the second costs about 0.1).
 - **Humans are still far off:** 92% of their games reach the 6s, and no run withholds.
@@ -560,7 +573,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
 | D5 | No past opponents and no pool of other networks | 2.8, 2.13 | medium-high: three pools were no stronger than plain self-play of the same length; whether they steady the bidding is open |
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only. Weakest on the hex rows: they were judged by value error, which GAE targets limited (2.13), not by tile play |
 | D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that nothing is lost; no gain seen in 75 minutes, so optional |
-| D8 | Open again: an exploration floor for DIVIDEND | 2.7: `w1` rejected withholding on average, but it pays in some 5% of cases that training never sees | pending |
+| D8 | An exploration floor for DIVIDEND: keep withholding at 5% or more | 2.7: left alone the policy drops it, and never sees the cases where it pays; kept in play, it learns them | medium-high: one pair of one-hour runs, `wf47` v `c47`; `withhold_floor` is off by default until the longer pair repeats it |
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
