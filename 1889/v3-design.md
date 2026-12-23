@@ -11,7 +11,8 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 1. **Replace AlphaZero self-play with PPO self-play.** Search was not improving v2's policy, so training on it had little
    to teach (2.1). PPO on one local GPU passed v2@57 within minutes and kept improving (2.2).
 2. **Use a network about a third of v2's size:** d_model 192, 8 layers, 4.4M parameters (2.3).
-3. **Train the critic on fresh on-policy games with GAE targets.** v2's value head memorized the games it had seen (2.4).
+3. **Train the critic on fresh games, and on their final results rather than GAE targets** (2.4, 2.13). It is the largest gain from one change so far.
+   The code is on branch `v3-final-values`.
    Start half the games from varied positions, which helps a little on human-like ones (2.8).
 4. **Take four cheap input groups; leave the hex rows out** (2.5).
 5. **Shorten the game's decision list** by 15-20% with changes shown to lose nothing, or almost nothing (2.6).
@@ -220,7 +221,8 @@ The question is whether that is a trap that better training escapes, or what goo
   Within 15 iterations that was 1.6%, soon none, and its games ended at 2.6 5s, 0.06 6s and 0.01 Ds with ¥71 pars.
 
 **Inferred:** the ¥65-75 par, 5-train economy is where self-play settles from four directions: forced high pars (`f1`), a D bonus (`y1`),
-restored withholding (`w1`) and human play as a whole (`h1`). The first three change one habit at a time; `h1` changed all of them, though only as far as its
+restored withholding (`w1`) and human play as a whole (`h1`). That does not make it the better economy: whichever style holds the majority of a table
+beats the outsider, and a critic trained on final results buys more late trains unasked (2.13). The first three change one habit at a time; `h1` changed all of them, though only as far as its
 clone had learned them (0.3 Ds a game against most human games). All of it is models judging models. Do not reward an economy in the main network. A D player is useful as an *opponent*: `long1`
 lost to one, and humans will play that way (2.9).
 
@@ -277,7 +279,7 @@ main policy prefers.
 
   The gain from the opening is large (+0.146). On human positions it averages +0.026 ± 0.014 over the first three quarters, close to noise.
   It costs about 0.05 against ordinary opponents from the opening. `c1` beats `x1` without ever having met it.
-- **It lowers the value head's error on human games.** Value error on 49,238 positions of 87 human games, lower is better. `m2` and `c1` had
+- **It lowers the value head's error on human games.** (That error mixes the critic's quality with how unlike the network's own games they are.) Value error on 49,238 positions of 87 human games, lower is better. `m2` and `c1` had
   the same start positions, seed and minutes:
 
   | Positions | `c1` | `m2` | Difference, 95% interval | v2@57 | Net-worth formula |
@@ -428,16 +430,51 @@ time training on all of them alike.
 - So it is a way to a network that expects human moves more, at a cost of about 0.05 from the opening and nothing measurable later. It does not improve
   the value head. One run; a penalty that does not fade is untested.
 
+### 2.13 The critic's targets, size, inputs and lone seats (December 22)
+
+Matches from here on seat every position all ways round: six seatings for 2v2, four for one seat alone against three of the other network.
+
+- **GAE targets held the critic back early in the game.** `s1`'s value head was scored against 64 play-outs from each of 512 positions of its own games.
+  Refit to other targets on 650,000 rows of 19,000 of its games, its error beyond luck, by quarter of the game (guessing 0 gives .168 / .225 / .258 / .277):
+
+  | Critic | Quarters 1 / 2 / 3 / 4 |
+  |---|---|
+  | as trained | .071 / .026 / .030 / .007 |
+  | refit to GAE targets | .046 / .021 / .027 / .006 |
+  | refit to final results | .010 / .013 / .021 / .006 |
+
+  So neither the inputs nor the size kept it from judging early positions.
+- **Training on final results makes a stronger player.** An eighth of the decisions wait in memory for their game to end, and the critic learns only from
+  those; the policy's advantages are still GAE. Same start, seed and games as each control, ± 0.01, one seat alone ± 0.016:
+
+  | Match, 480 iterations each | Opening | Start of SR1 | Human games, quarters 1 / 2 / 3 |
+  |---|---|---|---|
+  | 5090, seed 12, v its control | -0.078 | +0.038 | +0.054 / +0.038 / +0.014 |
+  | 9070 XT, seed 11, v its control | -0.026 | +0.044 | +0.084 / +0.043 / +0.017 |
+  | seed 12, alone among three controls | -0.159 | -0.003 | +0.050 / +0.013 / +0.013 |
+  | seed 11, alone among three controls | -0.404 | +0.012 | +0.062 / +0.015 / +0.017 |
+
+  In self-play both buy 0.3-1.0 6s and 0.1-0.6 Ds a game, with no reward for it; the controls mostly stay below 0.2 and 0.1. **Pending:** the
+  same from random weights.
+- **Size is not the limit under the old targets.** 13.7M parameters against 4.4M from the same start: level after the same number of games (+0.018 opening,
+  within 0.005 elsewhere), and slightly behind after the same time (-0.016 and -0.025 in quarters 1 and 2). Size is to be tested again with the new targets.
+- **Build distance and the D trade-in as inputs gain little.** Against the control +0.041 from SR1, +0.020 and +0.019 in quarters 1 and 2 (one seed), nothing measurable for
+  a lone seat, at 1.75 times the time. Lays that achieve nothing stay at 21% in phase 5 (humans 6%). On branch `v3-inputs`, not merged.
+- **A lone outsider loses at the auction and at a table with another train economy.** From the opening nearly every network loses alone among three strangers
+  (about -0.17 on average), so auction habits do not carry over. At tables of three networks trained with a bonus for good trains, `s1` scores -0.13 and -0.14 among `x1` (SR1,
+  quarter 1) and -0.29 and -0.35 among `x2`; `x2` alone among three `s1` scores -0.16 and -0.14. Practice against a D player repairs it (`m2`, +0.08 among
+  `x1`), and so do the final-result targets without any (seed 11, +0.24 and +0.22).
+
 ## 3. What to build
 
 | # | Decision | Rests on | Confidence |
 |---|---|---|---|
 | D1 | Train by PPO self-play instead of search and a replay buffer | 2.1, 2.2 | high |
-| D2 | Network: v2's design at d192, 8 layers | 2.3 | high that it is enough for now; larger is untested |
-| D3 | Critic on GAE targets (λ 0.98) from fresh games; keep v2's value head | 2.4 | high on fresh games, medium on λ |
+| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high for GAE targets: three times the parameters gained nothing; untested with final results |
+| D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high: two seeds on two machines, from a trained start |
 | D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | medium: a small, measured gain on human positions, no cost from the opening |
 | D5 | No past opponents to begin with; add them if cycling shows up | 2.8 | medium |
-| D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only |
+| D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only. Weakest on the hex rows: they were judged by value error, which GAE targets limited (2.13), not by tile play |
 | D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that nothing is lost; no gain seen in 75 minutes, so optional |
 | D8 | No exploration floor for DIVIDEND | restored withholding was rejected within minutes (2.7) | medium-high |
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
@@ -465,7 +502,9 @@ and in the first and second quarters. Read an auction or two before trusting the
 - **Go** if the overnight run beats both PPO checkpoints from all four sets of starts, and still improves over its own last quarter.
 - **No-go** if it gains only from the opening. That means it is learning its own habits, and D4 needs work first.
 - **Before live play:** you read a few games, since every number here is a model playing other models.
-- Watch but do not gate on: the human benchmark (value error below 0.23; move agreement), pars, withholding, 5s, 6s and Ds.
+- **Judge strength after the auction,** two against two and one seat alone against three. The opening mostly compares auction habits (2.13).
+- Watch but do not gate on: the human benchmark (move agreement, and value error, which also measures how unlike self-play human games are), pars,
+  withholding, 5s, 6s and Ds.
 
 ## 5. Not tested, and risks
 
@@ -477,6 +516,8 @@ and in the first and second quarters. Read an auction or two before trusting the
   positions may be flattered: `l2`, with varied starts, was only 0.016 and 0.051 ahead of `p1`, without, in the first two quarters. Since then
   17 of the 33 four-player games are held out (`human_starts_v3_{train,test}.npz`), in `1889-v3.json` and its matches.
 - **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
+- **The move audit finds blunders, not habits.** It plays out alternatives with the network's own policy in every seat, so a move that pays only if the
+  player or the table then plays differently looks bad.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
   dropped, like withholding, are effectively gone. **Inferred:** this also weakens search on top of it.
 - **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
