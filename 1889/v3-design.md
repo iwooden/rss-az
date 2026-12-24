@@ -256,6 +256,16 @@ The question is whether that is a trap that better training escapes, or what goo
   | one `wcl`, three `wfl` | -0.362 | -0.374 | -0.327 / -0.242 / -0.107 |
   | two `wfl`, two `cool2` | +0.114 | +0.136 | +0.157 / +0.068 / +0.044 |
 
+- **Then take the floor off: the style lasts, and the network gets stronger.** `wflc` is `wfl` and 240 small-step iterations with no floor: the strongest network yet, and its games still buy 1.7 6s and 1.3 Ds.
+  `wfreeb`, 60 more minutes of `wfree`, held at 4-7% withholding: it settles there instead of dying out. A lone seat among `cool2` is still behind, most from the opening:
+
+  | Match, ± 0.01-0.02 | opening | SR1 | quarters 1 / 2 / 3 |
+  |---|---|---|---|
+  | two `wflc`, two `wfl` | +0.087 | +0.077 | +0.066 / +0.046 / +0.016 |
+  | two `wflc`, two `cool2` | +0.216 | +0.240 | +0.229 / +0.152 / +0.066 |
+  | one `wflc`, three `cool2` | -0.247 | -0.059 | -0.049 / -0.051 / +0.025 |
+  | one `cool2`, three `wflc` | -0.513 | -0.501 | -0.518 / -0.361 / -0.152 |
+
 - **It is no general cure.** `wfpb`, `wf47` with a floor on every par price (3%) and train purchase (2%) as well, lost to `wf47` (-0.140 from the opening, -0.095 at SR1): it left a little less value
   at those decisions, but played ¥100 pars and withheld less. The floor suits a move that has vanished, not one the policy already weighs.
 - **Not yet known: what it is worth against strong humans.** Alone among three clones of human play `wf47` was a little worse than `c47` (0.717 against 0.736 at SR1), and `wfree`, rid of the forced
