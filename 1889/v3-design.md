@@ -716,7 +716,9 @@ The aim is one network that plays well whatever the others do: among payers, amo
   a person's unusual move would find the same weakness.
   Matches agree. `lta`, trained on the auction's corrections alone, scores +0.132 ± 0.016 from the opening alone among three `mnc`, but among `stc`, `finlong`, `cool2` and `cloneB` it is no better than `mnc` on average (+0.028, -0.081, +0.101 and -0.001, ± 0.035).
   `ltl`, trained on all of them, is weaker everywhere: two against two against `mnc` -0.060, -0.118, -0.105 and -0.071 from the opening, SR1 and quarters 1 and 2.
-  **Being tested:** whole games among `cool2`, playing out with `mnc` in every seat or with `cool2` where it sits; and training from unfamiliar positions (auctions under way among random bidders, and one random move into a game).
+  **Being tested:** whole games among `cool2`, playing out with `mnc` in every seat or with `cool2` where it sits.
+- **Starting games from unfamiliar positions gains nothing.** `std` again with 20% of the games from auctions under way among random bidders (`oda`), or 30% from just after one random move (`odd`), in place of openings. Two against two against `std`:
+  -0.028, -0.004 and +0.003 (`oda`), +0.022, -0.006 and +0.009 (`odd`) from the opening, SR1 and quarter 1 (± 0.01). Alone among payers both are behind `std` on average, by 0.12 and 0.10 from the opening and 0.03 to 0.06 from SR1 and quarter 1; among `cloneB`, whose play is the least familiar, they are level with it.
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
   that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
   The network already sold at 8-10% of those decisions, so this was no vanished habit as withholding was (2.7). **Inferred:** look-ahead wants the extra sales at particular moments, which a floor does not pick out.
