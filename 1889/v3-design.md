@@ -664,6 +664,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   So it need not know how the others play. It changes 12 moves a game: +0.40 of the gain is in the stock rounds, 0.09 in dividends and 0.08 in train purchases (track and tiles were not looked at: the audits found nothing there).
   A third of the changes are to moves the network gives a chance below 1 in 10,000, so PPO never tries them. The most common is to sell shares instead of passing (81 changes in 37 of 48 games, 0.085 each).
+  In `mnc`'s own self-play (the first 2,038 of about 16,000 decisions) it changes 14% of the decisions drawn, for 0.158 each on 32 fresh play-outs a move: most in the auction (0.074 a decision), then train purchases (0.033) and
+  stock rounds (0.022). Over a quarter of the changes are to a legal move drawn at random from those with a chance below 1%, and gain as much (0.146).
   **Being tested:** whether the corrections carry over to new positions when the network is trained on them.
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
   that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
@@ -676,7 +678,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 | # | Decision | Rests on | Confidence |
 |---|---|---|---|
 | D1 | Train by PPO self-play instead of search and a replay buffer | 2.1, 2.2 | high |
-| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours. 3, 4 and 6 attention heads play alike, and a readout for each kind of decision gained nothing when repeated |
+| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours; taught by `mnc` and trained on at mixed tables (`c256m`) it lost once more, by 0.085 from the opening and 0.076 at SR1 to its control, in twice the time. 3, 4 and 6 attention heads play alike, and a readout for each kind of decision gained nothing when repeated |
 | D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high from a trained start (two seeds, two machines, and a lead that grew to 1,440 iterations); from random weights use GAE targets first |
 | D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | low to medium: a small gain on human positions, no cost from the opening, but from one pair of 20-minute runs on GAE targets, and judged on positions the varied run had started games from |
 | D5 | Once play has settled and the withholding stage is done: in half the environments one learning seat among three of another strong network, payers and withholders; before that, plain self-play | 2.14 | medium: clear at three tables of payers, two of them never met, against a control of the same length; but one pair of runs, after four attempts that gained nothing (2.8, 2.13, `mixw`) |
