@@ -634,19 +634,21 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   Track, trains, dividends and private sales move it by 0.07 or less.
 - **Practice among other strong networks teaches it.** `mn` is `wflc` and 480 iterations in which half the environments seat it alone among three of `cool2`, `wfl2` (a withholder) or `s1` (`opponents`, `opponent_share`).
-  `st1` is the same without them. `mnc` and `stc` are `mn` and `st1` after 240 small-step iterations more, each at the tables it had; `mnd` is `mnc` after another 480.
+  `st1` is the same without them. `mnc` and `stc` are `mn` and `st1` after 240 small-step iterations more, each at the tables it had; `mnd` and `std` are `mnc` and `stc` after another 480.
   The lone seat's score at five tables from the opening / SR1 (± 0.02), only the last of which had been practised at:
 
-  | Three of | `st1` | `mn` | `stc` | `mnc` | `mnd` |
-  |---|---|---|---|---|---|
-  | `wcl2`, payer | -0.185 / -0.076 | 0.000 / +0.119 | +0.102 / +0.053 | +0.054 / +0.160 | +0.143 / +0.223 |
-  | `finlong`, payer | -0.043 / -0.018 | +0.136 / +0.156 | +0.103 / +0.099 | +0.212 / +0.187 | +0.307 / +0.236 |
-  | `wf47`, withholder | -0.105 / +0.144 | +0.027 / +0.038 | +0.187 / +0.194 | +0.011 / +0.169 | +0.007 / +0.198 |
-  | `cloneB`, human play | +0.717 / +0.705 | +0.763 / +0.731 | +0.704 / +0.685 | +0.744 / +0.709 | +0.744 / +0.707 |
-  | `cool2`, payer | -0.057 / -0.077 | +0.131 / +0.081 | -0.004 / +0.024 | +0.227 / +0.128 | +0.339 / +0.182 |
+  | Three of | `st1` | `mn` | `stc` | `mnc` | `std` | `mnd` |
+  |---|---|---|---|---|---|---|
+  | `wcl2`, payer | -0.185 / -0.076 | 0.000 / +0.119 | +0.102 / +0.053 | +0.054 / +0.160 | +0.185 / +0.104 | +0.143 / +0.223 |
+  | `finlong`, payer | -0.043 / -0.018 | +0.136 / +0.156 | +0.103 / +0.099 | +0.212 / +0.187 | +0.204 / +0.061 | +0.307 / +0.236 |
+  | `wf47`, withholder | -0.105 / +0.144 | +0.027 / +0.038 | +0.187 / +0.194 | +0.011 / +0.169 | +0.154 / +0.225 | +0.007 / +0.198 |
+  | `cloneB`, human play | +0.717 / +0.705 | +0.763 / +0.731 | +0.704 / +0.685 | +0.744 / +0.709 | +0.696 / +0.685 | +0.744 / +0.707 |
+  | `cool2`, payer | -0.057 / -0.077 | +0.131 / +0.081 | -0.004 / +0.024 | +0.227 / +0.128 | -0.071 / +0.064 | +0.339 / +0.182 |
 
   Part of `mnc`'s gain is the small steps, which help self-play as well. What the opponents add to it over `stc` is 0.09 to 0.17 among payers from SR1 to quarter 2, and 0.02 to 0.08 among `cloneB`.
   **It has a price.** Two against two, `mnc` loses to `stc` (-0.018, -0.082, -0.038, -0.021 and -0.006 from the opening, SR1 and quarters 1 to 3), and alone among `wf47` it is 0.18 behind from the opening.
+  **At equal length the lead among payers holds, and so does the price:** `mnd` leads `std` by 0.14, 0.13 and 0.11 there, on average, from SR1 and quarters 1 and 2, and by 0.02 to 0.08 among `cloneB`; two against two it loses by 0.064, 0.051, 0.051 and 0.018
+  from the opening, SR1 and quarters 1 and 2. `std` is the strongest network at even tables so far: against `wflc` +0.116, +0.075, +0.078, +0.045 and +0.019, and against `stc` +0.063, +0.041, +0.038, +0.032 and +0.002, so small steps still pay after 240.
   The payers here are close relatives of the opponents practised against; `cloneB` is the only stranger.
   Four earlier attempts gained nothing (2.13, and `mixw`): their opponents were weaker or of one style, the share 30% to 50%, the runs shorter; which of these mattered is unknown. It repeats. `mn2` against `st2`, the same pair with a second seed,
   gains 0.08 to 0.15 among payers from SR1, 0.09 to 0.12 in quarter 1 and 0.03 among `cloneB`, and gives up 0.027, 0.018 and 0.044 two against two; `raxc` (below) repeats it from another start.
