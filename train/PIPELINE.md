@@ -433,7 +433,12 @@ Notes below name RSS's implementations where they matter
 [`1889/v3-design.md`](../1889/v3-design.md). Where it departs from textbook PPO:
 
 - **Every seat learns.** All players in all games play the current weights,
-  sampling from the raw policy at temperature 1.
+  sampling from the raw policy at temperature 1. The exception is
+  `opponent_share` of the environments, where one seat learns and one of
+  `opponents`, other checkpoints, plays the rest (`train/ppo/opponents.py`).
+  Only the learner's decisions there train the policy and count in the KL; the
+  critic learns from all of them. `games/result_against_opponents` is the learning
+  seats' mean result, 0 being even; the other game statistics leave these games out.
 - **Advantages.** The critic predicts every player's terminal value. GAE runs
   over all decisions, whoever makes them, once for each player, without a
   discount; the policy trains on the actor's own. Advantages are normalized over

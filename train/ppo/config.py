@@ -33,6 +33,10 @@ class PPOConfig:
     starts: list[tuple[str, float]] = field(default_factory=list)
     # From the opening, one weight a player count, fewest first; empty = equal.
     player_count_weights: list[float] = field(default_factory=list)
+    # In opponent_share of the environments, one seat a game, drawn at random,
+    # learns, and one of opponents (checkpoint path, weight) plays all others.
+    opponents: list[tuple[str, float]] = field(default_factory=list)
+    opponent_share: float = 0.0
 
     # --- Update ---
     iterations_per_epoch: int = 60
@@ -92,6 +96,12 @@ class PPOConfig:
         require(self.num_envs % 2 == 0 and self.eval_games % 2 == 0, "num_envs and eval_games must be even")
         require(self.minibatch_size <= self.num_envs * self.rollout_steps * self.keep_fraction / 2,
                 "minibatch_size must be at most half the rows an iteration trains on")
+        weights = [weight for _, weight in self.opponents]
+        require(not weights or min(weights) >= 0 and sum(weights) > 0, "opponents' weights must be >= 0 and not all 0")
+        require(bool(self.opponents) == (self.opponent_share > 0) and self.opponent_share <= 1,
+                f"opponents need an opponent_share in (0, 1], and it needs opponents, got {self.opponent_share}")
+        require(not weights or round(self.opponent_share * (self.num_envs // 2)) > 0,
+                "opponent_share gives no environment")
         require(0 <= self.gae_lambda <= 1, f"gae_lambda must be in [0, 1], got {self.gae_lambda}")
         require(self.value_targets in VALUE_TARGETS, f"value_targets must be one of {VALUE_TARGETS}")
         require(0 < self.final_share <= self.keep_fraction, "final_share must be in (0, keep_fraction]")
@@ -118,8 +128,8 @@ class PPOConfig:
         if unknown := sorted(set(values) - {f.name for f in fields(cls)}):
             raise ValueError(f"ppo: unknown fields {unknown}")
         values = dict(values)
-        if "starts" in values:
-            values["starts"] = [(str(path), float(weight)) for path, weight in values["starts"]]
+        for name in {"starts", "opponents"} & set(values):
+            values[name] = [(str(path), float(weight)) for path, weight in values[name]]
         if "lr_scale_range" in values:
             low, high = values["lr_scale_range"]
             values["lr_scale_range"] = (float(low), float(high))

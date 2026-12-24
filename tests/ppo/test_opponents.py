@@ -1,0 +1,146 @@
+"""``train.ppo.opponents``: tables of other networks, and what trains on them."""
+
+from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from nn import create_model
+from train.checkpoint import save_checkpoint
+from train.config import TrainingConfig
+from train.ppo.__main__ import train
+from train.ppo.learner import Learner, Rollout, forward
+from train.ppo.opponents import Opponents
+
+from tests.ppo.conftest import tiny_config, tiny_ppo
+from tests.ppo.test_learner import _fake_rollout
+
+CPU = torch.device("cpu")
+
+
+def _checkpoint(directory: Path, config: TrainingConfig, seed: int = 0) -> str:
+    """A new network that all but always plays its favorite move."""
+    torch.manual_seed(seed)
+    model = create_model(config)
+    for name, parameter in model.named_parameters():
+        if name == "choice_out.weight":
+            torch.nn.init.normal_(parameter, std=1000)  # a new one hardly tells moves apart
+    path = directory / f"checkpoint_epoch_{seed:04d}.pt"
+    save_checkpoint(path, seed, model, {}, config, {}, {})
+    return str(path)
+
+
+@pytest.mark.slow
+def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
+    """Each table's finished games, by the rollout's record of them: one seat is the
+    learner's, and every other one's moves are one opponent's favorites. One
+    opponent reads the dividend record, and one has no weight."""
+    configs = [dataclasses.replace(config, dividend_record=record) for record in (False, True, False)]
+    ppo = tiny_ppo(
+        num_envs=48, rollout_steps=400, opening_weight=0.1, starts=[("g1889/data/human_starts_v3_train.npz", 0.9)],
+        opponents=[(_checkpoint(tmp_path, c, i), weight) for i, (c, weight) in enumerate(zip(configs, (1, 1, 0)))],
+        opponent_share=0.5)
+    torch.manual_seed(0)
+    learner, rollout = Learner(config, ppo, CPU), Rollout(config, ppo, CPU, seed=0)
+    try:
+        finished, metrics = rollout.collect(learner.model)
+    finally:
+        rollout.close()
+    assert rollout.opponents is not None
+    tables = torch.from_numpy(rollout.opponents.tables)
+    assert tables.reshape(2, 24).sum(1).tolist() == [12, 12] and rollout.own[:, ~tables].all()
+    results, favorite, seats, played = [], [], set(), set()
+    for i in tables.nonzero().flatten().tolist():
+        start = 0
+        for end in rollout.done[:, i].nonzero().flatten().tolist():
+            game, start = slice(start, end + 1), end + 1
+            own, actors = rollout.own[game, i], rollout.actors[game, i]
+            seat, = set(actors[own].tolist())
+            assert seat not in actors[~own]
+            legal, actions = rollout.legal[game, i][~own], rollout.actions[game, i][~own]
+            with torch.no_grad():
+                chances = [forward(model, rollout.inputs[game, i][~own], legal, None)[0].softmax(-1).gather(
+                    1, actions[:, None])[legal.sum(1) > 1].mean() for model in rollout.opponents.models]
+            favorite.append(sorted(chances)[::-1])
+            seats.add(seat)
+            played.add(int(np.argmax(chances)))
+            results.append(float(rollout.terminal[end, i, seat]))
+    best, second, _ = np.mean(favorite, axis=0)
+    assert best > 0.9 and second < 0.6
+    assert played == {0, 1} and seats >= {0, 1, 2} and len(results) >= 12
+    assert metrics["result_against_opponents"] == pytest.approx(np.mean(results))
+    assert len(finished) == int(rollout.done[:, ~tables].sum()) > 0
+
+
+def test_only_the_learner_s_decisions_train_the_policy(config):
+    """An update does not depend on the opponents' moves, nor on how unlikely
+    the learner finds them; the critic does learn from what followed them."""
+    ppo = tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64, keep_fraction=0.5, entropy_weight=0.1,
+                   withhold_floor=0.4)
+
+    def moves(rollout: Rollout, theirs: torch.Tensor) -> None:
+        rollout.actions[theirs] = rollout.withhold_slot
+        rollout.log_probs[theirs], rollout.gradients[theirs] = -200.0, 9.0
+
+    def outcomes(rollout: Rollout, theirs: torch.Tensor) -> None:
+        rollout.terminal[theirs] = 0
+
+    def everyone(rollout: Rollout, theirs: torch.Tensor) -> None:
+        rollout.own[theirs] = True
+
+    updates = []
+    for change in (lambda *_: None, moves, outcomes, everyone):
+        torch.manual_seed(0)
+        learner = Learner(config, ppo, CPU)
+        rollout, _ = _fake_rollout(8, learner)
+        rollout.own = torch.arange(64).repeat(8, 1) % 4 == 0
+        change(rollout, ~rollout.own)
+        torch.manual_seed(1)
+        metrics = learner.update(rollout)
+        assert metrics["ppo/skipped_steps"] == 0
+        updates.append((torch.cat([p.detach().flatten() for p in learner.model.parameters()]), metrics))
+    (weights, metrics), *others = updates
+    assert [torch.equal(weights, other) for other, _ in others] == [True, False, False]
+    assert others[0][1] == metrics
+    policy = ("ppo/policy_loss", "ppo/value_loss")
+    assert [[other[name] == pytest.approx(metrics[name], abs=1e-3) for name in policy] for _, other in others[1:]] == [
+        [True, False], [False, True]]
+
+
+def test_an_opponent_that_does_not_fit_is_refused(config, tmp_path):
+    for i, (changes, run, message) in enumerate((
+        (dict(max_players=4), {}, "different inputs"),
+        (dict(min_players=4), {}, r"games of \[3\] players"),
+        (dict(auction_pass_payout_cap=2), {}, "auction_pass_payout_cap"),
+        (dict(model_path="nn/transformer-1889-v1.py"), {}, "packed input layout"),
+        ({}, dict(auction_no_stalling=False), "without moves this run allows: auction_no_stalling"),
+        (dict(auction_no_stalling=False), {}, None),  # the run only takes moves away
+    )):
+        path = _checkpoint(tmp_path, dataclasses.replace(config, **changes), i)
+        ppo = tiny_ppo(opponents=[[path, 1]], opponent_share=0.5)
+        run_config = dataclasses.replace(config, **run)
+        if message is None:
+            Opponents(run_config, ppo, CPU, seed=0)
+            continue
+        with pytest.raises(ValueError, match=message):
+            Rollout(run_config, ppo, CPU, seed=0)
+
+
+def test_a_run_with_opponents(tmp_path, capsys):
+    """End to end, reading the dividend record, from a network that does not and against it."""
+    config = tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1, dividend_record=True,
+                         checkpoint_dir=str(tmp_path / "run"), tensorboard_dir=str(tmp_path / "runs"))
+    path = _checkpoint(tmp_path, dataclasses.replace(config, dividend_record=False))
+    ppo = tiny_ppo(num_envs=16, rollout_steps=50, minibatch_size=64, iterations_per_epoch=4, value_targets="final",
+                   opening_weight=0, starts=[("g1889/data/human_starts_v3_train.npz", 1)],
+                   opponents=[(path, 1)], opponent_share=0.5)
+    learner = train(config, ppo, CPU, init=path)
+    assert learner.iteration == 4 and learner.games > 0
+    assert " against opponents" in capsys.readouterr().out
+    # It has begun to read the record: CORP 76-77, the last of its own slots, from 1.
+    record = learner.model.get_parameter("row_proj.CORP.weight")[:, 75:77].detach()
+    assert 0 < float(record.abs().max()) < 0.1

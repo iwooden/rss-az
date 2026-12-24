@@ -66,6 +66,8 @@ def summary(learner: Learner, metrics: dict[str, float]) -> str:
     if "games/trains_5" in m:
         line += (f" | 5/6/D {m['games/trains_5']:.2f}/{m['games/trains_6']:.2f}/{m['games/trains_D']:.2f}, "
                  f"par {m['games/mean_par']:.0f}, {m['games/decisions']:.0f} decisions")
+    if "games/result_against_opponents" in m:
+        line += f" | {m['games/result_against_opponents']:+.3f} against opponents"
     if m["ppo/skipped_steps"]:
         line += f" | {m['ppo/skipped_steps']:.0f} steps skipped"
     return line
@@ -161,7 +163,7 @@ def train(
                 print(f"Saved {save(learner, metrics)}", flush=True)
                 saved_at = learner.iteration
                 cleanup_checkpoints(Path(config.checkpoint_dir), config.keep_last_n,
-                                    [Path(path) for path in ppo.eval_opponents])
+                                    [Path(path) for path in (*ppo.eval_opponents, *(p for p, _ in ppo.opponents))])
             if opponents and learner.epoch % ppo.eval_interval == 0:
                 evaluate(learner, opponents, writer, watchdog)
         if learner.iteration > saved_at:

@@ -1,8 +1,8 @@
 """PPO: rollouts by the current policy, advantages, and the update.
 
-Every seat of every game plays the network's own move probabilities. An
-iteration has each game make ``rollout_steps`` decisions, then trains on them
-once and throws them away.
+Every seat of every game plays the network's own move probabilities, but at the
+tables of other networks (``train.ppo.opponents``). An iteration has each game
+make ``rollout_steps`` decisions, then trains on them once and throws them away.
 """
 
 from __future__ import annotations
@@ -89,6 +89,10 @@ class Rollout:
         from games.g1889_ppo import withhold_probe
         from games.g1889_starts import load_start_positions
 
+        self.opponents = None
+        if ppo.opponents:
+            from train.ppo.opponents import Opponents
+            self.opponents = Opponents(config, ppo, device, seed)
         counts = list(config.iter_player_counts())
         starts = []
         for path, weight in ppo.starts:
@@ -113,6 +117,8 @@ class Rollout:
         self.legal = zeros(steps + 1, envs, env.legal.shape[1], dtype=torch.bool)
         self.values = zeros(steps + 1, envs, players)
         self.actions = zeros(steps, envs, dtype=torch.long)
+        self.own = ~zeros(steps, envs, dtype=torch.bool)  # False: an opponent's decision
+        # The trained network's, whoever chose the action.
         self.log_probs = zeros(steps, envs)
         # Length of the policy loss's gradient on the logits, for an advantage of 1.
         self.gradients = zeros(steps, envs)
@@ -123,10 +129,13 @@ class Rollout:
         self.dividend_phase, self.withhold_slot = withhold_probe(env.game)
 
     def collect(self, model: torch.nn.Module) -> tuple[np.ndarray, dict[str, float]]:
-        """Have ``model`` make ``steps`` decisions in every game. Returns the
-        finished games' stats (rows of ``env.stat_names``), and metrics."""
+        """Have ``model``, and the opponents at their tables, make ``steps``
+        decisions in every game. Returns the stats of the finished games without
+        opponents (rows of ``env.stat_names``), and metrics."""
         env, finished = self.env, [np.zeros((0, self.env.stats.shape[1]), np.float32)]
         withheld, dividends = torch.zeros((), device=self.device), 0
+        opponents, results = self.opponents, [np.zeros(0, np.float32)]
+        self_play = ~opponents.tables if opponents else np.ones(env.num_envs, bool)
         model.eval()
         with torch.no_grad():
             for t in range(self.steps + 1):
@@ -138,7 +147,9 @@ class Rollout:
                     if t > 0:
                         self._put(self.done[t - 1, s], env.done[s])
                         self._put(self.terminal[t - 1, s], env.terminal_values[s])
-                        finished.append(env.stats[s][env.done[s].astype(bool)])
+                        finished.append(env.stats[s][env.done[s].astype(bool) & self_play[s]])
+                        if opponents:
+                            results.append(opponents.finish(env, s))
                     self._put(self.inputs[t, s], env.inputs[s])
                     self._put(self.legal[t, s], env.legal[s])
                     logits, self.values[t, s] = forward(model, self.inputs[t, s], self.legal[t, s], self.amp_dtype)
@@ -149,8 +160,11 @@ class Rollout:
                     log_probs = F.log_softmax(logits, -1)
                     probs = log_probs.exp()
                     action = torch.multinomial(probs, 1)
+                    if opponents:
+                        theirs = opponents.play(env, s, self.inputs[t, s], self.legal[t, s], action, self.amp_dtype)
+                        self._put(self.own[t, s], ~theirs)
                     env.actions[s] = action.squeeze(1).cpu().numpy()
-                    dividend = env.phase[s] == self.dividend_phase
+                    dividend = (env.phase[s] == self.dividend_phase) & self_play[s]
                     dividends += int(dividend.sum())
                     withheld += (probs[:, self.withhold_slot] * torch.from_numpy(dividend).to(self.device)).sum()
                     env.send(g)
@@ -159,7 +173,10 @@ class Rollout:
                     chosen = probs.gather(1, action).squeeze(1)
                     others = (probs.square().sum(1) - chosen.square()).clamp_min(0)
                     self.gradients[t, s] = (others + (1 - chosen).square()).sqrt()
-        return np.concatenate(finished), {"withhold_probability": float(withheld) / max(dividends, 1)}
+        metrics = {"withhold_probability": float(withheld) / max(dividends, 1)}
+        if len(result := np.concatenate(results)):
+            metrics["result_against_opponents"] = float(result.mean())
+        return np.concatenate(finished), metrics
 
     @staticmethod
     def _put(target: torch.Tensor, source: np.ndarray) -> None:
@@ -261,7 +278,7 @@ class Learner:
         self.iteration += 1
         if self.iteration - self.epoch_start >= self.ppo.iterations_per_epoch:
             self.epoch, self.epoch_start = self.epoch + 1, self.iteration
-        self.games += len(finished)
+        self.games += int(rollout.done.sum())
         self.decisions += rollout.done.numel()
         metrics |= {f"games/{name}": value for name, value in played.items()}
         metrics |= {
@@ -287,8 +304,8 @@ class Learner:
         inputs, legal = rollout.inputs[:steps].flatten(0, 1), rollout.legal[:steps].flatten(0, 1)
         targets, actions = gae.flatten(0, 1) + old_values, rollout.actions.flatten()
         old_log_probs = rollout.log_probs.flatten()
-        # The policy trains on the actor's own advantage, where there was a choice.
-        choice = legal.sum(1) > 1
+        # The policy trains on the actor's own advantage, where it had a choice.
+        choice = (legal.sum(1) > 1) & rollout.own.flatten()
         advantage = gae.flatten(0, 1).gather(1, rollout.actors.flatten()[:, None]).squeeze(1)
         advantage = (advantage - advantage[choice].mean()) / (advantage[choice].std() + 1e-8)
         # The critic trains on every player in the game.
@@ -328,9 +345,11 @@ class Learner:
             weight = 1 / chances[i]
             log_probs = F.log_softmax(logits, -1)
             log_ratio = log_probs.gather(1, actions[i][:, None]).squeeze(1) - old_log_probs[i]
+            # An opponent's move can be so unlikely here that its ratio overflows.
+            log_ratio = log_ratio.where(choice[i], 0.0)
             ratio = log_ratio.exp()
             decided = choice[i] * weight
-            decided = decided / decided.sum()
+            decided = decided / decided.sum().clamp_min(1e-8)
             clipped = ratio.clamp(1 - ppo.clip, 1 + ppo.clip)
             policy_loss = -(torch.min(ratio * advantage[i], clipped * advantage[i]) * decided).sum()
             entropy = -((log_probs.exp() * log_probs.clamp_min(-50)).sum(1) * decided).sum()

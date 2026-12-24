@@ -155,6 +155,7 @@ def _fake_rollout(rollout_steps: int, learner: Learner, seed: int = 0, lose: flo
     rollout.log_probs = log_probs.gather(2, rollout.actions[..., None]).squeeze(2)
     rollout.gradients = torch.ones(steps, envs)
     rollout.actors = torch.zeros(steps, envs, dtype=torch.long)
+    rollout.own = torch.ones(steps, envs, dtype=torch.bool)
     rollout.num_players = torch.full((steps, envs), 3)
     rollout.done = torch.ones(steps, envs, dtype=torch.bool)
     rollout.terminal = torch.zeros(steps, envs, players)
@@ -246,6 +247,9 @@ def test_config_checks():
         (dict(lr_scale_range=[2, 3]), "hold 1"), (dict(typo=1), "typo"), (dict(rollout_steps=2.5), "rollout_steps"),
         (dict(final_from=300), "needs value_targets"), (dict(value_targets="final", final_from=-1), ">= 0"),
         (dict(withhold_floor=0.5), "withhold_floor"),
+        (dict(opponent_share=0.5), "opponents need"), (dict(opponents=[["a.pt", 1]]), "opponents need"),
+        (dict(opponents=[["a.pt", 0]], opponent_share=0.5), "not all 0"),
+        (dict(opponents=[["a.pt", 1]], opponent_share=1e-4), "no environment"),
     ):
         with pytest.raises(ValueError, match=message):
             PPOConfig.from_dict(changes)
