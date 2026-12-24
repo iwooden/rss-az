@@ -749,6 +749,19 @@ The aim is one network that plays well whatever the others do: among payers, amo
 - **Every network bids by a fixed price list, and that is what gets exploited.** At temperature 0.5, 240 auctions of `stc` against itself end at the same prices every time: TR 20, MF 30, ER 55, SMR 65, DR 70, SIR 85, UTF 150. `mqc`, `std` and `mnd` each have one list of their own.
   `exes` takes DR at 75 in 71% of its auctions, never buys MF, SIR or UTF, and keeps more cash. The gain is against `stc` alone: from the opening it has -0.037 among `mqc`, -0.126 among `std`, -0.208 among `wcl2`, +0.047 among `cool2` and +0.186 among `wf47`.
   So a score from the opening between two networks rests on one or a few auctions, which is why it swings between seeds and tables; and a player who learns a network's list can use it.
+- **The first stock rounds are as fixed as the auction.** The order in which companies are floated, at 4 players (64 games of each network against itself at temperature 0.5; 87 human games at 3 to 5 players, 33 of them at 4):
+
+  | | Different first fours | Most common | Company floated first |
+  |---|---|---|---|
+  | `mnc` | 1 | UR IR KO KU, 100% | UR 100% |
+  | `mqc` | 2 | UR IR SR KO, 98% | UR 98%, SR 2% |
+  | `std` | 4 | SR KO UR IR, 81% | SR 100% |
+  | `stc` | 5 | SR KO IR AR, 52% | SR 89%, UR 11% |
+  | `mnd` | 6 | UR IR SR KO, 59% | UR 100% |
+  | `wflc` | 9 | SR KO UR AR, 48% | SR 75%, IR 16%, UR 9% |
+  | People, 4 players | 31 in 33 games | none | IR 30%, UR 27%, TR 24%, AR 9%, KU 3%, SR 3%, KO 3% |
+
+  People float TR early (2.8th of 7 on average; first in 29% of all 87 games); the networks float it 5th to 7th. People leave KU to the end (6.3rd), which `mnc` floats 4th and `mqc` 5th. So self-play hardly visits the openings people choose; half the games start from the opening, and those are nearly all alike.
 - **The mean of a run's last four checkpoints does not replace the small steps.** `ras` averaged so loses to `ras` itself (-0.043 from the opening, -0.015 at SR1) and to `rasc`, its 240 small steps (-0.150, -0.070).
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
   that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
