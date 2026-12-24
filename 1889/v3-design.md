@@ -246,7 +246,20 @@ The question is whether that is a trap that better training escapes, or what goo
   | one B, three A (B's score) | -0.456 | -0.332 | -0.442 |
 
   Most of a table settles whether the late trains come, and the outsider pays. At even numbers the withholders win, though `cool2` had 720 more iterations.
-  **Not yet known:** whether a second run repeats it, and what it is worth against strong humans. Alone among three clones of human play `wf47` was no better than `c47` (0.717 against 0.736).
+  Alone among three `cool2`, `wfree` does as badly as `wf47` before the first operating round (-0.178 at SR1), better after it (-0.065 and -0.029 in quarters 1 and 2).
+- **It repeats, from another network and with the committed trainer.** `wfl` and `wcl` are `cool2` and 480 more iterations at the usual learning rate, with `withhold_floor` 0.05 and without:
+
+  | Match, ± 0.01-0.02 | opening | SR1 | quarters 1 / 2 / 3 |
+  |---|---|---|---|
+  | two `wfl`, two `wcl` | +0.215 | +0.160 | +0.151 / +0.095 / +0.045 |
+  | one `wfl`, three `wcl` | -0.035 | -0.096 | -0.058 / -0.043 / +0.018 |
+  | one `wcl`, three `wfl` | -0.362 | -0.374 | -0.327 / -0.242 / -0.107 |
+  | two `wfl`, two `cool2` | +0.114 | +0.136 | +0.157 / +0.068 / +0.044 |
+
+- **It is no general cure.** `wfpb`, `wf47` with a floor on every par price (3%) and train purchase (2%) as well, lost to `wf47` (-0.140 from the opening, -0.095 at SR1): it left a little less value
+  at those decisions, but played ¥100 pars and withheld less. The floor suits a move that has vanished, not one the policy already weighs.
+- **Not yet known: what it is worth against strong humans.** Alone among three clones of human play `wf47` was a little worse than `c47` (0.717 against 0.736 at SR1), and `wfree`, rid of the forced
+  withholds, level with it (0.742).
 - **It is one case of a general fault: near-certain, and sometimes wrong.** Of 530 audited decisions of `finlong` with a first choice above 99.9%, the second choice was better by two standard
   errors in 11% (2% by chance). On average the sure choice is right (the second costs about 0.1).
 - **Humans are still far off:** 92% of their games reach the 6s, and no run withholds.
@@ -581,7 +594,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
 | D5 | No past opponents and no pool of other networks | 2.8, 2.13 | medium-high: three pools were no stronger than plain self-play of the same length; whether they steady the bidding is open |
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only. Weakest on the hex rows: they were judged by value error, which GAE targets limited (2.13), not by tile play |
 | D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that nothing is lost; no gain seen in 75 minutes, so optional |
-| D8 | An exploration floor for DIVIDEND: keep withholding at 5% or more | 2.7: left alone the policy drops it, and never sees the cases where it pays; kept in play, it learns them | medium-high: one pair of one-hour runs, `wf47` v `c47`; `withhold_floor` is off by default until the longer pair repeats it |
+| D8 | An exploration floor for DIVIDEND: keep withholding at 5% or more | 2.7: left alone the policy drops it, and never sees the cases where it pays; kept in play, it learns them | high at even tables: two pairs of runs, `wf47` v `c47` and `wfl` v `wcl`; open for a lone seat among payers. `withhold_floor` is off by default until a run from random weights has tried it |
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
