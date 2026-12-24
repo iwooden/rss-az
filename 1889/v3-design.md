@@ -658,6 +658,18 @@ The aim is one network that plays well whatever the others do: among payers, amo
   among `wf47` it loses nothing (+0.230 from the opening, where `mnc` has +0.011). From the opening among payers it gains nothing over `stc` (-0.02), and `mnc` leads it there by up to 0.21.
 - **The fifth holds with a second seed, before the small steps too.** `mq2` is `mn2` with `opponent_share` 0.2 (seed 17). Two against two it is ahead of `mn2` (+0.081, +0.024, +0.011 and +0.013 from the opening, SR1 and quarters 1 and 2, ± 0.01) and level with self-play,
   `st2` (+0.058, -0.012, -0.017 and -0.004). Alone among the three tables of payers it gains over `st2` as much as `mn2` does: 0.10 at SR1, 0.10 in quarter 1 and 0.05 in quarter 2; from the opening 0.03 (`mn2` 0.08). It leads `st2` among `cloneB` by 0.04 to 0.06 from SR1 to quarter 2, and gives up 0.05 or less among `wf47`.
+- **At a table of three different networks the best networks score alike.** One seat with one each of `wf47`, `wcl2` and `cloneB` (all 24 seatings, ± 0.014), against the mean of the same seat's scores at three uniform tables of those networks:
+
+  | Network | Opening | SR1 | Quarter 1 | Quarter 2 | Uniform tables' mean, same order |
+  |---|---|---|---|---|---|
+  | `stc` | +0.414 | +0.387 | +0.377 | +0.269 | +0.331, +0.311, +0.272, +0.188 |
+  | `std` | +0.414 | +0.405 | +0.373 | +0.290 | +0.345, +0.338, +0.329, +0.214 |
+  | `mqc` | +0.455 | +0.396 | +0.371 | +0.300 | +0.339, +0.317, +0.339, +0.249 |
+  | `mnc` | +0.400 | +0.417 | +0.394 | +0.304 | +0.270, +0.346, +0.351, +0.252 |
+  | `mnd` | +0.425 | +0.423 | +0.397 | +0.309 | +0.298, +0.376, +0.369, +0.279 |
+
+  Practice at mixed tables is worth 0.01 to 0.04 here, where it is worth 0.10 and more among three payers of one kind. So the uniform tables overstate what it gives at a table of strangers.
+  `cloneB` loses 0.7 to 0.77 a game there, which the other three share: a table without such a weak seat is still to be measured.
 - **The ranking holds at 3 and 5 players, and a lone seat's style matters more the more others there are.** One seat of `stc` / `mqc` against the rest from the opening, quarter 1 and quarter 2 (± 0.02; human positions from the training file, of only 7 games at 5 players):
 
   | Against | 3 players | 4 players | 5 players |
