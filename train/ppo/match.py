@@ -6,7 +6,8 @@ A's seats, from -1 to 1, where 0 is even. Every position drawn is played once
 with each of the six ways to seat the two, so the lead that some players
 already have there cancels out. ``--a-seats 1`` seats A alone among three of B,
 as a bot among people is: it can lose there to a model it is level with two
-against two. Each model chooses among the moves it was
+against two. ``--players`` plays at 3 or 5 instead; the default file of human
+positions has 4-player games only. Each model chooses among the moves it was
 trained with. Unlike ``train.tournament``, there is no search, so 256 games
 take less than a minute.
 """
@@ -62,7 +63,7 @@ def load_player(path: str | Path, device: torch.device) -> Player:
     return Player(f"{path.parent.name}@{path.stem.rpartition('_')[2]}", model.eval(), config)
 
 
-def match_config(a: Player, b: Player) -> TrainingConfig:
+def match_config(a: Player, b: Player, players: int = PLAYERS) -> TrainingConfig:
     """The config their games are played under; raises if they cannot meet."""
     from games.g1889_tournament import resolve_game_rules
 
@@ -70,13 +71,13 @@ def match_config(a: Player, b: Player) -> TrainingConfig:
     if packed_layout(a.config) != packed_layout(b.config) or len({c.effective_max_players for c in configs}) > 1:
         raise ValueError(f"{a.name} and {b.name} read different inputs; play them with train.tournament")
     config = resolve_game_rules([a.name, b.name], configs).game_config(a.config)
-    if PLAYERS not in config.iter_player_counts():
-        raise ValueError(f"matches are at {PLAYERS} players, which {a.name} was not trained for")
+    if players not in config.iter_player_counts():
+        raise ValueError(f"the match is at {players} players, which {a.name} was not trained for")
     return config
 
 
 def play_match(
-    a: Player, b: Player, *, a_seats: int = PLAYERS // 2,
+    a: Player, b: Player, *, players: int = PLAYERS, a_seats: int | None = None,
     games: int, positions: Sequence[str] = ("opening",), positions_path: str = PPOConfig.eval_positions_path,
     temperature: float = 0.5, num_workers: int = 14, seed: int = 0, amp_dtype: torch.dtype | None = None,
 ) -> dict[str, MatchResult]:
@@ -87,10 +88,11 @@ def play_match(
     from games.g1889_ppo import human_positions
     from games.g1889_tournament import SEAT_OPTIONS
 
-    config = match_config(a, b)
+    config = match_config(a, b, players)
+    a_seats = a_seats or players // 2
     device = next(a.model.parameters()).device
     # Each block of games is one position, once with every seating.
-    seatings = list(itertools.combinations(range(PLAYERS), a_seats))
+    seatings = list(itertools.combinations(range(players), a_seats))
     block = len(seatings)
     num_games = -(-games * len(positions) // block) * block
     is_a = np.zeros((num_games, config.effective_max_players), bool)
@@ -101,8 +103,8 @@ def play_match(
     env = VecEnv(
         config, num_envs=num_games, num_workers=num_workers, seed=seed,
         opening_weight=float("opening" in positions),
-        starts=[(human_positions(ROOT / positions_path, p, PLAYERS, config.effective_max_players), 1.0) for p in humans],
-        player_count_weights=[float(n == PLAYERS) for n in counts],
+        starts=[(human_positions(ROOT / positions_path, p, players, config.effective_max_players), 1.0) for p in humans],
+        player_count_weights=[float(n == players) for n in counts],
         envs_per_start=block,
         sides=np.where(is_a, 0, 1),
         side_options=[{name: getattr(c, name) for name in SEAT_OPTIONS} for c in (a.config, b.config)],
@@ -152,7 +154,8 @@ def main() -> None:
     parser.add_argument("a")
     parser.add_argument("b")
     parser.add_argument("--games", type=int, default=256, help="per position")
-    parser.add_argument("--a-seats", type=int, default=PLAYERS // 2, choices=range(1, PLAYERS), help="of the 4 seats")
+    parser.add_argument("--players", type=int, default=PLAYERS, choices=(3, 4, 5))
+    parser.add_argument("--a-seats", type=int, help="default: half the seats, rounded down")
     parser.add_argument("--positions", nargs="+", default=["opening", "sr1", "q1", "q2"], choices=EVAL_POSITIONS)
     parser.add_argument("--positions-path", default=PPOConfig.eval_positions_path, help="the human positions' file")
     parser.add_argument("--temperature", type=float, default=0.5)
@@ -161,13 +164,16 @@ def main() -> None:
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--amp-dtype", default="float16", choices=[d for d in AMP_DTYPES if d] + ["none"])
     args = parser.parse_args()
+    a_seats = args.players // 2 if args.a_seats is None else args.a_seats
+    if not 0 < a_seats < args.players:
+        parser.error(f"--a-seats must be from 1 to {args.players - 1}")
     device = torch.device(args.device)
     dtype = None if args.amp_dtype == "none" or device.type != "cuda" else getattr(torch, args.amp_dtype)
     a, b = load_player(args.a, device), load_player(args.b, device)
-    results = play_match(a, b, a_seats=args.a_seats, games=args.games, positions=args.positions, positions_path=args.positions_path,
-                         temperature=args.temperature, num_workers=args.workers, seed=args.seed, amp_dtype=dtype)
+    results = play_match(a, b, players=args.players, a_seats=a_seats, games=args.games, positions=args.positions,
+                         positions_path=args.positions_path, temperature=args.temperature, num_workers=args.workers, seed=args.seed, amp_dtype=dtype)
     for position, result in results.items():
-        print(f"{args.a_seats} {a.name} v {PLAYERS - args.a_seats} {b.name}, {position}: {result}")
+        print(f"{a_seats} {a.name} v {args.players - a_seats} {b.name}, {position}: {result}")
 
 
 if __name__ == "__main__":
