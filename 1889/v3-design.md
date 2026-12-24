@@ -23,7 +23,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
    prevents it at no cost in strength (2.10).
 9. **Train on the third of the decisions that carry the policy gradient.** It doubles the games an hour and lost nothing (2.11).
 10. **Once play has settled, keep withholding in play for a while** (2.7), **then seat the network alone among other strong networks in half the games,** and end with small steps (2.13, 2.14).
-    The result, `mnc`, is the strongest network and the first that comes out ahead alone at tables of payers and at a table of withholders.
+    The result, `mnd`, does best alone at tables of payers, and holds its own among withholders. Self-play with the same small steps comes out ahead two against two, so half the games may be too large a share.
 11. **Look-ahead by play-outs finds about 0.7 a game that the network misses,** over half of it in the stock rounds (2.14). It is a research tool for now; training on it is the next thing to test.
 
 ## 2. Evidence
@@ -633,19 +633,26 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   Track, trains, dividends and private sales move it by 0.07 or less.
 - **Practice among other strong networks teaches it.** `mn` is `wflc` and 480 iterations in which half the environments seat it alone among three of `cool2`, `wfl2` (a withholder) or `s1` (`opponents`, `opponent_share`).
-  `st1` is the same without them. `mnc` is `mn` and 240 small-step iterations at the same tables. The lone seat's score at five tables (± 0.02), only the last of which it had practised at:
+  `st1` is the same without them. `mnc` and `stc` are `mn` and `st1` after 240 small-step iterations more, each at the tables it had; `mnd` is `mnc` after another 480.
+  The lone seat's score at five tables from the opening / SR1 (± 0.02), only the last of which had been practised at:
 
-  | Three of | `wflc` opening / SR1 | `st1` | `mn` | `mnc` |
-  |---|---|---|---|---|
-  | `wcl2`, payer | +0.169 / -0.071 | -0.185 / -0.076 | 0.000 / +0.119 | +0.054 / +0.160 |
-  | `finlong`, payer | +0.049 / -0.007 | -0.043 / -0.018 | +0.136 / +0.156 | +0.212 / +0.187 |
-  | `wf47`, withholder | +0.085 / +0.142 | -0.105 / +0.144 | +0.027 / +0.038 | +0.011 / +0.169 |
-  | `cloneB`, human play | +0.724 / +0.694 | +0.717 / +0.705 | +0.763 / +0.731 | +0.744 / +0.709 |
-  | `cool2`, payer | -0.247 / -0.059 | -0.057 / -0.077 | +0.131 / +0.081 | +0.227 / +0.128 |
+  | Three of | `st1` | `mn` | `stc` | `mnc` | `mnd` |
+  |---|---|---|---|---|---|
+  | `wcl2`, payer | -0.185 / -0.076 | 0.000 / +0.119 | +0.102 / +0.053 | +0.054 / +0.160 | +0.143 / +0.223 |
+  | `finlong`, payer | -0.043 / -0.018 | +0.136 / +0.156 | +0.103 / +0.099 | +0.212 / +0.187 | +0.307 / +0.236 |
+  | `wf47`, withholder | -0.105 / +0.144 | +0.027 / +0.038 | +0.187 / +0.194 | +0.011 / +0.169 | +0.007 / +0.198 |
+  | `cloneB`, human play | +0.717 / +0.705 | +0.763 / +0.731 | +0.704 / +0.685 | +0.744 / +0.709 | +0.744 / +0.707 |
+  | `cool2`, payer | -0.057 / -0.077 | +0.131 / +0.081 | -0.004 / +0.024 | +0.227 / +0.128 | +0.339 / +0.182 |
 
-  Two against two, `mn` gives up about 0.05 to `st1` from SR1 on; `mnc` is level with `wflc` or a little ahead (+0.038, +0.004, +0.020, +0.017, +0.005 from the opening, SR1 and quarters 1 to 3).
-  Four earlier attempts gained nothing (2.13, and `mixw`): their opponents were weaker or of one style, the share 30% to 50%, the runs shorter; which of these mattered is unknown. One pair so far. **Pending:** the same from random weights with only the run's own
-  earlier networks as opponents, against self-play.
+  Part of `mnc`'s gain is the small steps, which help self-play as well. What the opponents add to it over `stc` is 0.09 to 0.17 among payers from SR1 to quarter 2, and 0.02 to 0.08 among `cloneB`.
+  **It has a price.** Two against two, `mnc` loses to `stc` (-0.018, -0.082, -0.038, -0.021 and -0.006 from the opening, SR1 and quarters 1 to 3), and alone among `wf47` it is 0.18 behind from the opening.
+  The payers here are close relatives of the opponents practised against; `cloneB` is the only stranger.
+  Four earlier attempts gained nothing (2.13, and `mixw`): their opponents were weaker or of one style, the share 30% to 50%, the runs shorter; which of these mattered is unknown. One pair so far; a second seed is running.
+- **A run's own earlier selves do not do the same.** From random weights (seed 43), the last 720 iterations with half the environments among three earlier networks of the same run (`ramc`) or in self-play (`rasc`): `ramc` loses two
+  against two by 0.203 from the opening and 0.044 at SR1. Alone it gains 0.057 and 0.055 from SR1 at two of the three tables of payers, loses 0.018 at the third, and is worse among `wf47`. Those opponents were weaker than
+  the learner and also its kin. **Pending:** which of the two matters.
+- **The recipe from random weights** (300 iterations on GAE targets, 660 on final results, 480 with the withholding floor, 480 more, 240 of small steps; 2 hours on a 5090) beats `two_long`, which had 2,880 iterations without the floor:
+  `ramc` by 0.294 from the opening and 0.168 at SR1. `rasc` is 0.109 and 0.126 behind `wflc`, which had 4,320. **Pending:** the same at 4,320.
 - **A record of dividends adds nothing.** `mr` is `mn` with the counts of dividends withheld and paid by each company and player as inputs (`dividend_record`): two against two +0.016, +0.011 and +0.007, and alone no better on average
   after the auction. That fits the swaps above. A simple record of stock-round habits is untested.
 - **Look-ahead finds about 0.7 a game.** One seat plays out the network's first three moves (about 100 play-outs a decision) and takes another when it is better by 1.5 standard errors. From SR1, everything to the end of the game:
