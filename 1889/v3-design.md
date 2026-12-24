@@ -670,6 +670,16 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   Practice at mixed tables is worth 0.01 to 0.04 here, where it is worth 0.10 and more among three payers of one kind. So the uniform tables overstate what it gives at a table of strangers.
   `cloneB` loses 0.7 to 0.77 a game there, which the other three share: a table without such a weak seat is still to be measured.
+- **Which strong networks fill that fifth matters little.** `mqsc` is `mqc` with two opponents, a payer and a strong withholder trained apart from random weights (`cool2`, `rlc`), in place of three (`cool2`, `wfl2`, `s1`). From the opening, SR1 and quarters 1 and 2 (± 0.01 two against two, ± 0.017 alone):
+
+  | | Opening | SR1 | Quarter 1 | Quarter 2 |
+  |---|---|---|---|---|
+  | `mqsc` v `mqc`, two against two | -0.008 | +0.007 | +0.003 | -0.011 |
+  | Alone among payers, mean of three: `mqsc`, `mqc` | +0.122, +0.047 | +0.108, +0.108 | +0.129, +0.122 | +0.086, +0.106 |
+  | Alone among `wf47`: `mqsc`, `mqc` | -0.023, +0.230 | +0.220, +0.174 | +0.186, +0.243 | +0.119, +0.161 |
+  | Alone among `cloneB`: `mqsc`, `mqc` | +0.700, +0.722 | +0.675, +0.681 | +0.629, +0.640 | +0.433, +0.454 |
+
+  On the mean of the three styles they are within 0.03 after the auction. The openings differ by 0.25 among `wf47`, which rests on one auction (below).
 - **The ranking holds at 3 and 5 players, and a lone seat's style matters more the more others there are.** One seat of `stc` / `mqc` against the rest from the opening, quarter 1 and quarter 2 (± 0.02; human positions from the training file, of only 7 games at 5 players):
 
   | Against | 3 players | 4 players | 5 players |
