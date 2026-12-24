@@ -746,6 +746,16 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | `std`, no exploiter: self-play from `stc` | -0.045 | -0.027 | +0.029 | +0.018 |
 
   Before the small steps `exs` stood at +0.282 and -0.130, so step noise alone costs 0.12 there. After the auction more entropy finds nothing either.
+- **After the auction `stc` can be beaten from positions practiced thousands of times, and only from those, and only `stc`.** `fxs` is `exss` with every game from the 17 positions the SR1 matches use. ± 0.017:
+
+  | Alone, from SR1 | 17 practiced positions, among `stc` | 16 other positions, among `stc` | 17 practiced positions, mean over seven other networks |
+  |---|---|---|---|
+  | `fxs` | +0.222 (+0.094 before the small steps) | -0.076 | +0.102 |
+  | `stc` itself | 0 | 0 | +0.129 |
+  | `std` | -0.027 | +0.070 | not measured |
+
+  So the winning moves exist and the trainer finds them, given enough games on one position; what it learns is specific to that position and those opponents. Among the seven others `fxs` is level with `stc` or behind it (`cool2` -0.099 v +0.005, `wcl2` +0.019 v +0.104, `std` -0.012 v -0.043, the rest within 0.02).
+  Training on the position at hand would therefore help in play only as far as the opponents are modelled correctly, which look-ahead showed too.
 - **Every network bids by a fixed price list, and that is what gets exploited.** At temperature 0.5, 240 auctions of `stc` against itself end at the same prices every time: TR 20, MF 30, ER 55, SMR 65, DR 70, SIR 85, UTF 150. `mqc`, `std` and `mnd` each have one list of their own.
   `exes` takes DR at 75 in 71% of its auctions, never buys MF, SIR or UTF, and keeps more cash. The gain is against `stc` alone: from the opening it has -0.037 among `mqc`, -0.126 among `std`, -0.208 among `wcl2`, +0.047 among `cool2` and +0.186 among `wf47`.
   So a score from the opening between two networks rests on one or a few auctions, which is why it swings between seeds and tables; and a player who learns a network's list can use it.
