@@ -25,7 +25,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 10. **Once play has settled, keep withholding in play for a while** (2.7), **then seat the network alone among other strong networks in a fifth of the games,** and end with small steps (2.13, 2.14).
     At half the games (`mnd`) it does best alone among payers but falls behind self-play at even tables; at a fifth (`mqc`) it gains less there and gives nothing up. The fifth held in two pairs of runs, one of them from random weights.
 11. **Look-ahead by play-outs beats copies of the network by about 0.7 a game, but the same moves gain little or nothing against other networks** (2.14). Its verdicts, trained on, do not carry over to new positions either.
-    So it is no stage of training, and its worth at play among strangers is open. The likely reason is that the network answers unfamiliar moves badly, which is a weakness to train away.
+    So it is no stage of training. In 48 whole games among three `cool2` it gained 0.15 ± 0.08, a tenth of what its play-outs promised. The likely reason is that the network answers unfamiliar moves badly, which is a weakness to train away.
 
 ## 2. Evidence
 
@@ -716,7 +716,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
   a person's unusual move would find the same weakness.
   Matches agree. `lta`, trained on the auction's corrections alone, scores +0.132 ± 0.016 from the opening alone among three `mnc`, but among `stc`, `finlong`, `cool2` and `cloneB` it is no better than `mnc` on average (+0.028, -0.081, +0.101 and -0.001, ± 0.035).
   `ltl`, trained on all of them, is weaker everywhere: two against two against `mnc` -0.060, -0.118, -0.105 and -0.071 from the opening, SR1 and quarters 1 and 2.
-  **Being tested:** whole games among `cool2`, playing out with `mnc` in every seat or with `cool2` where it sits.
+  **Whole games show the same.** `mnc` looks ahead from SR1 among three real `cool2`, but plays out with itself in every seat (`look4`, 48 games): its result is +0.331, against +0.176 for its plain play from the same positions, a gain of +0.155 ± 0.082.
+  By its own play-outs it should have been 1.58. So look-ahead with the wrong idea of the others does no harm, and helps a little at most. Being tested: the same with `cool2` in its play-outs.
 - **Starting games from unfamiliar positions gains nothing.** `std` again with 20% of the games from auctions under way among random bidders (`oda`), or 30% from just after one random move (`odd`), in place of openings. Two against two against `std`:
   -0.028, -0.004 and +0.003 (`oda`), +0.022, -0.006 and +0.009 (`odd`) from the opening, SR1 and quarter 1 (± 0.01). Alone among payers both are behind `std` on average, by 0.12 and 0.10 from the opening and 0.03 to 0.06 from SR1 and quarter 1; among `cloneB`, whose play is the least familiar, they are level with it.
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
