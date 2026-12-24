@@ -22,6 +22,9 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 8. **Change the auction rule used in training.** The current pass cap lets self-play collapse into a bidding war that ruins one player; a small change
    prevents it at no cost in strength (2.10).
 9. **Train on the third of the decisions that carry the policy gradient.** It doubles the games an hour and lost nothing (2.11).
+10. **Once play has settled, keep withholding in play for a while** (2.7), **then seat the network alone among other strong networks in half the games,** and end with small steps (2.13, 2.14).
+    The result, `mnc`, is the strongest network and the first that comes out ahead alone at tables of payers and at a table of withholders.
+11. **Look-ahead by play-outs finds about 0.7 a game that the network misses,** over half of it in the stock rounds (2.14). It is a research tool for now; training on it is the next thing to test.
 
 ## 2. Evidence
 
@@ -585,7 +588,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   | `mixa` v `flc`, strangers in the auction only | -0.032 | +0.006 | -0.007 / -0.027 / -0.004 |
 
   Alone among networks no run had met, they are level with their controls after the auction (within 0.05). `mix2` had looked much better than its start there; so did its control.
-  From the opening, alone among nine such networks, `mix2` and `mix3` average +0.18 ± 0.08 above their controls, and `mixa` -0.05 ± 0.10. **Pending:** a repeat from `finlong` at 2,880.
+  From the opening, alone among nine such networks, `mix2` and `mix3` average +0.18 ± 0.08 above their controls, and `mixa` -0.05 ± 0.10. Later runs against stronger opponents of both styles did gain (2.14).
 - **An opening score against one unfamiliar network says little.** Ten networks alone at the same nine tables: one score is mostly the table (standard deviation 0.21) and the pairing
   (0.21), and hardly the network (0.04). Five checkpoints of `finlong` range from -0.46 to +0.71 and all average +0.05 to +0.16. Even a mean over nine tables is only good to ± 0.07.
 - **Varied games did not help.** With half the games drawn from a family (6 to 19 trains before the Ds, banks of ¥4,100 to ¥12,000), `famf` loses to its control `flc` by -0.132 from the
@@ -595,7 +598,12 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   opening, +0.016 from SR1, +0.012 and +0.016 in quarters 1 and 2 (± 0.01), and level for a lone seat from the opening.
 - **Nor did a larger entropy bonus in the auction** (`aent`, six times as large, against `flc`: within 0.012 everywhere). The auction's entropy rose, then fell back.
 - **Two other readouts did not win from random weights,** but the test was poor. Against `fslr`, 300 iterations: a readout for each kind of decision (`hdlr`) -0.074 from the opening, -0.039 from SR1,
-  -0.047 in quarter 1; the same with the choices compared (`hdclr`) -0.112, -0.133 and -0.099, still in the ¥65 phase (2.2). **Pending:** both again from copies of `s1`, with 3 and 6 attention heads.
+  -0.047 in quarter 1; the same with the choices compared (`hdclr`) -0.112, -0.133 and -0.099, still in the ¥65 phase (2.2).
+- **The number of attention heads does not matter.** Each design first copied `s1`, then took `finc`'s 480 iterations, and met `finc` two against two: 3 heads of 64 -0.029 from the opening and -0.002 from SR1,
+  6 of 32 -0.022 and +0.004. A readout for each kind of decision (`c_hd`, 7.8M parameters) gained +0.098, +0.108 and, in quarter 1, +0.114, but as it took to late trains near its end, and with the choices
+  compared as well (`c_hdc`) there was no gain (-0.047, -0.004, +0.004). **Pending:** the first again from `wflc`, which buys late trains already.
+- **λ 0.95 may bid better than 0.98; varied starts still show little.** From `wflc`, 480 iterations each: λ 0.95 +0.191 from the opening and within 0.013 after it (an earlier pair: +0.042, and within 0.026);
+  varied starts against none +0.014 from the opening, +0.011 from SR1 and at most +0.015 after.
 - **A pull towards a slow average of itself did not help either** (`nsf`, 90 minutes, against `mixc`: -0.031, -0.026, -0.028, -0.013 and -0.007).
 - **A network trained only to beat `fin2` found its auction, not its play.** After 45 minutes alone among three `fin2` it scores +0.405 from the opening, but -0.021 from SR1 and -0.034 in
   quarter 1. It is a short search for weaknesses, not proof that there are none.
@@ -606,19 +614,64 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   quarter 1) and -0.29 and -0.35 among `x2`; `x2` alone among three `s1` scores -0.16 and -0.14. Practice against a D player repairs it (`m2`, +0.08 among
   `x1`), and so do the final-result targets without any (seed 11, +0.24 and +0.22).
 
+### 2.14 One network for different tables, and look-ahead (December 23)
+
+The aim is one network that plays well whatever the others do: among payers, among withholders and among humans.
+
+- **Reading the table is worth a lot, and it is mostly the stock rounds.** `spec` is `wfreeb` (2.7) after an hour in which every game was one learning seat among three `cool2`. Alone among `cool2` it scores +0.297 from the
+  opening and +0.174 from SR1, where `wfreeb` has -0.174 and -0.079; among `drill`, a payer it never met, +0.146 and +0.099. Among three `wfreeb` it loses 0.315 and 0.235. It withholds *more* than `wfreeb` (21% of its dividends, not 16%).
+  Swapping one kind of decision between the two, alone among `cool2` (± 0.02):
+
+  | Who plays | opening | SR1 | quarter 1 |
+  |---|---|---|---|
+  | `wfreeb` | -0.166 | -0.100 | -0.083 |
+  | `wfreeb`, stock rounds by `spec` | +0.103 | +0.105 | +0.054 |
+  | `wfreeb`, auction by `spec` | -0.209 | -0.084 | -0.055 |
+  | `spec` | +0.334 | +0.131 | +0.108 |
+  | `spec`, stock rounds by `wfreeb` | -0.158 | -0.040 | -0.074 |
+  | `spec`, auction by `wfreeb` | +0.198 | +0.150 | +0.053 |
+
+  Track, trains, dividends and private sales move it by 0.07 or less.
+- **Practice among other strong networks teaches it.** `mn` is `wflc` and 480 iterations in which half the environments seat it alone among three of `cool2`, `wfl2` (a withholder) or `s1` (`opponents`, `opponent_share`).
+  `st1` is the same without them. `mnc` is `mn` and 240 small-step iterations at the same tables. The lone seat's score at five tables (± 0.02), only the last of which it had practised at:
+
+  | Three of | `wflc` opening / SR1 | `st1` | `mn` | `mnc` |
+  |---|---|---|---|---|
+  | `wcl2`, payer | +0.169 / -0.071 | -0.185 / -0.076 | 0.000 / +0.119 | +0.054 / +0.160 |
+  | `finlong`, payer | +0.049 / -0.007 | -0.043 / -0.018 | +0.136 / +0.156 | +0.212 / +0.187 |
+  | `wf47`, withholder | +0.085 / +0.142 | -0.105 / +0.144 | +0.027 / +0.038 | +0.011 / +0.169 |
+  | `cloneB`, human play | +0.724 / +0.694 | +0.717 / +0.705 | +0.763 / +0.731 | +0.744 / +0.709 |
+  | `cool2`, payer | -0.247 / -0.059 | -0.057 / -0.077 | +0.131 / +0.081 | +0.227 / +0.128 |
+
+  Two against two, `mn` gives up about 0.05 to `st1` from SR1 on; `mnc` is level with `wflc` or a little ahead (+0.038, +0.004, +0.020, +0.017, +0.005 from the opening, SR1 and quarters 1 to 3).
+  Four earlier attempts gained nothing (2.13, and `mixw`): their opponents were weaker or of one style, the share 30% to 50%, the runs shorter; which of these mattered is unknown. One pair so far. **Pending:** the same from random weights with only the run's own
+  earlier networks as opponents, against self-play; and five kinds of opponent in every game.
+- **A record of dividends adds nothing.** `mr` is `mn` with the counts of dividends withheld and paid by each company and player as inputs (`dividend_record`): two against two +0.016, +0.011 and +0.007, and alone no better on average
+  after the auction. That fits the swaps above. A simple record of stock-round habits is untested.
+- **Look-ahead finds about 0.7 a game.** One seat plays out the network's first three moves (about 100 play-outs a decision) and takes another when it is better by 1.5 standard errors. From SR1, everything to the end of the game:
+
+  | The seat | The other three | Games | Its result | The network's own there |
+  |---|---|---|---|---|
+  | `cool2`, playing out with `cool2` | `cool2` | 17 | +0.658 | +0.03 |
+  | `wflc`, playing out with `wflc` in every seat | `cool2` | 48 | +0.672 | -0.020 |
+
+  So it need not know how the others play. It changes 12 moves a game: +0.40 of the gain is in the stock rounds, 0.09 in dividends and 0.08 in train purchases (track and tiles were not looked at: the audits found nothing there).
+  A third of the changes are to moves the network gives a chance below 1 in 10,000, so PPO never tries them. The most common is to sell shares instead of passing (81 changes in 37 of 48 games, 0.085 each).
+  **Under test:** a floor on selling, and playing one of the next likeliest moves now and then. **Next:** whether the corrections carry over to new positions when the network is trained on them.
+
 ## 3. What to build
 
 | # | Decision | Rests on | Confidence |
 |---|---|---|---|
 | D1 | Train by PPO self-play instead of search and a replay buffer | 2.1, 2.2 | high |
-| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours. 4 attention heads (48 wide) were carried over from v2, untested; 3 and 6, and other readouts, are queued |
+| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours. 3, 4 and 6 attention heads play alike; a readout for each kind of decision is being repeated |
 | D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high from a trained start (two seeds, two machines, and a lead that grew to 1,440 iterations); from random weights use GAE targets first |
 | D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | low to medium: a small gain on human positions, no cost from the opening, but from one pair of 20-minute runs on GAE targets, and judged on positions the varied run had started games from |
-| D5 | No past opponents and no pool of other networks | 2.8, 2.13 | medium-high: three pools were no stronger than plain self-play of the same length; whether they steady the bidding is open |
+| D5 | Once play has settled and the withholding stage is done: in half the environments one learning seat among three of another strong network, payers and withholders; before that, plain self-play | 2.14 | medium: clear at three tables of payers, two of them never met, against a control of the same length; but one pair of runs, after four attempts that gained nothing (2.8, 2.13, `mixw`) |
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only. Weakest on the hex rows: they were judged by value error, which GAE targets limited (2.13), not by tile play |
 | D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that nothing is lost; no gain seen in 75 minutes, so optional |
 | D8 | An exploration floor for DIVIDEND: keep withholding at 5% or more | 2.7: left alone the policy drops it, and never sees the cases where it pays; kept in play, it learns them | high at even tables: three pairs of runs (`wf47`, `wfl`, `wfl2`); open for a lone seat among payers. Not from random weights: switch `withhold_floor` on once play has settled; for the small steps at the end it makes no difference |
-| D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
+| D9 | At play time, use look-ahead by play-outs; the raw policy at a low temperature where that is too slow | 2.14: +0.69 ± 0.05 a game from SR1, though 64 simulations of the old search add only +0.036 ± 0.034 (2.1) | high that it gains; not built for live play, by choice, until the network is strong |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
 | D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must | 2.10 | high |
