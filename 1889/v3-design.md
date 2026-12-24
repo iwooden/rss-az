@@ -661,7 +661,9 @@ The aim is one network that plays well whatever the others do: among payers, amo
   quarter 1, as `mn` gained over `st1`. The price is the same as well: the opening (-0.105 two against two, -0.198 alone among `wf47`); from SR1 on two against two it gives up 0.01 to 0.03. Among `cloneB` it gains nothing.
   `cool2` is one of these opponents and the other payers are its relatives, so it is open whether strength is enough or the opponents must resemble the table.
 - **The recipe from random weights** (300 iterations on GAE targets, 660 on final results, 480 with the withholding floor, 480 more, 240 of small steps; 2 hours on a 5090) beats `two_long`, which had 2,880 iterations without the floor:
-  `ramc` by 0.294 from the opening and 0.168 at SR1. `rasc` is 0.109 and 0.126 behind `wflc`, which had 4,320. **Pending:** the same at 4,320.
+  `ramc` by 0.294 from the opening and 0.168 at SR1. `rasc` is 0.109 and 0.126 behind `wflc`, which had 4,320.
+  **At 4,320 iterations it is as strong.** `rlc` (2,160 more before the small steps, all self-play) against `wflc`, two against two: 0.000, +0.007, +0.027, +0.021 and +0.015 from the opening, SR1 and quarters 1 to 3; and against `rasc`, half as long,
+  +0.131, +0.158, +0.152, +0.088 and +0.033. So the recipe repeats in one piece from another seed, and at this length more training still pays. Alone among payers it is as weak as other self-play networks (SR1 -0.010, -0.043 and -0.136).
 - **A record of dividends adds nothing.** `mr` is `mn` with the counts of dividends withheld and paid by each company and player as inputs (`dividend_record`): two against two +0.016, +0.011 and +0.007, and alone no better on average
   after the auction. That fits the swaps above. A simple record of stock-round habits is untested.
 - **Look-ahead finds about 0.7 a game.** One seat plays out the network's first three moves (about 100 play-outs a decision) and takes another when it is better by 1.5 standard errors. From SR1, everything to the end of the game:
