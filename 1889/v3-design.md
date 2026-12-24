@@ -652,9 +652,11 @@ The aim is one network that plays well whatever the others do: among payers, amo
   Over the three comparisons the gain among payers averages 0.16 from SR1 and 0.15 in quarter 1. Two seeds of one recipe differ by up to 0.27 at a single table from the opening, so one run's score at one table says little.
 - **A run's own earlier selves do not do the same.** From random weights (seed 43), the last 720 iterations with half the environments among three earlier networks of the same run (`ramc`) or in self-play (`rasc`): `ramc` loses two
   against two by 0.203 from the opening and 0.044 at SR1. Alone it gains 0.057 and 0.055 from SR1 at two of the three tables of payers, loses 0.018 at the third, and is worse among `wf47`. Those opponents were weaker than
-  the learner and also its kin. **Pending:** which of the two matters, from opponents of the same ages out of a second run.
+  the learner and also its kin, and it is the weakness that counts: networks of the same ages out of a second run, equally strong (`rabc`), do no better. Mean gain over `rasc` at the three tables of payers, from SR1 / quarter 1:
+  own earlier selves +0.03 / +0.05, a second run's +0.06 / +0.07, the strong networks of the next point +0.19 / +0.17.
 - **Strong networks trained apart do it from random weights too.** `raxc` is `ramc` with `cool2`, `wfl2` and `s1` as the opponents. Against `rasc`, alone among the three tables of payers: +0.15 to +0.23 from SR1 and +0.15 to +0.18 in
   quarter 1, as `mn` gained over `st1`. The price is the same as well: the opening (-0.105 two against two, -0.198 alone among `wf47`); from SR1 on two against two it gives up 0.01 to 0.03. Among `cloneB` it gains nothing.
+  `cool2` is one of these opponents and the other payers are its relatives, so it is open whether strength is enough or the opponents must resemble the table.
 - **The recipe from random weights** (300 iterations on GAE targets, 660 on final results, 480 with the withholding floor, 480 more, 240 of small steps; 2 hours on a 5090) beats `two_long`, which had 2,880 iterations without the floor:
   `ramc` by 0.294 from the opening and 0.168 at SR1. `rasc` is 0.109 and 0.126 behind `wflc`, which had 4,320. **Pending:** the same at 4,320.
 - **A record of dividends adds nothing.** `mr` is `mn` with the counts of dividends withheld and paid by each company and player as inputs (`dividend_record`): two against two +0.016, +0.011 and +0.007, and alone no better on average
