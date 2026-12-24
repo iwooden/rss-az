@@ -23,7 +23,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
    prevents it at no cost in strength (2.10).
 9. **Train on the third of the decisions that carry the policy gradient.** It doubles the games an hour and lost nothing (2.11).
 10. **Once play has settled, keep withholding in play for a while** (2.7), **then seat the network alone among other strong networks in a fifth of the games,** and end with small steps (2.13, 2.14).
-    The result, `mnd`, does best alone at tables of payers, and holds its own among withholders. Self-play with the same small steps comes out ahead two against two, so half the games may be too large a share.
+    At half the games (`mnd`) it does best alone among payers but falls behind self-play at even tables; at a fifth (`mqc`) it gains less there and gives nothing up. The fifth rests on one run so far.
 11. **Look-ahead by play-outs finds about 0.7 a game that the network misses,** over half of it in the stock rounds (2.14). It is a research tool for now; training on it is the next thing to test.
 
 ## 2. Evidence
