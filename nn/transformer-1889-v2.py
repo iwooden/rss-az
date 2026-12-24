@@ -31,6 +31,10 @@ follow the contract's tables, as v1's raw slots follow layout 2's.
   §10's step 6. Its weights, in the bias, the row projections, and ``W``,
   start at zero, so they get no gradient while the inputs are zero and a
   running model can switch it on.
+- **The dividend record** (CORP 76-77, PLAYER 20-21) is read only with
+  ``dividend_record``: without it the row projections have no columns for the
+  record. A run with it can start from a network without it
+  (``add_dividend_record``, ``python -m train.ppo --init``).
 
 The trunk's block, the value head, zero-sum values, initialization, and the
 optimizer routing are v1's. The file stands alone, as v1's does beside v0's.
@@ -92,6 +96,8 @@ _BUILD_DISTANCE_PHASE_SLOTS = {
     int(K.DPHASE_ER_BONUS): range(28, 37),
     int(K.DPHASE_TOKEN): range(5, 14),
 }
+# The dividend record's slots: dividends withheld and paid, by the corp and as president.
+_DIVIDEND_RECORD = {"CORP": range(76, 78), "PLAYER": range(20, 22)}
 _CLOSENESS_LAYS = 6  # closeness is (6 - d)/6 for a distance of d <= 5 lays
 _DISTANCE_BUCKETS = ((0, 0), (1, 1), (2, 2), (3, 3), (4, 5))  # (nearest, farthest) lays
 
@@ -136,6 +142,9 @@ class TransformerConfig:
     # Subtract the mean over real players from the tanh values, so each row
     # sums to zero like the terminal targets.
     zero_sum_values: bool = False
+    # Read the dividend record. Off by default so existing checkpoints load
+    # with strict=True.
+    dividend_record: bool = False
     # Training-only auxiliary head predicting normalized zero-sum net-worth
     # margins from player tokens. Off by default so existing checkpoints load
     # with strict=True.
@@ -148,6 +157,9 @@ class TransformerConfig:
     def __post_init__(self) -> None:
         assert isinstance(self.zero_sum_values, bool), (
             f"zero_sum_values must be bool, got {self.zero_sum_values!r}"
+        )
+        assert isinstance(self.dividend_record, bool), (
+            f"dividend_record must be bool, got {self.dividend_record!r}"
         )
         assert isinstance(self.aux_nw_head, bool), (
             f"aux_nw_head must be bool, got {self.aux_nw_head!r}"
@@ -261,7 +273,9 @@ def _layout(max_players: int) -> _Layout:
     for block, channel in _BUILD_DISTANCE_CHANNELS.items():
         assert channel == parts[block].shape[-1] - 1, f"build distance is {block}'s last channel"
     for row_type, slots in _BUILD_DISTANCE_SLOTS.items():
-        assert slots.stop == parts[row_type].shape[-1], f"build distance's slots end {row_type}'s row"
+        assert slots.stop == _DIVIDEND_RECORD[row_type].start, f"build distance's slots end {row_type}'s older ones"
+    for row_type, slots in _DIVIDEND_RECORD.items():
+        assert slots.stop == parts[row_type].shape[-1], f"the dividend record's slots end {row_type}'s row"
     assert rows[_PLAYER][0] + rows[_PLAYER][1] == num_trunk_rows, "players come last"
     assert _PLAYER_SEATS.stop - _PLAYER_SEATS.start >= 5, "a seat slot for every player at capacity 5"
     return _Layout(parts, row_types, rows, pairs, num_trunk_rows)
@@ -336,10 +350,12 @@ class G1889TransformerNet(nn.Module):
         parts = layout.parts
 
         # --- Each row type's features: its own slots, then its pair slices ---
-        # Slot 0 is the key mask; CENTER's tile slots are looked up instead.
+        # Slot 0 is the key mask; CENTER's tile slots are looked up instead, and
+        # the dividend record is optional.
         self._own_slots = {
             name: [s for s in range(1, parts[name].shape[1])
-                   if not (name == "CENTER" and s in (_CENTER_TILE, _CENTER_ROTATION))]
+                   if not (name == "CENTER" and s in (_CENTER_TILE, _CENTER_ROTATION))
+                   and (cfg.dividend_record or s not in _DIVIDEND_RECORD.get(name, ()))]
             for name in layout.row_types
         }
         # Contiguous slice views matching _own_slots without fancy-indexing copies.
@@ -943,6 +959,17 @@ class G1889TransformerNet(nn.Module):
             self.choice_phase_weight[phase, rows] = 0
         self.hex_embed.weight[0] = 0
 
+    def add_dividend_record(self, weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        """The weights of a network without ``dividend_record``, for this one, which
+        has it: zero columns for the record, after its row's other slots and
+        before its pair slices, so that it plays the same until it trains."""
+        assert self.cfg.dividend_record, "this network does not read the dividend record"
+        weights = dict(weights)
+        for name, slots in _DIVIDEND_RECORD.items():
+            own, pairs = weights[f"row_proj.{name}.weight"].tensor_split([self._own_slots[name].index(slots.start)], 1)
+            weights[f"row_proj.{name}.weight"] = torch.cat([own, own.new_zeros(len(own), len(slots)), pairs], 1)
+        return weights
+
 
 def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889TransformerNet:
     """The loader's entry point: the model of ``config``'s sizes for ``spec``."""
@@ -963,5 +990,6 @@ def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889Transforme
         num_layers=config.num_layers,
         ff_mult=config.ff_mult,
         zero_sum_values=config.zero_sum_values,
+        dividend_record=config.dividend_record,
         aux_nw_head=bool(getattr(config, "aux_nw_loss_weight", 0.0) > 0.0),
     ))

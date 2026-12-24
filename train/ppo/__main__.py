@@ -133,7 +133,8 @@ def train(
         torch.manual_seed(config.seed + learner.iteration)
         print(f"Resumed {checkpoint} at iteration {learner.iteration}, epoch {learner.epoch}")
     elif init:
-        learner.start_from(load_checkpoint(Path(init), device)["model_state_dict"])
+        saved = load_checkpoint(Path(init), device)
+        learner.start_from(saved["model_state_dict"], TrainingConfig.from_json(saved["config_json"]))
         print(f"Starting from the weights of {init}")
     opponents = load_opponents(learner) if ppo.eval_interval else []
     print(f"{sum(p.numel() for p in learner.model.parameters()):,} parameters; epochs {learner.epoch} to "
@@ -176,7 +177,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True, help='a JSON config with a "ppo" section')
     parser.add_argument("--resume", default="", help='a checkpoint of this run, or "latest"')
-    parser.add_argument("--init", default="", help="a checkpoint of the same architecture to take starting weights from")
+    parser.add_argument("--init", default="", help="a checkpoint of the same architecture to take starting weights from; "
+                        "it may lack dividend_record")
     parser.add_argument("--num-epochs", type=int)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()

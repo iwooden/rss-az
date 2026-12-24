@@ -73,7 +73,7 @@ GLOBALS = get_global_fields()
 GLOBAL_OFFSET = get_layout(0).global_offset
 DIRTY = [GLOBAL_OFFSET + getattr(GLOBALS, name) for name in GLOBALS._fields if name.endswith('_dirty')]
 STRIDE = 4  # the states of the fixture's games and the purity playouts that the tests read
-WIDTHS = {'GLOBAL': 135, 'CORP': 76, 'PRIVATE': 15, 'CENTER': 21, 'PLAYER': 20}
+WIDTHS = {'GLOBAL': 135, 'CORP': 78, 'PRIVATE': 15, 'CENTER': 21, 'PLAYER': 22}
 # (num_players, max_players, seed): one playout for each count at each capacity.
 CAPACITY_PLAYOUTS = ((3, 3, 301), (3, 4, 302), (3, 5, 303), (4, 4, 304), (4, 5, 305), (5, 5, 306))
 SUPPLY_DIV = max(D.TILE_COUNT[t] for t in range(D.NUM_SUPPLY_TILES))
@@ -384,7 +384,9 @@ class Facts:
             need = TRAINS.cheapest_price(state) - cash - PLAYERS[president].cash(state)
             row[66] = max(need, 0) / 1000
         row[68], row[69] = _log(cash), _log(self.routes[c])
-        return row  # 70-75: build distance, zero until it lands
+        # 70-75: build distance, zero until it lands.
+        row[76], row[77] = corp.withheld(state) / 10, corp.paid(state) / 10
+        return row
 
     # --- PRIVATE ------------------------------------------------------------
 
@@ -456,6 +458,7 @@ class Facts:
                      if CORPS[c].floated(state))
         row[17] = (income + sum(PRIVATES[p].revenue(state) for p in owned)) / 1000
         row[18], row[19] = _log(cash), _log(player.value(state))
+        row[20], row[21] = player.withheld(state) / 10, player.paid(state) / 10
         return row
 
     # --- PAIR BLOCKS --------------------------------------------------------
@@ -593,7 +596,7 @@ def test_hidden_privates_padded_seats_and_unfilled_parts_are_zero(samples):
         padded += s.max_players - s.num_players
         assert parts['GLOBAL'][0, 0] == 1 and parts['CORP'][:, 0].all() and parts['CENTER'][:, 0].all()
         assert not parts['CENTER_CENTER'].any() and (s.phase >= 0 or not parts['CHOICES'].any())
-        assert not parts['CORP_CENTER'][:, :, 3].any() and not parts['CORP'][:, 70:].any()
+        assert not parts['CORP_CENTER'][:, :, 3].any() and not parts['CORP'][:, 70:76].any()
     assert closed > 100 and out_of_play > 100 and padded > 100
 
 
@@ -676,7 +679,7 @@ def test_the_parts_chain_to_the_size():
             assert part.offset == offset, part.name
             offset += math.prod(part.shape)
             assert [count for _, count in part.rows] == list(part.shape[:len(part.rows)]), part.name
-        assert offset == get_input_size(capacity, layout_version=LAYOUT) == 4833 + 55 * capacity
+        assert offset == get_input_size(capacity, layout_version=LAYOUT) == 4847 + 57 * capacity
         assert get_num_trunk_rows(capacity, layout_version=LAYOUT) == 40 + capacity
         by_name = {p.name: p for p in parts}
         rows = {name: by_name[name].rows[0] for name in WIDTHS}
@@ -688,7 +691,7 @@ def test_the_parts_chain_to_the_size():
     choices = next(p for p in get_input_parts(5, layout_version=LAYOUT) if p.name == 'CHOICES')
     assert {w.name: int(w) for w in TokenWidth3} == {f'TW3_{name}': width for name, width in WIDTHS.items()}
     assert [int(TrunkRow3[f'TRUNK3_{name}']) for name in WIDTHS] == [0, 1, 8, 15, 40]
-    assert int(InputOffset3.IN3_CHOICES) == choices.offset and int(InputOffset3.IN3_PLAYERS) == 4833
+    assert int(InputOffset3.IN3_CHOICES) == choices.offset and int(InputOffset3.IN3_PLAYERS) == 4847
     assert (int(PairChannels3.CH3_PLAYER_CORP), int(PairChannels3.CH3_CORP_CENTER)) == (3, 4)
     assert choices.shape == (K.MAX_ACTION_SIZE, 47)
 
@@ -697,7 +700,7 @@ def test_the_parts_chain_to_the_size():
     lambda: get_input_size(5, layout_version=2),
     lambda: get_input_parts(5, layout_version=1),
     lambda: fill_inputs(new_state({'num_players': 3, 'max_players': 3, 'seed': 1, 'priority_player': -1,
-                                   'flags': [False, False, 0]}), np.zeros(4998, np.float32), layout_version=2),
+                                   'flags': [False, False, 0]}), np.zeros(5018, np.float32), layout_version=2),
     lambda: get_token_dim(3),
 ])
 def test_other_layout_ids_raise(call):
@@ -710,7 +713,7 @@ def test_a_buffer_of_another_capacity_is_refused():
     with pytest.raises(AssertionError, match='buffer'):
         fill_inputs(state, np.zeros(get_input_size(4, layout_version=LAYOUT), np.float32), layout_version=LAYOUT)
     with pytest.raises(AssertionError, match='buffer'):
-        fill_inputs_batch([state._array.copy()], np.zeros((1, 5000), np.float32), layout_version=LAYOUT)
+        fill_inputs_batch([state._array.copy()], np.zeros((1, 5020), np.float32), layout_version=LAYOUT)
 
 
 def test_choice_slots_are_the_policy_layouts():

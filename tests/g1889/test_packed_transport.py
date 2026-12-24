@@ -69,7 +69,7 @@ from tests.g1889.test_relation_transport import samples  # noqa: F401  (the fixt
 MODEL_PATH = "nn/transformer-1889-v2.py"
 MAX_PLAYERS = 5
 UNIFIED = 228
-INPUT_SIZE = 5108  # at capacity 5 (token-data-1889.md, "Layout 3")
+INPUT_SIZE = 5132  # at capacity 5 (token-data-1889.md, "Layout 3")
 
 CONFIG = TrainingConfig(
     game="1889",
@@ -161,7 +161,7 @@ def test_layout_3_is_packed_with_no_relations():
     assert GAME.packed_layouts == {3}
     assert [GAME.relation_format_of(version) for version in (1, 2, 3)] == ["flat", "flat", "none"]
     assert GAME.input_size is not None
-    assert [GAME.input_size(capacity, layout_version=3) for capacity in (3, 4, 5)] == [4998, 5053, 5108]
+    assert [GAME.input_size(capacity, layout_version=3) for capacity in (3, 4, 5)] == [5018, 5075, 5132]
     rss = get_game(TrainingConfig())
     assert rss.packed_layouts == frozenset() and rss.relation_format_of(3) == "dense"
     # The evaluator's spec, read off the model, is the config's.
@@ -177,10 +177,10 @@ def test_layout_3_is_packed_with_no_relations():
     ("source", "message"),
     [
         # A packed module on a token layout, and a token module on the packed one.
-        ("INPUT_LAYOUT_VERSION = 2\ndef packed_input_size(max_players):\n    return 5108\n",
-         "takes 5108 inputs a state at 5 players, but layout 2 of game '1889' is a token layout"),
+        ("INPUT_LAYOUT_VERSION = 2\ndef packed_input_size(max_players):\n    return 5132\n",
+         "takes 5132 inputs a state at 5 players, but layout 2 of game '1889' is a token layout"),
         ("INPUT_LAYOUT_VERSION = 3\n",
-         "takes token inputs a state at 5 players, but layout 3 of game '1889' is packed, 5108 values"),
+         "takes token inputs a state at 5 players, but layout 3 of game '1889' is packed, 5132 values"),
     ],
 )
 def test_a_module_must_take_its_layout_s_inputs(tmp_path, source, message):
@@ -196,7 +196,7 @@ def test_shared_buffers_carry_one_vector_a_state_and_no_relations():
     assert shared.relation_format == "none" and shared._relation_coords is None
     assert shared.input_shape == (INPUT_SIZE,)
     wire = shared.get_input_states_np(1)
-    assert wire.shape == (8, INPUT_SIZE) and wire.dtype == np.float16 and wire.nbytes == 8 * 10_216
+    assert wire.shape == (8, INPUT_SIZE) and wire.dtype == np.float16 and wire.nbytes == 8 * 10_264
     with pytest.raises(AssertionError, match="a packed layout sends no relations"):
         shared.get_input_relation_coords_np(0)
     # v1's buffers, on the same game, still carry records.
@@ -205,7 +205,7 @@ def test_shared_buffers_carry_one_vector_a_state_and_no_relations():
         input_spec=get_model_input_spec(replace(CONFIG, model_path="nn/transformer-1889-v1.py")),
     )
     assert v1.relation_format == "flat" and v1.get_input_relation_coords_np(0).shape == (8, 4096, 4)
-    with pytest.raises(ValueError, match=r"input shape \(5000,\) does not match layout 3's \(5108,\)"):
+    with pytest.raises(ValueError, match=r"input shape \(5000,\) does not match layout 3's \(5132,\)"):
         SharedEvalBuffers(GAME, 1, batch_size=8, num_players=MAX_PLAYERS, input_spec=replace(spec, input_size=5000))
 
 

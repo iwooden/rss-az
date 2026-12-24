@@ -144,13 +144,13 @@ exceeds it, the value moves to two slots behind the same API.
 | Block | Size | Fields |
 |---|---|---|
 | Global | 41 | in the next table |
-| Corporations | 7 × 19 | `par_index` (−1 unparred), `floated`, `cash`, `ipo_shares`, `pool_shares`, `president`, `market_row`, `market_col`, `market_stamp`, `tokens_left`, `trains[6]`, `last_revenue`, `route_cache`, `route_available` |
+| Corporations | 7 × 27 | `par_index` (−1 unparred), `floated`, `cash`, `ipo_shares`, `pool_shares`, `president`, `market_row`, `market_col`, `market_stamp`, `tokens_left`, `trains[6]`, `last_revenue`, `route_cache`, `route_available`, `route_hexes[4]`, `route_after_rust`, `route_with_next`, `withheld`, `paid` |
 | Privates | 7 × 2 | `owner` (−3 not in play, −2 closed, −1 unsold, 0-5 player, 8+c corp), `flags` (MF tile used) |
 | Hexes | 52 × 3 | `tile` (0-39 supply, 40+h printed), `rotation` (canonical), `tokens` (7-bit corp mask) |
 | Tile supply | 40 | copies left |
 | Trains | 12 | `depot[6]` (D: −1, unlimited), `pool[6]` |
 | Graph cache | 7 × 52 | per (corp, hex): bits 0-5 sides reached (Ruby's `connected_hexes`), bit 6 node reached (`connected_nodes`) |
-| Players (last) | 18 × capacity | `cash`, `shares[7]` (10% units; the President's Certificate counts 2), `sold_mask` (sold this SR), `bids[7]`, `passed`, `bankrupt` |
+| Players (last) | 20 × capacity | `cash`, `shares[7]` (10% units; the President's Certificate counts 2), `sold_mask` (sold this SR), `bids[7]`, `passed`, `bankrupt`, `withheld`, `paid` |
 
 | Global group | Fields |
 |---|---|
@@ -162,12 +162,13 @@ exceeds it, the value moves to two slots behind the same API.
 | Pending choice | `pending_hex` (TILE), `pending_corp` (PAR, SELL_AMOUNT, EMERGENCY_SELL_AMOUNT), `pending_private` (BID, PRIVATE_PRICE), `pending_train_source` (SELECT_TRAIN and TRAIN_PRICE: the depot, the pool, or corp c), `pending_train_type` (TRAIN_PRICE), `pending_seller` (ER_BONUS) |
 | Emergency, caches | `ebuy_sold_mask`, `ebuy_sold_any`, `market_stamp`, `conn_dirty`, `route_dirty`, `hyp_dirty` |
 
-**Total: 803 + 18 × capacity int16.** That is 857, 875, 893, and 911 at
+**Total: 817 + 20 × capacity int16.** That is 877, 897, 917, and 937 at
 capacities 3, 4, 5, and 6. RSS v3 uses 755 at capacity 5. 6.10 added
 `pending_train_type`; until then `pending_train_source` held TRAIN_PRICE's
 train as 6c + t. v1's step 9.6 added `hyp_dirty` and six cache slots a corp
 (`route_hexes[4]`, `route_after_rust`, `route_with_next`): 43 slots, from
-760 + 18 × capacity.
+760 + 18 × capacity. The dividend record, `withheld` and `paid` for each corp and
+player (as president), added the last 14 + 2 × capacity.
 
 - **Tokens are a corp mask, not per-slot entries.** A hex holds at most one
   city, and slot identity has no rule effect. Free slots are

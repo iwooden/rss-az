@@ -93,6 +93,8 @@ cdef struct CorpFieldOffsets:
     int route_hexes                # ROUTE_HEX_WORDS: the hexes of the best routes, 16 a slot
     int route_after_rust           # the route max once the next rust has happened
     int route_with_next            # the route max with the next train bought
+    int withheld                   # dividends withheld by choice, over the game
+    int paid                       # and paid out
     int size
 
 
@@ -122,6 +124,8 @@ cdef struct PlayerFieldOffsets:
     int bids                       # NUM_PRIVATES, 0 when none
     int passed
     int bankrupt
+    int withheld                   # dividends withheld by choice, as president at the time
+    int paid                       # and paid out
     int size
 
 

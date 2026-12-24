@@ -201,6 +201,22 @@ def test_init_takes_only_the_weights(tmp_path):
         torch.testing.assert_close(a, b, atol=1e-6, rtol=0)
 
 
+def test_init_can_add_the_dividend_record_but_not_drop_it(tmp_path):
+    configs = [tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1, learning_rate=1e-12, weight_decay=0.0,
+                           dividend_record=record, checkpoint_dir=str(tmp_path / str(record)),
+                           tensorboard_dir=str(tmp_path / "runs")) for record in (False, True)]
+    ppo = tiny_ppo(iterations_per_epoch=1)
+    before = train(configs[0], ppo, CPU).average
+    after = train(configs[1], ppo, CPU, init=str(tmp_path / "False" / "checkpoint_epoch_0000.pt")).average
+    weights = [model.get_parameter("row_proj.PLAYER.weight") for model in (before, after)]
+    # PLAYER's own slots are 1-19, then 20-21, the record.
+    assert weights[1].shape[1] == weights[0].shape[1] + 2 and weights[1][:, 19:21].abs().max() < 1e-6
+    torch.testing.assert_close(torch.cat([weights[1][:, :19], weights[1][:, 21:]], 1), weights[0], atol=1e-6, rtol=0)
+    refused = dataclasses.replace(configs[0], checkpoint_dir=str(tmp_path / "other"))
+    with pytest.raises(ValueError, match="read the dividend record"):
+        train(refused, ppo, CPU, init=str(tmp_path / "True" / "checkpoint_epoch_0000.pt"))
+
+
 def test_a_hung_worker_does_not_outlive_its_run():
     code = """
 import os, signal
@@ -267,6 +283,19 @@ def test_a_match_cancels_the_lead_its_positions_give(config, a_seats):
     result = play_match(a, b, a_seats=a_seats, games=24, positions=("q3",), temperature=0.01, num_workers=2)["q3"]
     assert result.games == 24 and result.top_share == a_seats / 4
     assert result.value == pytest.approx(0, abs=1e-6) and result.standard_error == pytest.approx(0, abs=1e-6)
+
+
+def test_networks_with_and_without_the_dividend_record_play_a_match(config):
+    """Each reads the same vectors, and takes from them what its config says."""
+    seen = []
+    players = []
+    for record in (False, True):
+        own = dataclasses.replace(config, dividend_record=record)
+        model = create_model(own).eval()
+        model.get_submodule("row_proj.CORP").register_forward_pre_hook(lambda _, inputs: seen.append(inputs[0].shape[2]))
+        players.append(Player(str(record), model, own))
+    result = play_match(players[0], players[1], games=6, positions=("q4",), num_workers=2)["q4"]
+    assert result.games == 6 and np.isfinite(result.value) and set(seen) == {197, 199}
 
 
 def test_a_match_counts_every_game_and_seats_both_models(config):

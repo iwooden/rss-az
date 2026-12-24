@@ -1577,7 +1577,7 @@ pytest tests/g1889 -q --gpu
 df -h /dev/shm /workspace       # the workers' shared buffers take 11 MB (v1's 37); the buffer saves 7.4 GB
 ```
 
-- **The wire** is 10,216 bytes a state of fp16 inputs and no relation records,
+- **The wire** is 10,264 bytes a state of fp16 inputs and no relation records,
   against v1's 37 KB; replay is the same raw rows as v1's, so the buffer's size
   on disk and in memory is v1's.
 

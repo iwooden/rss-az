@@ -112,6 +112,8 @@ cdef CorpFieldOffsets compute_corp_field_offsets() noexcept nogil:
     c.route_hexes = _take(&o, <int>ROUTE_HEX_WORDS)
     c.route_after_rust = _take(&o, 1)
     c.route_with_next = _take(&o, 1)
+    c.withheld = _take(&o, 1)
+    c.paid = _take(&o, 1)
     c.size = o
     return c
 
@@ -153,6 +155,8 @@ cdef PlayerFieldOffsets compute_player_field_offsets() noexcept nogil:
     p.bids = _take(&o, <int>NUM_PRIVATES)
     p.passed = _take(&o, 1)
     p.bankrupt = _take(&o, 1)
+    p.withheld = _take(&o, 1)
+    p.paid = _take(&o, 1)
     p.size = o
     return p
 

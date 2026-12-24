@@ -13,6 +13,8 @@ cdef int player_committed(GameState state, int player) noexcept nogil
 cdef int player_available(GameState state, int player, int private) noexcept nogil
 cdef bint player_passed(GameState state, int player) noexcept nogil
 cdef int player_sold_mask(GameState state, int player) noexcept nogil
+cdef int player_withheld(GameState state, int player) noexcept nogil
+cdef int player_paid(GameState state, int player) noexcept nogil
 
 # Stock round limits (rules §6.2, §6.8)
 cdef int player_cert_count(GameState state, int player) noexcept nogil
@@ -46,6 +48,11 @@ cdef class Player:
     cpdef void set_passed(self, GameState state, bint passed)
     cpdef bint bankrupt(self, GameState state)
     cpdef void set_bankrupt(self, GameState state, bint bankrupt)
+
+    # Dividends the player chose as president, whoever holds the corp now
+    cpdef int withheld(self, GameState state)
+    cpdef int paid(self, GameState state)
+    cpdef void count_dividend(self, GameState state, bint paid)
 
 
 # Passed flags of every player

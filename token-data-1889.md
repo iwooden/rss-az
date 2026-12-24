@@ -679,25 +679,25 @@ section keeps each with the options it was chosen from.
 | Part | Name | Shape | Offset | Values at capacity 5 |
 |---|---|---|---|---|
 | GLOBAL | `GLOBAL` | 1 × 135 | 0 | 135 |
-| CORP | `CORP` | 7 × 76 | 135 | 532 |
-| PRIVATE | `PRIVATE` | 7 × 15 | 667 | 105 |
-| CENTER | `CENTER` | 25 × 21 | 772 | 525 |
-| CORP × PRIVATE | `CORP_PRIVATE` | 7 × 7 × 1 | 1,297 | 49 |
-| CORP × CENTER | `CORP_CENTER` | 7 × 25 × 4 | 1,346 | 700 |
-| CENTER × CENTER | `CENTER_CENTER` | 25 × 25 × 1 | 2,046 | 625 |
-| Choices | `CHOICES` | 46 × 47 | 2,671 | 2,162 |
-| PLAYER | `PLAYER` | P × 20 | 4,833 | 100 |
-| PLAYER × CORP | `PLAYER_CORP` | P × 7 × 3 | 4,833 + 20P | 105 |
-| PLAYER × PRIVATE | `PLAYER_PRIVATE` | P × 7 × 2 | 4,833 + 41P | 70 |
-| Total | | 4,833 + 55P | | 5,108 |
+| CORP | `CORP` | 7 × 78 | 135 | 546 |
+| PRIVATE | `PRIVATE` | 7 × 15 | 681 | 105 |
+| CENTER | `CENTER` | 25 × 21 | 786 | 525 |
+| CORP × PRIVATE | `CORP_PRIVATE` | 7 × 7 × 1 | 1,311 | 49 |
+| CORP × CENTER | `CORP_CENTER` | 7 × 25 × 4 | 1,360 | 700 |
+| CENTER × CENTER | `CENTER_CENTER` | 25 × 25 × 1 | 2,060 | 625 |
+| Choices | `CHOICES` | 46 × 47 | 2,685 | 2,162 |
+| PLAYER | `PLAYER` | P × 22 | 4,847 | 110 |
+| PLAYER × CORP | `PLAYER_CORP` | P × 7 × 3 | 4,847 + 22P | 105 |
+| PLAYER × PRIVATE | `PLAYER_PRIVATE` | P × 7 × 2 | 4,847 + 43P | 70 |
+| Total | | 4,847 + 57P | | 5,132 |
 
-- **P is max_players,** the capacity: 4,998, 5,053, and 5,108 values at
+- **P is max_players,** the capacity: 5,018, 5,075, and 5,132 values at
   3-5. The three parts that grow with P come last, so every other offset is
   the same at every capacity, as in the raw row (**Point 23**).
 - **Each part is row-major** with its last axis fastest: a row's slots; a
   pair block's [first type][second type][channel].
 - **dtype.** The fill writes float32. Through the transport (v2-design
-  §10, step 4), workers send float16 to the eval server, 10,216 bytes a
+  §10, step 4), workers send float16 to the eval server, 10,264 bytes a
   state against layout 2's 37 KB of tokens and records, and the trainer
   re-extracts float32 from the raw int16 rows the replay buffer stores, as
   for tokens today. The legal mask stays its own `(228,)`
@@ -716,7 +716,7 @@ From `g1889.token_data`; `layout_version` is keyword-only and must be 3
 |---|---|
 | `fill_inputs(state, buffer, max_players=0, *, layout_version)` | fills a float32 `buffer` of exactly `get_input_size(max_players)` values; `max_players` 0 is the state's player count; writes the refreshed caches back into the state's row, as the token fills do, and changes nothing else in it; releases the GIL but for the choices of a few decisions (below) |
 | `fill_inputs_batch(state_arrays, buffer, max_players=0, *, layout_version)` | fills `buffer[i]`, a float32 `(n, size)` array, from raw row `state_arrays[i]`; rows may mix player counts; `max_players` 0 takes the capacity from the buffer's width |
-| `get_input_size(max_players, *, layout_version)` | the vector's length, 4,833 + 55 × max_players |
+| `get_input_size(max_players, *, layout_version)` | the vector's length, 4,847 + 57 × max_players |
 | `get_input_parts(max_players, *, layout_version)` | the parts in order, each an `InputPart(name, offset, shape, rows)`: `rows` gives each leading axis's trunk rows as `(first, count)`, one for a row part, two for a pair block, none for `CHOICES` |
 | `get_num_trunk_rows(max_players, *, layout_version)` | 40 + max_players |
 | `get_tile_table()` | the tile table, `(93, 6, 76)` float32 (Model buffers, below) |
@@ -733,10 +733,10 @@ table's fills do (**Point 22**).
 | Trunk row | Type | Count | Width | Visible (slot 0 = 1) |
 |---|---|---|---|---|
 | 0 | GLOBAL | 1 | 135 | always |
-| 1 | CORP | 7 | 76 | always |
+| 1 | CORP | 7 | 78 | always |
 | 8 | PRIVATE | 7 | 15 | in play and not closed (**Point 4**) |
 | 15 | CENTER | 25 | 21 | always |
-| 40 | PLAYER | max_players | 20 | real players |
+| 40 | PLAYER | max_players | 22 | real players |
 
 - **43, 44, and 45 rows** at capacities 3-5, players last. Corps are in
   `CorpId` order, privates in `PrivateId` order, players in seat order, and
@@ -766,7 +766,7 @@ every type: D's depot copies (D is unlimited), 2s' and Ds' pool copies (only
 discards, of 3s to 5s, and trade-ins, of 4s to 6s, put a train in the pool),
 the two rust slots of 5s, 6s, and Ds, which never rust, and 2s' phase start.
 
-### CORP, layout 3 (76)
+### CORP, layout 3 (78)
 
 | Slots | Feature | Layout 2 |
 |---|---|---|
@@ -811,12 +811,19 @@ the two rust slots of 5s, 6s, and Ds, which never rust, and 2s' phase start.
 | 70, 71, 72 | bd: centers it does not reach at distance 1, 2, 3, each /10 | bd §4.2's 77-79 |
 | 73, 74 | bd: revenue now of the centers at distance 1, and at 2, each /300 | 80, 81 |
 | 75 | bd: the nearest unreached center's distance /6, 1 if none within 5 | 82 |
+| 76, 77 | dividends it has withheld and paid /10 (`Corporation.withheld`, `paid`) | new |
 
 Slots 7-14, 51-53, and 67 are 0 while the corp is unparred, and 70-75 while
 it has no token on the map. Layout 2's per-choice slots leave the row
 (v2-design §4.2): the sale prices 15-19 go to STOCK 8, SELL_AMOUNT and
 EMERGENCY_SELL_AMOUNT 1, and BUY_TRAIN 14; the actor's largest sale 54 to
 STOCK 7; the emergency sale limit 55 to BUY_TRAIN 13.
+
+76 and 77, and PLAYER 20 and 21, are the dividend record: real choices only,
+so a run without revenue counts for neither, and a player keeps the counts of
+a corp it no longer runs. The engine always fills them; a network reads them
+only with `dividend_record` (`train/config.py`), and `python -m train.ppo --init`
+can start such a network from one without it.
 
 ### PRIVATE, layout 3 (15)
 
@@ -855,7 +862,7 @@ HEX row has no successor in the trunk; TRACK's row carries it. Slots 6 and
 7 are 0 in 1889, since no revenue center's hex has terrain; they stay, as
 v2-design §4.2 lists them.
 
-### PLAYER, layout 3 (20)
+### PLAYER, layout 3 (22)
 
 | Slots | Feature | Layout 2 |
 |---|---|---|
@@ -867,6 +874,7 @@ v2-design §4.2 lists them.
 | 16 | in a closed auction's BID: this player acts when the auction resolves | 36 |
 | 17 | income of an OR at the current route maxes /1000 | 37 |
 | 18, 19 | log-scaled cash and net worth | 38, 39 |
+| 20, 21 | dividends withheld and paid as president /10 (`Player.withheld`, `paid`) | new |
 
 Layout 2's 11-17 (shares) go to PLAYER × CORP 0, 18-24 (sold this SR) to
 PLAYER × CORP 2, and 25-30 (bids) to PLAYER × PRIVATE 1.
@@ -1316,7 +1324,7 @@ the tables follow, which the user settled on 2026-11-13.
    the added paths, and bd's nine slots) and TRACK (HEX 78-104 and a best
    over tiles) do not fit 24. As tabled, TILE's block is 37 after the shared
    block takes CANDIDATE 99, 104, and 108, so the table is 2,162 values and
-   the state 5,108 (10.2 KB). Options: (a) as tabled; (b) at TILE, carry the
+   the state 5,132 (10.3 KB). Options: (a) as tabled; (b) at TILE, carry the
    pending hex's current tile as two more integer columns and let the model
    compute the added paths from the tile table's masks: TILE's block falls
    to 16, TRACK's 30 sets the width, F is 42 and the table 1,932; (c) (b)

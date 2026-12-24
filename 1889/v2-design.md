@@ -696,10 +696,10 @@ entity facts on fixture states.
 
 | Part | Values at capacity 5 |
 |---|---|
-| Rows (GLOBAL 135, 7 CORP × 76, 7 PRIVATE × 15, 25 CENTER × 21, 5 PLAYER × 20) | 1,397 |
+| Rows (GLOBAL 135, 7 CORP × 78, 7 PRIVATE × 15, 25 CENTER × 21, 5 PLAYER × 22) | 1,421 |
 | Pair blocks (4.3) | 1,549 |
 | Choice table (46 × 47) | 2,162 |
-| Total | 5,108, or 10.2 KB as fp16 |
+| Total | 5,132, or 10.3 KB as fp16 |
 
 Against about 37 KB today. The parts that grow with the player count come
 last, so every other offset is the same at every capacity. Types are packed at their own widths; nothing is

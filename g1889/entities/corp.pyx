@@ -87,6 +87,14 @@ cdef int corp_token_price(GameState state, int corp) noexcept nogil:
     return CORP_TOKEN_PRICE[corp][CORP_TOKENS[corp] - left] if left > 0 else 0
 
 
+cdef int corp_withheld(GameState state, int corp) noexcept nogil:
+    return _get(state, corp, CORP_FIELDS.withheld)
+
+
+cdef int corp_paid(GameState state, int corp) noexcept nogil:
+    return _get(state, corp, CORP_FIELDS.paid)
+
+
 cdef void invalidate_routes(GameState state, int mask) noexcept nogil:
     """Mark the route caches of the corps in ``mask`` stale, and with them
     their hypothetical route maxes, which depend on everything a route does."""
@@ -240,6 +248,20 @@ cdef class Corporation:
 
     cpdef void set_last_revenue(self, GameState state, int revenue):
         _set(state, self.corp_id, CORP_FIELDS.last_revenue, revenue)
+
+    cpdef int withheld(self, GameState state):
+        return corp_withheld(state, self.corp_id)
+
+    cpdef int paid(self, GameState state):
+        return corp_paid(state, self.corp_id)
+
+    cpdef void count_dividend(self, GameState state, bint paid):
+        """Count a dividend that was a choice, ``paid`` out or withheld, for the
+        corp and for its president, who keeps it when the presidency changes."""
+        cdef int president = corp_president(state, self.corp_id)
+        assert president >= 0, f"{self.sym} has no president"
+        state._data[_slot(self.corp_id, CORP_FIELDS.paid if paid else CORP_FIELDS.withheld)] += 1
+        (<Player>PLAYERS[president]).count_dividend(state, paid)
 
     cpdef bint route_dirty(self, GameState state):
         return (state._data[LAYOUT.global_offset + GLOBALS.route_dirty] >> self.corp_id) & 1

@@ -33,6 +33,8 @@ cdef int corp_pool_shares(GameState state, int corp) noexcept nogil
 cdef int corp_president(GameState state, int corp) noexcept nogil
 cdef int corp_tokens_left(GameState state, int corp) noexcept nogil
 cdef int corp_token_price(GameState state, int corp) noexcept nogil
+cdef int corp_withheld(GameState state, int corp) noexcept nogil
+cdef int corp_paid(GameState state, int corp) noexcept nogil
 
 # Share rules (rules §6.3, §6.5)
 cdef int corp_successor(GameState state, int corp) noexcept nogil
@@ -65,6 +67,9 @@ cdef class Corporation:
     cpdef int token_price(self, GameState state)
     cpdef int last_revenue(self, GameState state)
     cpdef void set_last_revenue(self, GameState state, int revenue)
+    cpdef int withheld(self, GameState state)
+    cpdef int paid(self, GameState state)
+    cpdef void count_dividend(self, GameState state, bint paid)
     cpdef bint route_dirty(self, GameState state)
     cpdef bint hyp_dirty(self, GameState state)
 

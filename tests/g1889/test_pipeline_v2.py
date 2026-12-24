@@ -49,7 +49,7 @@ from tests.g1889.test_training_run import SMALL, _train
 
 MODEL_PATH = "nn/transformer-1889-v2.py"
 MAX_PLAYERS = 5
-INPUT_SIZE = 5108
+INPUT_SIZE = 5132
 
 
 def _vectors(states: np.ndarray) -> np.ndarray:

@@ -220,6 +220,9 @@ class TrainingConfig:
     relation_input_mixing: bool = True
     # V3 value head subtracts the mean over real players after tanh (zero-sum).
     zero_sum_values: bool = False
+    # nn/transformer-1889-v2.py reads the counts of dividends withheld and paid
+    # (token-data-1889.md, CORP 76-77 and PLAYER 20-21). Off, it never sees them.
+    dividend_record: bool = False
     # Transformer model hyperparameters. These are checkpointed so runs can
     # reload multiple model sizes from the same implementation module.
     d_model: int = 256
@@ -512,6 +515,10 @@ class TrainingConfig:
         if not isinstance(self.zero_sum_values, bool):
             raise ValueError(
                 f"zero_sum_values must be bool, got {self.zero_sum_values!r}"
+            )
+        if not isinstance(self.dividend_record, bool) or self.dividend_record and self.game != "1889":
+            raise ValueError(
+                f"dividend_record must be bool, and off but for game '1889', got {self.dividend_record!r}"
             )
         if self.d_model < 1:
             raise ValueError(f"d_model must be >= 1, got {self.d_model}")

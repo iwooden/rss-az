@@ -54,6 +54,14 @@ cdef int player_sold_mask(GameState state, int player) noexcept nogil:
     return <int>state._data[_slot(player, PLAYER_FIELDS.sold_mask)]
 
 
+cdef int player_withheld(GameState state, int player) noexcept nogil:
+    return <int>state._data[_slot(player, PLAYER_FIELDS.withheld)]
+
+
+cdef int player_paid(GameState state, int player) noexcept nogil:
+    return <int>state._data[_slot(player, PLAYER_FIELDS.paid)]
+
+
 # The corp president and private owner fields are read raw here: CORPS and
 # PRIVATES cimport this module, so it cannot cimport theirs.
 
@@ -180,6 +188,15 @@ cdef class Player:
 
     cpdef void set_bankrupt(self, GameState state, bint bankrupt):
         state._data[_write_slot(state, self.player_id, PLAYER_FIELDS.bankrupt)] = bankrupt
+
+    cpdef int withheld(self, GameState state):
+        return player_withheld(state, self.player_id)
+
+    cpdef int paid(self, GameState state):
+        return player_paid(state, self.player_id)
+
+    cpdef void count_dividend(self, GameState state, bint paid):
+        state._data[_write_slot(state, self.player_id, PLAYER_FIELDS.paid if paid else PLAYER_FIELDS.withheld)] += 1
 
 
 cpdef bint all_passed(GameState state):

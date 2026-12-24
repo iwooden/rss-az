@@ -81,7 +81,7 @@ from g1889.data.tables cimport (
 from g1889.entities.bank cimport bank_broken, bank_cash
 from g1889.entities.corp cimport (
     PRESIDENT_SHARES, corp_cash, corp_emergency_sale, corp_floated, corp_floated_mask, corp_ipo_shares, corp_par_index,
-    corp_par_price, corp_pool_shares, corp_president, corp_token_price, corp_tokens_left,
+    corp_paid, corp_par_price, corp_pool_shares, corp_president, corp_token_price, corp_tokens_left, corp_withheld,
 )
 from g1889.entities.graph cimport GRAPH_NODE, GRAPH_SIDES, graph_refresh, graph_route_available
 from g1889.entities.hexmap cimport (
@@ -95,8 +95,8 @@ from g1889.entities.market cimport (
 )
 from g1889.entities.phase cimport game_phase, next_rust_phase, phase_on_train_bought
 from g1889.entities.player cimport (
-    player_available, player_bid, player_cash, player_cert_count, player_passed, player_shares, player_sold_mask,
-    player_value,
+    player_available, player_bid, player_cash, player_cert_count, player_paid, player_passed, player_shares,
+    player_sold_mask, player_value, player_withheld,
 )
 from g1889.entities.private cimport (
     MF_PORT_USED, private_bid_count, private_blocks_hex, private_flags, private_high_bid, private_min_bid,
@@ -374,6 +374,7 @@ cdef enum:
 
 cdef float MONEY_DIV = 1000.0
 cdef float PRICE_DIV = 100.0
+cdef float COUNT_DIV = 10.0          # the dividend record's counts, in layout 3
 cdef float BANK_DIV = 7000.0
 cdef float LOG_DIV = 5.0
 # Shares that leave the IPO to float a corp, their cost at the lowest par,
@@ -1628,6 +1629,13 @@ cdef enum:
 
     # CORP: 0-69 are layout 2's (CORP3_FROM2), and 70-75 build distance's
     C3_KEPT = 70
+    C3_WITHHELD = 76                # / COUNT_DIV, as the three below
+    C3_PAID = 77
+
+    # PLAYER: 0-19 are layout 2's (PLAYER3_FROM2)
+    PL3_KEPT = 20
+    PL3_WITHHELD = 20
+    PL3_PAID = 21
 
     # CENTER: its hex's layout-2 slots 1 and 78-93, its tile, and its revenue now
     CE3_SELECTED = 1
@@ -1649,7 +1657,7 @@ cdef enum:
 # Layout 2's slot behind each layout 3 slot of the rows that keep them.
 cdef int CORP3_FROM2[70]            # C3_KEPT: CORP 0-14, 20-53, 56-76 (15-19, 54, 55 leave the row)
 cdef int PRIVATE3_FROM2[15]         # TW3_PRIVATE: PRIVATE 0-5, 7-15 (6, closed, is a hidden row; 16, 17 legality)
-cdef int PLAYER3_FROM2[20]          # TW3_PLAYER: PLAYER 0-10, 31-39 (11-30 are pair blocks)
+cdef int PLAYER3_FROM2[20]          # PL3_KEPT: PLAYER 0-10, 31-39 (11-30 are pair blocks)
 _CORP3_FROM2 = (*range(0, 15), *range(20, 54), *range(56, 77))
 _PRIVATE3_FROM2 = (*range(0, 6), *range(7, 16))
 _PLAYER3_FROM2 = (*range(0, 11), *range(31, 40))
@@ -1724,6 +1732,7 @@ cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_p
     """Layout 3's prologue (layout 2's), the context ``x``, each corp's reach
     in ``reaches``, and every part but the choice table, which is left zero."""
     cdef float source[109]          # TOKEN_DIM_2: one layout 2 row
+    cdef float* row
     cdef int c, p, r, i
     _prologue2(state, scratch)
     memset(out, 0, input_size3(max_players) * sizeof(float))
@@ -1738,7 +1747,10 @@ cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_p
     for c in range(<int>NUM_CORPS):
         memset(source, 0, sizeof(source))
         _fill_corp2(state, source, c, x, True, &reaches[c])
-        _copy_slots(out + <int>IN3_CORP + c * <int>TW3_CORP, source, CORP3_FROM2, <int>C3_KEPT)
+        row = out + <int>IN3_CORP + c * <int>TW3_CORP
+        _copy_slots(row, source, CORP3_FROM2, <int>C3_KEPT)
+        row[C3_WITHHELD] = corp_withheld(state, c) / COUNT_DIV
+        row[C3_PAID] = corp_paid(state, c) / COUNT_DIV
     for p in range(<int>NUM_PRIVATES):
         if private_owner(state, p) == <int>OWNER_CLOSED:
             continue                # hidden, as a private out of play is (_fill_private)
@@ -1753,7 +1765,10 @@ cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_p
     for i in range(num_players):
         memset(source, 0, sizeof(source))
         _fill_player2(state, source, i, x, True)
-        _copy_slots(out + <int>IN3_PLAYERS + i * <int>TW3_PLAYER, source, PLAYER3_FROM2, <int>TW3_PLAYER)
+        row = out + <int>IN3_PLAYERS + i * <int>TW3_PLAYER
+        _copy_slots(row, source, PLAYER3_FROM2, <int>PL3_KEPT)
+        row[PL3_WITHHELD] = player_withheld(state, i) / COUNT_DIV
+        row[PL3_PAID] = player_paid(state, i) / COUNT_DIV
 
 
 cdef void _fill_global3(GameState state, float* row, const _Context* x) noexcept nogil:
@@ -3015,9 +3030,10 @@ assert <int>CHOICE3_ROWS == <int>MAX_ACTION_SIZE and CHOICE3_SHARED == CHOICE3_R
 assert CHOICE3_PHASE == CHOICE3_SHARED + 7 and CHOICE3_PHASE + CHOICE3_PHASE_WIDTH == CHOICE3_WIDTH
 assert <int>G3_TRAINS == <int>TW2_GLOBAL and G3_TRAINS + G3_TRAIN_SLOTS * NUM_TRAIN_TYPES == G3_REFERENCE
 assert T3_STARTS_PHASE + 1 == G3_TRAIN_SLOTS and G3_REVENUE + 1 == TW3_GLOBAL
-assert len(_CORP3_FROM2) == C3_KEPT and C3_KEPT + 6 == TW3_CORP and max(_CORP3_FROM2) + 1 == TW2_CORP
+assert len(_CORP3_FROM2) == C3_KEPT and C3_KEPT + 6 == C3_WITHHELD and max(_CORP3_FROM2) + 1 == TW2_CORP
 assert len(_PRIVATE3_FROM2) == TW3_PRIVATE and max(_PRIVATE3_FROM2) == P_PORT_USED
-assert len(_PLAYER3_FROM2) == TW3_PLAYER and max(_PLAYER3_FROM2) + 1 == TW2_PLAYER
+assert len(_PLAYER3_FROM2) == PL3_KEPT and max(_PLAYER3_FROM2) + 1 == TW2_PLAYER
+assert C3_PAID + 1 == TW3_CORP and PL3_PAID + 1 == TW3_PLAYER
 assert CE3_HEX + H_UPGRADES_ANY_PHASE + 1 - H_D_REVENUE == TW3_CENTER
 # The fills' buffers are sized with literals.
 assert MAX_LAY_CANDIDATES == 15 and NUM_CORPS == 7 and MAX_ACTION_SIZE == 46

@@ -47,6 +47,7 @@ def checkpoints(tmp_path_factory) -> dict[str, Path]:
         "v1": V1_CONFIG,
         "v2": V2_CONFIG,
         "v2b": V2B_CONFIG,
+        "record": dataclasses.replace(V2B_CONFIG, dividend_record=True),
     }
     for seed, (name, config) in enumerate(configs.items()):
         torch.manual_seed(seed)
@@ -150,6 +151,27 @@ def test_v0_and_v1_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch,
     assert [(e.layout_version, e.token_dim, e.terminal_rank_tau) for e in evaluators] == [(1, 108, 0.0), (2, 109, 0.05)]
 
 
+def test_networks_with_and_without_the_dividend_record_share_a_game(checkpoints, monkeypatch, capsys):
+    """On the same vectors, each reading what its config says."""
+    widths: list[set[int]] = []
+
+    class Spy(tournament.NNEvaluator):
+        def __init__(self, game, model, *args, **kwargs):
+            seen: set[int] = set()
+            model.row_proj["PLAYER"].register_forward_pre_hook(lambda _, inputs: seen.add(inputs[0].shape[2]))
+            widths.append(seen)
+            super().__init__(game, model, *args, **kwargs)
+
+    monkeypatch.setattr(tournament, "NNEvaluator", Spy)
+    schedule = tournament._balanced_schedule
+    monkeypatch.setattr(tournament, "_balanced_schedule", lambda *args: list(schedule(*args))[:2])
+    out = _tournament(
+        monkeypatch, capsys, f"{checkpoints['v2b']},{checkpoints['record']}", "--device", "cpu",
+        "--simulations", "1", "--games-per-pair", "1", "--num-players", "3", "--sample-moves", "10",
+    )
+    assert "All 2 games completed" in out and widths == [{54}, {56}]
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("num_players", [3, 4, 5])
 def test_v1_and_v2_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch, capsys, num_players):
@@ -199,7 +221,7 @@ def test_v1_and_v2_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch,
     mean, played = _groups(r"\[0\] vs \[1\]: (\d\.\d+) ± \d\.\d+  \((\d+) games\)", out)
     assert 0 <= float(mean) <= 1 and int(played) == 2
 
-    assert fills == [{("tokens", 2, 109)}, {("vectors", 3, 5108)}]
+    assert fills == [{("tokens", 2, 109)}, {("vectors", 3, 5132)}]
     assert trunk_rows == [{80}, {45}]
     assert arguments == [{3}, {2}]
     assert [(e.layout_version, e.input_spec.packed, e.terminal_rank_tau) for e in evaluators] == [

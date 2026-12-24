@@ -79,10 +79,10 @@ cpdef enum TileBlock:
 # its parts at the offsets below. Each row type's width:
 cpdef enum TokenWidth3:
     TW3_GLOBAL = 135
-    TW3_CORP = 76
+    TW3_CORP = 78
     TW3_PRIVATE = 15
     TW3_CENTER = 21
-    TW3_PLAYER = 20
+    TW3_PLAYER = 22
 
 # Each row type's first trunk row; players come last.
 cpdef enum TrunkRow3:
@@ -118,14 +118,14 @@ cpdef enum ChoiceTable3:
 cpdef enum InputOffset3:
     IN3_GLOBAL = 0
     IN3_CORP = 135
-    IN3_PRIVATE = 667
-    IN3_CENTER = 772
-    IN3_CORP_PRIVATE = 1297
-    IN3_CORP_CENTER = 1346
-    IN3_CENTER_CENTER = 2046
-    IN3_CHOICES = 2671
-    IN3_PLAYERS = 4833
-    IN3_PER_PLAYER = 55             # TW3_PLAYER + NUM_CORPS * 3 + NUM_PRIVATES * 2
+    IN3_PRIVATE = 681
+    IN3_CENTER = 786
+    IN3_CORP_PRIVATE = 1311
+    IN3_CORP_CENTER = 1360
+    IN3_CENTER_CENTER = 2060
+    IN3_CHOICES = 2685
+    IN3_PLAYERS = 4847
+    IN3_PER_PLAYER = 57             # TW3_PLAYER + NUM_CORPS * 3 + NUM_PRIVATES * 2
 
 # ``get_named_rows``' entries besides a trunk row.
 cpdef enum NamedRow3:

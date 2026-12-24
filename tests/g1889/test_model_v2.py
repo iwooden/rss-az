@@ -95,6 +95,8 @@ SEATS = range(2, 7)  # PLAYER: seats after the actor, one-hot
 SELECTIONS = {'CORP': (1, 2, 3), 'PRIVATE': (1, 2), 'CENTER': (1,), 'PLAYER': (1, *SEATS)}
 SUBJECT = {'PRIVATE': (1,), 'CORP': (2, 3), 'CENTER': (1,)}
 CENTER_TILE = (2, 3)
+DIVIDEND_RECORD = {'CORP': (76, 77), 'PLAYER': (20, 21)}  # tests/g1889/test_dividend_record.py
+UNPROJECTED = {'CENTER': CENTER_TILE, **DIVIDEND_RECORD}
 PHASE_COLUMN = int(C.CHOICE3_PHASE)
 FEATURES = range(int(C.CHOICE3_SHARED), int(C.CHOICE3_WIDTH))
 BD_CHANNELS = {'CORP_CENTER': 3, 'CENTER_CENTER': 0}
@@ -419,7 +421,7 @@ def test_each_input_value_reaches_exactly_its_rows(capacity, groups, model_for):
                 if part.name == 'PLAYER' and slot in SEATS:
                     assert row in rows and rows - {row} <= set(range(CORP, CENTER)), (part.name, cell, rows)
                     continue
-                expected = set() if slot == 0 else {row}
+                expected = set() if slot == 0 or slot in DIVIDEND_RECORD.get(part.name, ()) else {row}
             else:
                 (a0, _), (b0, _) = part.rows
                 a, b = a0 + int(cell[0]), b0 + int(cell[1])
@@ -542,8 +544,8 @@ def test_each_rows_pair_slices_are_the_entity_facts(groups):
         seen: dict[str, np.ndarray] = {}
         for i, sample in enumerate(inputs.samples):
             blocks, slices = _facts(sample, inputs.max_players)
-            for name, width in (('GLOBAL', 135), ('CORP', 76), ('PRIVATE', 15), ('CENTER', 21), ('PLAYER', 20)):
-                own = [s for s in range(1, width) if not (name == 'CENTER' and s in CENTER_TILE)]
+            for name, width in (('GLOBAL', 135), ('CORP', 78), ('PRIVATE', 15), ('CENTER', 21), ('PLAYER', 22)):
+                own = [s for s in range(1, width) if s not in UNPROJECTED.get(name, ())]
                 expected = inputs.part(name, inputs.real)[i][:, own].numpy()
                 if name in slices:
                     expected = np.concatenate([expected, slices[name]], axis=1)
@@ -965,7 +967,7 @@ def test_the_module_contract(capacity):
     spec = get_model_input_spec(config)
     assert MODEL.INPUT_LAYOUT_VERSION == spec.layout_version == model.cfg.layout_version == 3
     size = get_input_size(capacity, layout_version=LAYOUT)
-    assert (spec.input_size, spec.num_tokens, spec.token_dim) == (size, 0, 0) == (4833 + 55 * capacity, 0, 0)
+    assert (spec.input_size, spec.num_tokens, spec.token_dim) == (size, 0, 0) == (4847 + 57 * capacity, 0, 0)
     assert (spec.policy_dim, spec.value_dim, spec.num_players, spec.game) == (UNIFIED, capacity, capacity, '1889')
     assert (model.cfg.num_players, model.cfg.input_size, model.cfg.num_trunk_rows) == (capacity, size, 40 + capacity)
     assert (model.cfg.d_model, model.cfg.num_heads, model.cfg.num_layers) == (D_MODEL, NUM_HEADS, NUM_LAYERS)
@@ -980,7 +982,7 @@ def test_the_module_contract(capacity):
 
 
 @pytest.mark.parametrize('field, value', [
-    ('game', 'rss'), ('layout_version', 2), ('input_size', 5107), ('num_tokens', 95), ('token_dim', 109),
+    ('game', 'rss'), ('layout_version', 2), ('input_size', 5131), ('num_tokens', 95), ('token_dim', 109),
     ('policy_dim', 227), ('value_dim', 4),
 ])
 def test_build_model_asserts_the_spec(field, value):
@@ -994,7 +996,7 @@ def test_build_model_asserts_the_spec(field, value):
 def test_the_forward_checks_its_inputs(groups):
     inputs = groups['capacity 5']
     model = _new_model(5)
-    with pytest.raises(AssertionError, match=r'inputs shape must be \(batch, 5108\)'):
+    with pytest.raises(AssertionError, match=r'inputs shape must be \(batch, 5132\)'):
         _run(model, inputs.x[:, :-1], inputs.mask)
     with pytest.raises(AssertionError, match='legal_mask must be bool'):
         _run(model, inputs.x, inputs.mask.to(torch.uint8))
@@ -1009,10 +1011,10 @@ def test_construction_checks_the_parts(monkeypatch):
     def drifted(max_players, *, layout_version):
         parts = list(real(max_players, layout_version=layout_version))
         corp = next(i for i, p in enumerate(parts) if p.name == 'CORP')
-        parts[corp] = parts[corp]._replace(shape=(7, 77))
+        parts[corp] = parts[corp]._replace(shape=(7, 79))
         return tuple(parts)
     monkeypatch.setattr(MODEL, 'get_input_parts', drifted)
-    with pytest.raises(AssertionError, match='part PRIVATE at 667, expected 674'):
+    with pytest.raises(AssertionError, match='part PRIVATE at 681, expected 688'):
         MODEL.G1889TransformerNet(MODEL.TransformerConfig(d_model=D_MODEL, num_layers=1))
 
 

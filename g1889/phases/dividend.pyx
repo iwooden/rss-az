@@ -40,7 +40,8 @@ cdef void apply_dividend(GameState state, const ActionInfo* info) except *:
     the IPO; the price moves right. A withhold puts the revenue in the
     treasury, and the price moves left; Ruby skips the step at zero revenue
     with the same withhold (``share_price_change``). Either way the revenue
-    is the corp's last revenue, and BUY_TRAIN follows."""
+    is the corp's last revenue, and BUY_TRAIN follows. A dividend with
+    revenue, which was a choice, joins the corp's and its president's record."""
     cdef int corp = turn_operating_corp(state)
     cdef int revenue = turn_route_revenue(state)
     cdef int i
@@ -54,6 +55,8 @@ cdef void apply_dividend(GameState state, const ActionInfo* info) except *:
         if revenue:
             BANK.transfer(state, <int>BANK_ACCOUNT, <int>OWNER_CORP + corp, revenue)
         MARKET.move_left(state, corp)
+    if revenue:
+        (<Corporation>CORPS[corp]).count_dividend(state, info.type == ACTION_PAYOUT)
     (<Corporation>CORPS[corp]).set_last_revenue(state, revenue)
     TURN.set_route_revenue(state, 0)
     TURN.set_step(state, STEP_BUY_TRAIN)

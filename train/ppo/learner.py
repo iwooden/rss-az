@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import math
 import time
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -401,8 +401,12 @@ class Learner:
             for average, weight in zip(self.average.parameters(), self.model.parameters(), strict=True):
                 average.lerp_(weight, 1 - decay)
 
-    def start_from(self, weights: dict[str, Any]) -> None:
-        """Begin training at ``weights`` instead of random ones."""
+    def start_from(self, weights: dict[str, Any], config: TrainingConfig) -> None:
+        """Begin training at ``weights``, a network of ``config``'s, instead of random ones."""
+        if config.dividend_record and not self.config.dividend_record:
+            raise ValueError("the starting weights read the dividend record: this run needs dividend_record too")
+        if self.config.dividend_record and not config.dividend_record:
+            weights = cast(Any, self.model).add_dividend_record(weights)
         self.model.load_state_dict(weights)
         self.average.load_state_dict(weights)
 
