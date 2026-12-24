@@ -762,6 +762,17 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | People, 4 players | 31 in 33 games | none | IR 30%, UR 27%, TR 24%, AR 9%, KU 3%, SR 3%, KO 3% |
 
   People float TR early (2.8th of 7 on average; first in 29% of all 87 games); the networks float it 5th to 7th. People leave KU to the end (6.3rd), which `mnc` floats 4th and `mqc` 5th. So self-play hardly visits the openings people choose; half the games start from the opening, and those are nearly all alike.
+  **Floating UR first is a habit, not a finding.** One first stock round of an `mnc` game, played out from each choice of the first company (256 to 384 games a choice, one network in every seat, ± 0.03):
+
+  | Play-outs by | UR | SR | IR | KO | AR | KU | TR |
+  |---|---|---|---|---|---|---|---|
+  | `mnc` (floats UR first) | +0.080 | -0.168 | -0.210 | -0.313 | -0.349 | -0.343 | -0.352 |
+  | `mqc` (UR) | +0.028 | -0.158 | -0.184 | -0.295 | -0.442 | -0.284 | -0.389 |
+  | `std` (SR) | -0.071 | -0.174 | -0.118 | -0.117 | -0.123 | -0.117 | -0.267 |
+  | `wcl2` | +0.027 | +0.123 | +0.070 | +0.050 | -0.116 | -0.345 | -0.446 |
+
+  Only the two networks that always open with UR see a large gain in it. In 87 human games the player who floated UR first of all finished badly: -0.56 ± 0.15 in 18 games, on a scale from +1 (first) to -1 (last), where all first floats average -0.13 and TR first (24 games) +0.01.
+  Among each table's first floats, SR did best (+0.30 ± 0.11, 39) and UR worst (-0.22 ± 0.10, 66). This is an association in few games. All four networks put TR first last or nearly so, which people do in 29% of games at no loss.
 - **The mean of a run's last four checkpoints does not replace the small steps.** `ras` averaged so loses to `ras` itself (-0.043 from the opening, -0.015 at SR1) and to `rasc`, its 240 small steps (-0.150, -0.070).
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
   that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
