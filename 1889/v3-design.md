@@ -24,7 +24,8 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 9. **Train on the third of the decisions that carry the policy gradient.** It doubles the games an hour and lost nothing (2.11).
 10. **Once play has settled, keep withholding in play for a while** (2.7), **then seat the network alone among other strong networks in a fifth of the games,** and end with small steps (2.13, 2.14).
     At half the games (`mnd`) it does best alone among payers but falls behind self-play at even tables; at a fifth (`mqc`) it gains less there and gives nothing up. The fifth rests on one run so far.
-11. **Look-ahead by play-outs finds about 0.7 a game that the network misses,** over half of it in the stock rounds (2.14). Training on 14,000 of its verdicts did not carry over to new positions, so it is a tool for play and for research, not a stage of training.
+11. **Look-ahead by play-outs beats copies of the network by about 0.7 a game, but the same moves gain little or nothing against other networks** (2.14). Its verdicts, trained on, do not carry over to new positions either.
+    So it is no stage of training, and its worth at play among strangers is open. The likely reason is that the network answers unfamiliar moves badly, which is a weakness to train away.
 
 ## 2. Evidence
 
@@ -666,14 +667,14 @@ The aim is one network that plays well whatever the others do: among payers, amo
   +0.131, +0.158, +0.152, +0.088 and +0.033. So the recipe repeats in one piece from another seed, and at this length more training still pays. Alone among payers it is as weak as other self-play networks (SR1 -0.010, -0.043 and -0.136).
 - **A record of dividends adds nothing.** `mr` is `mn` with the counts of dividends withheld and paid by each company and player as inputs (`dividend_record`): two against two +0.016, +0.011 and +0.007, and alone no better on average
   after the auction. That fits the swaps above. A simple record of stock-round habits is untested.
-- **Look-ahead finds about 0.7 a game.** One seat plays out the network's first three moves (about 100 play-outs a decision) and takes another when it is better by 1.5 standard errors. From SR1, everything to the end of the game:
+- **Look-ahead finds about 0.7 a game against copies of the network.** One seat plays out the network's first three moves (about 100 play-outs a decision) and takes another when it is better by 1.5 standard errors. From SR1, everything to the end of the game:
 
   | The seat | The other three | Games | Its result | The network's own there |
   |---|---|---|---|---|
   | `cool2`, playing out with `cool2` | `cool2` | 17 | +0.658 | +0.03 |
-  | `wflc`, playing out with `wflc` in every seat | `cool2` | 48 | +0.672 | -0.020 |
+  | `wflc`, playing out with `wflc` | `wflc` | 48 | +0.672 | -0.020 |
 
-  So it need not know how the others play. It changes 12 moves a game: +0.40 of the gain is in the stock rounds, 0.09 in dividends and 0.08 in train purchases (track and tiles were not looked at: the audits found nothing there).
+  **Correction (December 24):** the second row was first reported as a game among three `cool2`. A fault in the script had `wflc` in every seat, so nothing here shows a gain against others. It changes 12 moves a game: +0.40 of the gain is in the stock rounds, 0.09 in dividends and 0.08 in train purchases (track and tiles were not looked at: the audits found nothing there).
   A third of the changes are to moves the network gives a chance below 1 in 10,000, so PPO never tries them. The most common is to sell shares instead of passing (81 changes in 37 of 48 games, 0.085 each).
   In `mnc`'s own self-play (the first 2,038 of about 16,000 decisions) it changes 14% of the decisions drawn, for 0.158 each on 32 fresh play-outs a move: most in the auction (0.074 a decision), then train purchases (0.033) and
   stock rounds (0.022). Over a quarter of the changes are to a legal move drawn at random from those with a chance below 1%, and gain as much (0.146).
@@ -682,7 +683,20 @@ The aim is one network that plays well whatever the others do: among payers, amo
   More data hardly helps: -0.0029, -0.0024 and -0.0020 with a quarter, half and all of it. Nor does holding the rest of its play tighter (-0.0015, -0.0010).
   The rule set beforehand was to stop below a tenth of look-ahead's own gain with the training gain still climbing.
   The exception is the company auction, +0.067 on held-out games: 98% of its decisions fall in 78 positions that come back every game, so it can be learned by heart. Of the stock-round decisions 78% are in positions seen once.
-  **Being tested:** whether look-ahead finds good moves or only what these networks answer badly because they never meet it (its gain with other networks in the other three seats), and training from such unfamiliar positions.
+- **Against other networks the same corrections gain little or nothing.** 600 of look-ahead's changes to `mnc`'s play in self-play games (150 in the auction), each move played out 32 times more, `mnc` in the mover's seat and others in the rest:
+
+  | The other three | After the auction | Auction |
+  |---|---|---|
+  | `mnc` | +0.152 ± 0.009 | +0.205 ± 0.026 |
+  | `mnc`, temperature 0.5 | +0.180 ± 0.010 | +0.210 ± 0.030 |
+  | `stc`, its relative | +0.049 ± 0.010 | -0.041 ± 0.022 |
+  | `cool2`, payer | -0.028 ± 0.010 | -0.100 ± 0.025 |
+  | `s1` | -0.042 ± 0.010 | -0.084 ± 0.029 |
+  | `cloneB`, human play | -0.021 ± 0.005 | -0.001 ± 0.003 |
+
+  So most of what it finds is how to beat this one network. Four fifths of the changes are to moves the network makes less than once in a hundred times. **Inferred:** its copies have hardly met the positions that follow and answer them badly;
+  a person's unusual move would find the same weakness.
+  **Being tested:** whole games among `cool2`, playing out with `mnc` in every seat or with `cool2` where it sits; and training from unfamiliar positions (auctions under way among random bidders, and one random move into a game).
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
   that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
   The network already sold at 8-10% of those decisions, so this was no vanished habit as withholding was (2.7). **Inferred:** look-ahead wants the extra sales at particular moments, which a floor does not pick out.
@@ -701,7 +715,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only. Weakest on the hex rows: they were judged by value error, which GAE targets limited (2.13), not by tile play |
 | D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that nothing is lost; no gain seen in 75 minutes, so optional |
 | D8 | An exploration floor for DIVIDEND: keep withholding at 5% or more | 2.7: left alone the policy drops it, and never sees the cases where it pays; kept in play, it learns them | high at even tables: three pairs of runs (`wf47`, `wfl`, `wfl2`); open for a lone seat among payers. Not from random weights: switch `withhold_floor` on once play has settled; for the small steps at the end it makes no difference |
-| D9 | At play time, use look-ahead by play-outs; the raw policy at a low temperature where that is too slow | 2.14: +0.69 ± 0.05 a game from SR1, though 64 simulations of the old search add only +0.036 ± 0.034 (2.1) | high that it gains; not built for live play, by choice, until the network is strong |
+| D9 | At play time, the raw policy at a low temperature for now. Look-ahead only if its play-outs have opponents who play like those at the table | 2.14: it gains 0.7 a game against copies of the network, but its changes are worth -0.04 to +0.05 each against other networks; 64 simulations of the old search add +0.036 ± 0.034 (2.1) | medium: whole games among other networks are being played; no live play until the network is strong, by choice |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
 | D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must | 2.10 | high |
