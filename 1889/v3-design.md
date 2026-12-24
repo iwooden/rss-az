@@ -24,7 +24,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 9. **Train on the third of the decisions that carry the policy gradient.** It doubles the games an hour and lost nothing (2.11).
 10. **Once play has settled, keep withholding in play for a while** (2.7), **then seat the network alone among other strong networks in a fifth of the games,** and end with small steps (2.13, 2.14).
     At half the games (`mnd`) it does best alone among payers but falls behind self-play at even tables; at a fifth (`mqc`) it gains less there and gives nothing up. The fifth rests on one run so far.
-11. **Look-ahead by play-outs finds about 0.7 a game that the network misses,** over half of it in the stock rounds (2.14). It is a research tool for now; training on it is the next thing to test.
+11. **Look-ahead by play-outs finds about 0.7 a game that the network misses,** over half of it in the stock rounds (2.14). Training on 14,000 of its verdicts did not carry over to new positions, so it is a tool for play and for research, not a stage of training.
 
 ## 2. Evidence
 
@@ -675,7 +675,12 @@ The aim is one network that plays well whatever the others do: among payers, amo
   A third of the changes are to moves the network gives a chance below 1 in 10,000, so PPO never tries them. The most common is to sell shares instead of passing (81 changes in 37 of 48 games, 0.085 each).
   In `mnc`'s own self-play (the first 2,038 of about 16,000 decisions) it changes 14% of the decisions drawn, for 0.158 each on 32 fresh play-outs a move: most in the auction (0.074 a decision), then train purchases (0.033) and
   stock rounds (0.022). Over a quarter of the changes are to a legal move drawn at random from those with a chance below 1%, and gain as much (0.146).
-  **Being tested:** whether the corrections carry over to new positions when the network is trained on them.
+- **Trained on, the corrections do not carry over.** 768 games of `mnc` against itself, 16,290 decisions checked with 48 play-outs a move, every seventh game held out; the network is pulled to the better moves and held to its own play elsewhere.
+  After 12 passes it gains 0.015 a decision on the games it trained on. On held-out decisions in positions it had not trained on it gains nothing (-0.0020 ± 0.0012), where look-ahead's own choice gains 0.022.
+  More data hardly helps: -0.0029, -0.0024 and -0.0020 with a quarter, half and all of it. Nor does holding the rest of its play tighter (-0.0015, -0.0010).
+  The rule set beforehand was to stop below a tenth of look-ahead's own gain with the training gain still climbing.
+  The exception is the company auction, +0.067 on held-out games: 98% of its decisions fall in 78 positions that come back every game, so it can be learned by heart. Of the stock-round decisions 78% are in positions seen once.
+  **Being tested:** whether look-ahead finds good moves or only what these networks answer badly because they never meet it (its gain with other networks in the other three seats), and training from such unfamiliar positions.
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
   that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
   The network already sold at 8-10% of those decisions, so this was no vanished habit as withholding was (2.7). **Inferred:** look-ahead wants the extra sales at particular moments, which a floor does not pick out.
