@@ -256,6 +256,16 @@ The question is whether that is a trap that better training escapes, or what goo
   | one `wcl`, three `wfl` | -0.362 | -0.374 | -0.327 / -0.242 / -0.107 |
   | two `wfl`, two `cool2` | +0.114 | +0.136 | +0.157 / +0.068 / +0.044 |
 
+- **And a third time, from a network with nothing of v2 in it.** `wfl2` and `wcl2` are the same pair from `two_long` (2.13), with another seed:
+
+  | Match, ± 0.01-0.02 | opening | SR1 | quarters 1 / 2 / 3 |
+  |---|---|---|---|
+  | two `wfl2`, two `wcl2` | +0.096 | +0.181 | +0.163 / +0.108 / +0.043 |
+  | one `wfl2`, three `wcl2` | -0.091 | -0.048 | -0.100 / -0.040 / +0.015 |
+  | one `wcl2`, three `wfl2` | -0.482 | -0.408 | -0.344 / -0.276 / -0.072 |
+
+- **From random weights it does not help.** `wfr` is `two_gae` (2.13; 900 iterations, seed 42) with the floor from the start. It left the ¥65 phase only after 500 iterations, and ended behind `two_gae`: -0.137 from
+  the opening, -0.056 at SR1, -0.034, -0.008 and -0.009 in quarters 1 to 3 (± 0.01). One run, and runs leave that phase at very different times (2.2), but nothing speaks for it. Switch the floor on once play has settled.
 - **Then take the floor off: the style lasts, and the network gets stronger.** `wflc` is `wfl` and 240 small-step iterations with no floor: the strongest network yet, and its games still buy 1.7 6s and 1.3 Ds.
   `wfreeb`, 60 more minutes of `wfree`, held at 4-7% withholding: it settles there instead of dying out. A lone seat among `cool2` is still behind, most from the opening:
 
@@ -604,7 +614,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
 | D5 | No past opponents and no pool of other networks | 2.8, 2.13 | medium-high: three pools were no stronger than plain self-play of the same length; whether they steady the bidding is open |
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only. Weakest on the hex rows: they were judged by value error, which GAE targets limited (2.13), not by tile play |
 | D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that nothing is lost; no gain seen in 75 minutes, so optional |
-| D8 | An exploration floor for DIVIDEND: keep withholding at 5% or more | 2.7: left alone the policy drops it, and never sees the cases where it pays; kept in play, it learns them | high at even tables: two pairs of runs, `wf47` v `c47` and `wfl` v `wcl`; open for a lone seat among payers. `withhold_floor` is off by default until a run from random weights has tried it |
+| D8 | An exploration floor for DIVIDEND: keep withholding at 5% or more | 2.7: left alone the policy drops it, and never sees the cases where it pays; kept in play, it learns them | high at even tables: three pairs of runs (`wf47`, `wfl`, `wfl2`); open for a lone seat among payers. Not from random weights: switch `withhold_floor` on once play has settled, and off again to finish |
 | D9 | At play time, use the raw policy at a low temperature, or a small search | 2.1: 64 simulations add +0.036 ± 0.034 to PPO | medium |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
