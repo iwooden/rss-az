@@ -698,6 +698,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   So most of what it finds is how to beat this one network. Four fifths of the changes are to moves the network makes less than once in a hundred times. **Inferred:** its copies have hardly met the positions that follow and answer them badly;
   a person's unusual move would find the same weakness.
+  Matches agree. `lta`, trained on the auction's corrections alone, scores +0.132 ± 0.016 from the opening alone among three `mnc`, but among `stc`, `finlong`, `cool2` and `cloneB` it is no better than `mnc` on average (+0.028, -0.081, +0.101 and -0.001, ± 0.035).
+  `ltl`, trained on all of them, is weaker everywhere: two against two against `mnc` -0.060, -0.118, -0.105 and -0.071 from the opening, SR1 and quarters 1 and 2.
   **Being tested:** whole games among `cool2`, playing out with `mnc` in every seat or with `cool2` where it sits; and training from unfamiliar positions (auctions under way among random bidders, and one random move into a game).
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
   that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
