@@ -25,7 +25,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 10. **Once play has settled, keep withholding in play for a while** (2.7), **then seat the network alone among other strong networks in a fifth of the games,** and end with small steps (2.13, 2.14).
     At half the games (`mnd`) it does best alone among payers but falls behind self-play at even tables; at a fifth (`mqc`) it gains less there and gives nothing up. The fifth held in three pairs of runs, one of them from random weights.
 11. **Look-ahead by play-outs beats copies of the network by about 0.7 a game, but the same moves gain little or nothing against other networks** (2.14). Its verdicts, trained on, do not carry over to new positions either.
-    So it is no stage of training. In 48 whole games among three `cool2` it gained 0.15 ± 0.08, a tenth of what its play-outs promised. The likely reason is that the network answers unfamiliar moves badly, which is a weakness to train away.
+    So it is no stage of training. In 48 whole games among three `cool2` it gained 0.15 ± 0.08, a tenth of what its play-outs promised. What it finds pays in the economy it plays in, not among networks of the other style.
 
 ## 2. Evidence
 
@@ -680,11 +680,12 @@ The aim is one network that plays well whatever the others do: among payers, amo
 - **From random weights a fifth costs nothing either, and can start at iteration 300.** `easc` is `rasc` with `cool2`, `wfl2` and `s1` in a fifth of the environments from the end of the GAE stage on (the same seed and 2,160 iterations).
   Two against two against `rasc`: +0.019, +0.024, 0.000, -0.009 and +0.003 (± 0.01), where `raxc` lost 0.105 from the opening. Mean gain over `rasc` alone among the three tables of payers: +0.07 from the opening, +0.10 at SR1, +0.11 in quarter 1 and
   +0.06 in quarter 2 (`raxc`: +0.09, +0.19, +0.17 and +0.08), and among `wf47` +0.03, +0.09 and +0.04, where `raxc` lost. The share and the timing changed together, so what the early start adds is not separated.
+  On the mean of payers, `wf47` and `cloneB`, a fifth and half score the same (`mqc` - `mnc` -0.024, -0.003 and -0.003 from SR1 and quarters 1 and 2; `mq2` - `mn2` +0.006, -0.002 and +0.009), so the fifth's advantage is the even table and the opening among withholders.
   One result goes the other way: against `wflc` from the opening it is further behind (-0.195) than `rasc` (-0.109); from SR1 on it is level or closer.
 - **The recipe from random weights** (300 iterations on GAE targets, 660 on final results, 480 with the withholding floor, 480 more, 240 of small steps; 2 hours on a 5090) beats `two_long`, which had 2,880 iterations without the floor:
   `ramc` by 0.294 from the opening and 0.168 at SR1. `rasc` is 0.109 and 0.126 behind `wflc`, which had 4,320.
   **At 4,320 iterations it is as strong.** `rlc` (2,160 more before the small steps, all self-play) against `wflc`, two against two: 0.000, +0.007, +0.027, +0.021 and +0.015 from the opening, SR1 and quarters 1 to 3; and against `rasc`, half as long,
-  +0.131, +0.158, +0.152, +0.088 and +0.033. So the recipe repeats in one piece from another seed, and at this length more training still pays. Alone among payers it is as weak as other self-play networks (SR1 -0.010, -0.043 and -0.136).
+  +0.131, +0.158, +0.152, +0.088 and +0.033. So the recipe repeats in one piece from another seed, and at this length more training still pays against our own networks, but not among `cloneB`, the one that copies human play (-0.035, -0.022 and -0.003 from SR1 and quarters 1 and 2). Alone among payers it is as weak as other self-play networks (SR1 -0.010, -0.043 and -0.136).
 - **A record of dividends adds nothing.** `mr` is `mn` with the counts of dividends withheld and paid by each company and player as inputs (`dividend_record`): two against two +0.016, +0.011 and +0.007, and alone no better on average
   after the auction. That fits the swaps above. A simple record of stock-round habits is untested.
 - **Look-ahead finds about 0.7 a game against copies of the network.** One seat plays out the network's first three moves (about 100 play-outs a decision) and takes another when it is better by 1.5 standard errors. From SR1, everything to the end of the game:
@@ -714,8 +715,9 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | `s1` | -0.042 ± 0.010 | -0.084 ± 0.029 |
   | `cloneB`, human play | -0.021 ± 0.005 | -0.001 ± 0.003 |
 
-  So most of what it finds is how to beat this one network. Four fifths of the changes are to moves the network makes less than once in a hundred times. **Inferred:** its copies have hardly met the positions that follow and answer them badly;
-  a person's unusual move would find the same weakness.
+  So most of what it finds is what pays in this economy: a change's true gain (the noise of the play-outs taken out) correlates 0.42 between tables of `mnc` and `stc`, 0 between `mnc` and `cool2`, and 0.40 to 0.59 among `cool2`, `s1` and `cloneB`.
+  28% of the changes gain at the tables of `mnc`, `stc` and `cool2` alike, and those also gain among `s1` (+0.039 ± 0.016) and `cloneB` (+0.031 ± 0.008), which took no part in choosing them. Four fifths of the changes are to moves the network makes less than once in a hundred times.
+  An earlier reading, that networks answer unfamiliar moves badly, does not hold: moves under 1% gain no more than likelier ones, and training from unfamiliar positions gained nothing (below).
   Matches agree. `lta`, trained on the auction's corrections alone, scores +0.132 ± 0.016 from the opening alone among three `mnc`, but among `stc`, `finlong`, `cool2` and `cloneB` it is no better than `mnc` on average (+0.028, -0.081, +0.101 and -0.001, ± 0.035).
   `ltl`, trained on all of them, is weaker everywhere: two against two against `mnc` -0.060, -0.118, -0.105 and -0.071 from the opening, SR1 and quarters 1 and 2.
   **Whole games show the same.** `mnc` looks ahead from SR1 among three real `cool2`, but plays out with itself in every seat (`look4`, 48 games): its result is +0.331, against +0.176 for its plain play from the same positions, a gain of +0.155 ± 0.082.
