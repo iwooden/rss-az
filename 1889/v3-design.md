@@ -660,7 +660,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
   **Being tested:** whether the corrections carry over to new positions when the network is trained on them.
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
   that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
-  The network already sold at 8-10% of those decisions, so this was no vanished habit as withholding was (2.7): it sells at the wrong times, not too rarely.
+  The network already sold at 8-10% of those decisions, so this was no vanished habit as withholding was (2.7). **Inferred:** look-ahead wants the extra sales at particular moments, which a floor does not pick out.
 - **Every game among others is worse than half.** `mx`, 480 iterations with a lone seat among five kinds of opponent in every environment, lost to `mn` by 0.059 from the opening and 0.070 at SR1, and alone among `wf47` scored
   -0.193 and -0.046. Two things differ (the share, and four paying opponents of five), so the cause is open.
 
