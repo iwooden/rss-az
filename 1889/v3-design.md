@@ -656,6 +656,18 @@ The aim is one network that plays well whatever the others do: among payers, amo
 - **A fifth of the environments is a better share than half.** `mqc` is `mnc` with `opponent_share` 0.2 (one pair of runs, the same seed). Two against two it is level with `stc` (+0.020, -0.008, -0.009, +0.007 and -0.001) and ahead of `mnc`
   (+0.016, +0.020, +0.039, +0.014 and +0.015). Alone among the three tables of payers it gains over `stc`, on average, 0.05 from SR1, 0.10 in quarter 1 and 0.09 in quarter 2, where `mnc` gains 0.10, 0.15 and 0.12;
   among `wf47` it loses nothing (+0.230 from the opening, where `mnc` has +0.011). From the opening among payers it gains nothing over `stc` (-0.02), and `mnc` leads it there by up to 0.21.
+- **The ranking holds at 3 and 5 players, and a lone seat's style matters more the more others there are.** One seat of `stc` / `mqc` against the rest from the opening, quarter 1 and quarter 2 (± 0.02; human positions from the training file, of only 7 games at 5 players):
+
+  | Against | 3 players | 4 players | 5 players |
+  |---|---|---|---|
+  | `cloneB`, `stc` | +0.780, +0.756, +0.602 | +0.712, +0.624, +0.455 | +0.561, +0.521, +0.326 |
+  | `cloneB`, `mqc` | +0.768, +0.757, +0.624 | | +0.509, +0.535, +0.378 |
+  | `v2`, `stc` | +0.680, +0.627, +0.545 | +0.543, +0.346, +0.219 | +0.294, +0.291, -0.001 |
+  | `v2`, `mqc` | +0.605, +0.633, +0.605 | +0.559, +0.391, +0.321 | +0.296, +0.350, +0.046 |
+  | `wcl2`, `stc` | +0.300, +0.268, +0.207 | +0.142, +0.038, +0.056 | +0.021, -0.044, -0.089 |
+  | `wcl2`, `mqc` | +0.387, +0.244, +0.268 | +0.073, +0.138, +0.113 | +0.059, +0.003, -0.011 |
+
+  The near-zero scores at 5 players are not weak play as such: `v2` alone among `stc` gets -0.78, -0.74 and -0.67 there, and -0.81 to -0.71 at 4. With more seats the others set the economy. `mqc` averages 0.02 to 0.04 above `stc` against these three and `wf47`, at 3 players and at 5.
 - **A run's own earlier selves do not do the same.** From random weights (seed 43), the last 720 iterations with half the environments among three earlier networks of the same run (`ramc`) or in self-play (`rasc`): `ramc` loses two
   against two by 0.203 from the opening and 0.044 at SR1. Alone it gains 0.057 and 0.055 from SR1 at two of the three tables of payers, loses 0.018 at the third, and is worse among `wf47`. Those opponents were weaker than
   the learner and also its kin, and it is the weakness that counts: networks of the same ages out of a second run, equally strong (`rabc`), do no better. Mean gain over `rasc` at the three tables of payers, from SR1 / quarter 1:
