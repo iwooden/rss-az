@@ -743,7 +743,18 @@ The aim is one network that plays well whatever the others do: among payers, amo
   Matches agree. `lta`, trained on the auction's corrections alone, scores +0.132 ± 0.016 from the opening alone among three `mnc`, but among `stc`, `finlong`, `cool2` and `cloneB` it is no better than `mnc` on average (+0.028, -0.081, +0.101 and -0.001, ± 0.035).
   `ltl`, trained on all of them, is weaker everywhere: two against two against `mnc` -0.060, -0.118, -0.105 and -0.071 from the opening, SR1 and quarters 1 and 2.
   **Whole games show the same.** `mnc` looks ahead from SR1 among three real `cool2`, but plays out with itself in every seat (`look4`, 48 games): its result is +0.331, against +0.176 for its plain play from the same positions, a gain of +0.155 ± 0.082.
-  By its own play-outs it should have been 1.58. So look-ahead with the wrong idea of the others does no harm, and helps a little at most. Being tested: the same with `cool2` in its play-outs.
+  By its own play-outs it should have been 1.58. So look-ahead with the wrong idea of the others does no harm, and helps a little at most.
+- **Look-ahead that knows its opponents wins nearly every game.** `look4k` is `look4` with `cool2` instead of `mnc` in the other seats of its play-outs, from the same 48 positions:
+
+  | `mnc` among three `cool2`, from SR1 | Result | Gain over plain play | Gain its play-outs promised |
+  |---|---|---|---|
+  | Plain play | +0.176 ± 0.021 | | |
+  | Looks ahead, takes the others for itself (`look4`) | +0.331 ± 0.080 | +0.155 ± 0.082 | +1.58 |
+  | Looks ahead, knows the others (`look4k`) | +0.814 ± 0.013 | +0.638 ± 0.024 | +0.633 ± 0.064 |
+
+  47 of the 48 games end above +0.6, where 24 of `look4`'s do. The promise is kept, so nothing is lost but in the model of the opponents: knowing them is worth 0.48 ± 0.08 a game, several times what any change to the training recipe has given among payers.
+  The network's moves are the same three candidates in both runs, and most of the gain is in stock rounds (+0.36), so it already proposes winning moves and picks among them wrongly for the table it is at.
+  People are not one of our networks. Being tested: weights on several candidate networks, from the likelihood of each opponent's moves, with and without the true one among them (`wseat5.py`).
 - **Starting games from unfamiliar positions gains nothing.** `std` again with 20% of the games from auctions under way among random bidders (`oda`), or 30% from just after one random move (`odd`), in place of openings. Two against two against `std`:
   -0.028, -0.004 and +0.003 (`oda`), +0.022, -0.006 and +0.009 (`odd`) from the opening, SR1 and quarter 1 (± 0.01). Alone among payers both are behind `std` on average, by 0.12 and 0.10 from the opening and 0.03 to 0.06 from SR1 and quarter 1; among `cloneB`, whose play is the least familiar, they are level with it.
 - **A network trained only to beat `stc` does so in the auction, and nowhere else.** Every environment seats one learner among three frozen `stc`, for 480 iterations and 240 small steps. Alone among three `stc`:
