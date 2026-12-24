@@ -724,6 +724,20 @@ The aim is one network that plays well whatever the others do: among payers, amo
   By its own play-outs it should have been 1.58. So look-ahead with the wrong idea of the others does no harm, and helps a little at most. Being tested: the same with `cool2` in its play-outs.
 - **Starting games from unfamiliar positions gains nothing.** `std` again with 20% of the games from auctions under way among random bidders (`oda`), or 30% from just after one random move (`odd`), in place of openings. Two against two against `std`:
   -0.028, -0.004 and +0.003 (`oda`), +0.022, -0.006 and +0.009 (`odd`) from the opening, SR1 and quarter 1 (± 0.01). Alone among payers both are behind `std` on average, by 0.12 and 0.10 from the opening and 0.03 to 0.06 from SR1 and quarter 1; among `cloneB`, whose play is the least familiar, they are level with it.
+- **A network trained only to beat `stc` does so in the auction, and nowhere else.** Every environment seats one learner among three frozen `stc`, for 480 iterations and 240 small steps. Alone among three `stc`:
+
+  | Exploiter | Opening | SR1 | Quarter 1 | Quarter 2 |
+  |---|---|---|---|---|
+  | from `stc` (`exss`) | +0.408 | -0.012 | -0.008 | -0.009 |
+  | from `stc`, six times the entropy bonus (`exes`) | +0.494 | +0.005 | -0.006 | -0.021 |
+  | from `cool2`, which starts at -0.57 and -0.53 (`excs`) | +0.196 | -0.134 | -0.159 | -0.066 |
+  | `std`, no exploiter: self-play from `stc` | -0.045 | -0.027 | +0.029 | +0.018 |
+
+  Before the small steps `exs` stood at +0.282 and -0.130, so step noise alone costs 0.12 there. After the auction more entropy finds nothing either.
+- **Every network bids by a fixed price list, and that is what gets exploited.** At temperature 0.5, 240 auctions of `stc` against itself end at the same prices every time: TR 20, MF 30, ER 55, SMR 65, DR 70, SIR 85, UTF 150. `mqc`, `std` and `mnd` each have one list of their own.
+  `exes` takes DR at 75 in 71% of its auctions, never buys MF, SIR or UTF, and keeps more cash. The gain is against `stc` alone: from the opening it has -0.037 among `mqc`, -0.126 among `std`, -0.208 among `wcl2`, +0.047 among `cool2` and +0.186 among `wf47`.
+  So a score from the opening between two networks rests on one or a few auctions, which is why it swings between seeds and tables; and a player who learns a network's list can use it.
+- **The mean of a run's last four checkpoints does not replace the small steps.** `ras` averaged so loses to `ras` itself (-0.043 from the opening, -0.015 at SR1) and to `rasc`, its 240 small steps (-0.150, -0.070).
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
   that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
   The network already sold at 8-10% of those decisions, so this was no vanished habit as withholding was (2.7). **Inferred:** look-ahead wants the extra sales at particular moments, which a floor does not pick out.
