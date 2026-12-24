@@ -647,7 +647,9 @@ The aim is one network that plays well whatever the others do: among payers, amo
   Part of `mnc`'s gain is the small steps, which help self-play as well. What the opponents add to it over `stc` is 0.09 to 0.17 among payers from SR1 to quarter 2, and 0.02 to 0.08 among `cloneB`.
   **It has a price.** Two against two, `mnc` loses to `stc` (-0.018, -0.082, -0.038, -0.021 and -0.006 from the opening, SR1 and quarters 1 to 3), and alone among `wf47` it is 0.18 behind from the opening.
   The payers here are close relatives of the opponents practised against; `cloneB` is the only stranger.
-  Four earlier attempts gained nothing (2.13, and `mixw`): their opponents were weaker or of one style, the share 30% to 50%, the runs shorter; which of these mattered is unknown. It repeats from another start (`raxc`, below); the same pair with a second seed is running.
+  Four earlier attempts gained nothing (2.13, and `mixw`): their opponents were weaker or of one style, the share 30% to 50%, the runs shorter; which of these mattered is unknown. It repeats. `mn2` against `st2`, the same pair with a second seed,
+  gains 0.08 to 0.15 among payers from SR1, 0.09 to 0.12 in quarter 1 and 0.03 among `cloneB`, and gives up 0.027, 0.018 and 0.044 two against two; `raxc` (below) repeats it from another start.
+  Over the three comparisons the gain among payers averages 0.15 from SR1 and 0.14 in quarter 1. Two seeds of one recipe differ by up to 0.27 at a single table from the opening, so one run's score at one table says little.
 - **A run's own earlier selves do not do the same.** From random weights (seed 43), the last 720 iterations with half the environments among three earlier networks of the same run (`ramc`) or in self-play (`rasc`): `ramc` loses two
   against two by 0.203 from the opening and 0.044 at SR1. Alone it gains 0.057 and 0.055 from SR1 at two of the three tables of payers, loses 0.018 at the third, and is worse among `wf47`. Those opponents were weaker than
   the learner and also its kin. **Pending:** which of the two matters, from opponents of the same ages out of a second run.
