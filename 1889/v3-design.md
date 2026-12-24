@@ -601,7 +601,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   -0.047 in quarter 1; the same with the choices compared (`hdclr`) -0.112, -0.133 and -0.099, still in the ¥65 phase (2.2).
 - **The number of attention heads does not matter.** Each design first copied `s1`, then took `finc`'s 480 iterations, and met `finc` two against two: 3 heads of 64 -0.029 from the opening and -0.002 from SR1,
   6 of 32 -0.022 and +0.004. A readout for each kind of decision (`c_hd`, 7.8M parameters) gained +0.098, +0.108 and, in quarter 1, +0.114, but as it took to late trains near its end, and with the choices
-  compared as well (`c_hdc`) there was no gain (-0.047, -0.004, +0.004). **Pending:** the first again from `wflc`, which buys late trains already.
+  compared as well (`c_hdc`) there was no gain (-0.047, -0.004, +0.004). It was luck: from a copy of `wflc`, which buys late trains already, the same readout ended behind `st1` (2.14), -0.002, -0.089 and -0.084.
 - **λ 0.95 may bid better than 0.98; varied starts still show little.** From `wflc`, 480 iterations each: λ 0.95 +0.191 from the opening and within 0.013 after it (an earlier pair: +0.042, and within 0.026);
   varied starts against none +0.014 from the opening, +0.011 from SR1 and at most +0.015 after.
 - **A pull towards a slow average of itself did not help either** (`nsf`, 90 minutes, against `mixc`: -0.031, -0.026, -0.028, -0.013 and -0.007).
@@ -645,7 +645,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   Two against two, `mn` gives up about 0.05 to `st1` from SR1 on; `mnc` is level with `wflc` or a little ahead (+0.038, +0.004, +0.020, +0.017, +0.005 from the opening, SR1 and quarters 1 to 3).
   Four earlier attempts gained nothing (2.13, and `mixw`): their opponents were weaker or of one style, the share 30% to 50%, the runs shorter; which of these mattered is unknown. One pair so far. **Pending:** the same from random weights with only the run's own
-  earlier networks as opponents, against self-play; and five kinds of opponent in every game.
+  earlier networks as opponents, against self-play.
 - **A record of dividends adds nothing.** `mr` is `mn` with the counts of dividends withheld and paid by each company and player as inputs (`dividend_record`): two against two +0.016, +0.011 and +0.007, and alone no better on average
   after the auction. That fits the swaps above. A simple record of stock-round habits is untested.
 - **Look-ahead finds about 0.7 a game.** One seat plays out the network's first three moves (about 100 play-outs a decision) and takes another when it is better by 1.5 standard errors. From SR1, everything to the end of the game:
@@ -657,14 +657,19 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   So it need not know how the others play. It changes 12 moves a game: +0.40 of the gain is in the stock rounds, 0.09 in dividends and 0.08 in train purchases (track and tiles were not looked at: the audits found nothing there).
   A third of the changes are to moves the network gives a chance below 1 in 10,000, so PPO never tries them. The most common is to sell shares instead of passing (81 changes in 37 of 48 games, 0.085 each).
-  **Under test:** a floor on selling, and playing one of the next likeliest moves now and then. **Next:** whether the corrections carry over to new positions when the network is trained on them.
+  **Being tested:** whether the corrections carry over to new positions when the network is trained on them.
+- **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
+  that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
+  The network already sold at 8-10% of those decisions, so this was no vanished habit as withholding was (2.7): it sells at the wrong times, not too rarely.
+- **Every game among others is worse than half.** `mx`, 480 iterations with a lone seat among five kinds of opponent in every environment, lost to `mn` by 0.059 from the opening and 0.070 at SR1, and alone among `wf47` scored
+  -0.193 and -0.046. Two things differ (the share, and four paying opponents of five), so the cause is open.
 
 ## 3. What to build
 
 | # | Decision | Rests on | Confidence |
 |---|---|---|---|
 | D1 | Train by PPO self-play instead of search and a replay buffer | 2.1, 2.2 | high |
-| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours. 3, 4 and 6 attention heads play alike; a readout for each kind of decision is being repeated |
+| D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours. 3, 4 and 6 attention heads play alike, and a readout for each kind of decision gained nothing when repeated |
 | D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high from a trained start (two seeds, two machines, and a lead that grew to 1,440 iterations); from random weights use GAE targets first |
 | D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | low to medium: a small gain on human positions, no cost from the opening, but from one pair of 20-minute runs on GAE targets, and judged on positions the varied run had started games from |
 | D5 | Once play has settled and the withholding stage is done: in half the environments one learning seat among three of another strong network, payers and withholders; before that, plain self-play | 2.14 | medium: clear at three tables of payers, two of them never met, against a control of the same length; but one pair of runs, after four attempts that gained nothing (2.8, 2.13, `mixw`) |
