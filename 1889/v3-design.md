@@ -799,7 +799,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
   **It repeats from another network and other people.** `humB` started from `rlc` and leaned towards the clone of the other half of the games. On the games it never saw it picks the human's move in 69.6% (`mnc` and `rlc` 60.2%), loses to `mnc` by 0.149, 0.150 and 0.120, and is level with `hum` after the auction (+0.027, -0.012, +0.001).
   **But the two are twins, not two samples of people.** On `humB`'s own moves `hum` has the same first choice 88% of the time, at 0.36 nats a move, and gives 1.4% of them under 1%; for people's moves those are 69.5%, 1.54 and 15%, and for `humB`'s
   own parent `rlc` 78%, 1.21 and 12%. Both also float companies by a script, as all our networks do: one order of the first four in 77% and 71% of 48 games, where `cloneB` has 40 different ones in 48 and people 31 in 33.
-  So a gain at a table of `humB` from knowing `hum` (look-ahead with `hum` in its play-outs, or practice against it, `mh`, running) says nothing yet about people.
+  So a gain at a table of `humB` from knowing `hum` (look-ahead with `hum` in its play-outs, or practice against it) says nothing yet about people.
   Look-ahead there: `mnc` alone among three `humB`, 32 games from SR1, gets +0.511 ± 0.059 with `hum` in its play-outs and +0.357 ± 0.095 with itself there (paired difference 0.154 ± 0.097), against about +0.08 without look-ahead.
 - **On 512 fresh games, practice among other networks is a trade, and more self-play a gain everywhere.** The games were played by the two clones of human play, `hum` and `humB`, a random one in each seat, all moves at temperature 1; no network has trained on them.
   One seat of each network at five tables, 512 positions from SR1 and as many from quarter 1. Differences on the same positions, with errors over positions (± 0.015 to 0.02 a table, ± 0.008 the mean); from SR1 / from quarter 1:
@@ -847,6 +847,18 @@ The aim is one network that plays well whatever the others do: among payers, amo
   Length pays here as elsewhere: `scc` - `scm` +0.073 ± 0.012 / +0.040 ± 0.011 on the mean of the two, for 2,160 iterations; `scc` - `rlc` +0.21 / +0.19 for 4,320 and the opponents. So does the trade: half the environments among others (`mnd` - `std`) gains 0.16 / 0.12 among
   the payers and loses 0.06 / 0.09 among the withholders. `scc`, with one payer and one withholder as opponents, gains among both.
 - **The recipe from random weights works a third time.** `zac` (seed 91, 4,320 iterations) is level with `wflc`: -0.020, 0.000, +0.018, +0.001 and +0.008.
+- **Pulled four times as hard towards human play, a network plays nearly as people do and is far stronger than the clone.** `zhum` is `zac` after an hour of self-play (241 iterations) with KL weight 0.2 to the clone of half A. On the other half of the games, which it never saw:
+
+  | Network | Picks the human's move | In stock rounds | Nats a human move | Gives the human's move under 1% | Different first four floats in 48 games |
+  |---|---|---|---|---|---|
+  | The clone | 75.2% | 73.8% | 0.67 | 0.7% | 42 |
+  | `zhum` (KL 0.2) | 73.8% | 71.1% | 0.82 | 3.6% | 15 |
+  | `hum` (KL 0.05) | 69.5% | 64.5% | 1.54 | 15% | 5 |
+  | `mnc` (none) | 60.2% | 49.0% | 2.89 | 31% | 2 |
+
+  Three of them hold a strong network to +0.23 to +0.36 (three clones: +0.66 to +0.72, three `hum`: -0.06 to +0.17). It still floats TR last but one, where people float it third on average. It is the best stand-in for people so far, and replaces `hum` in the tests below.
+  From SR1 / quarter 1 of the fresh games: `scc` +0.36 / +0.34, `mnd` +0.35 / +0.32, `ssl` and `mqc` +0.32 / +0.30, `std` +0.30 / +0.26, `stc` +0.27 / +0.26, `rlc` +0.23 / +0.23 (± 0.011).
+  Here practice among others helps (`mnd` - `std` +0.05 / +0.06, `mqc` - `stc` +0.04 / +0.04, ± 0.015). At a table of one each of `zac`, `zapc` and `zhum` the order is the same but the gaps small: `scc` +0.38 / +0.30, `std` +0.35 / +0.32, `stc` +0.31 / +0.28.
 - **Among three of `hum` the auction decides, and practice at mixed tables gives nothing after it.** One seat against three `hum`, which none of them has met (± 0.02):
 
   | | Opening | SR1 | Quarter 1 | Quarter 2 | The auction (opening - SR1) |
