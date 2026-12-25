@@ -501,7 +501,7 @@ time training on all of them alike.
   | `h1`, the end (355) | 62.5% | 2.23 | 0.195 |
 
 - So it is a way to a network that expects human moves more, at a cost of about 0.05 from the opening and nothing measurable later. It does not improve
-  the value head. One run; a penalty that does not fade is untested.
+  the value head. One run. A penalty that does not fade: `hum` (2.14).
 
 ### 2.13 The critic's targets, size, inputs and lone seats (December 22 and 23)
 
@@ -718,6 +718,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
   against two by 0.203 from the opening and 0.044 at SR1. Alone it gains 0.057 and 0.055 from SR1 at two of the three tables of payers, loses 0.018 at the third, and is worse among `wf47`. Those opponents were weaker than
   the learner and also its kin, and it is the weakness that counts: networks of the same ages out of a second run, equally strong (`rabc`), do no better. Mean gain over `rasc` at the three tables of payers, from SR1 / quarter 1:
   own earlier selves +0.03 / +0.05, a second run's +0.06 / +0.07, the strong networks of the next point +0.19 / +0.17.
+- **Nor do copies of the learner with random leanings.** In `lean` (`wflc`, one hour) half the games seat the learner among copies of its current self, half of those pushed towards or away from one to three kinds of move. Against the same hour of plain self-play:
+  -0.131, -0.015 and -0.050 two against two from the opening, SR1 and quarter 1; alone among payers no gain beyond noise, and behind among `wf47`. The leaning copies scored about as well as the learner, so the tables may have differed too little.
 - **Strong networks trained apart do it from random weights too.** `raxc` is `ramc` with `cool2`, `wfl2` and `s1` as the opponents. Against `rasc`, alone among the three tables of payers: +0.15 to +0.23 from SR1 and +0.15 to +0.18 in
   quarter 1, as `mn` gained over `st1`. The price is the same as well: the opening (-0.105 two against two, -0.198 alone among `wf47`); from SR1 on two against two it gives up 0.01 to 0.03. Among `cloneB` it gains nothing.
   `cool2` is one of these opponents and the other payers are its relatives, so it is open whether strength is enough or the opponents must resemble the table.
@@ -777,6 +779,19 @@ The aim is one network that plays well whatever the others do: among payers, amo
   47 of the 48 games end above +0.6, where 24 of `look4`'s do. The promise is kept, so nothing is lost but in the model of the opponents: knowing them is worth 0.48 ± 0.08 a game, several times what any change to the training recipe has given among payers.
   The network's moves are the same three candidates in both runs, and most of the gain is in stock rounds (+0.36), so it already proposes winning moves and picks among them wrongly for the table it is at.
   People are not one of our networks. Being tested: weights on several candidate networks, from the likelihood of each opponent's moves, with and without the true one among them (`wseat5.py`).
+- **A strong network can play much more like people.** `hum` is `mnc` after an hour of self-play (235 iterations) with a penalty for leaving the clone of human play (2.12) that never fades (KL weight 0.05). On the 44 games neither it nor the clone saw,
+  track and tiles left out:
+
+  | Network | Picks the human's move | In stock rounds | Nats a human move | Gives the human's move under 1% |
+  |---|---|---|---|---|
+  | The clone | 75.2% | 73.8% | 0.67 | 0.7% |
+  | `hum` | 69.5% | 64.5% | 1.54 | 15% |
+  | `mnc` | 60.2% | 49.0% | 2.89 | 31% |
+  | `std`, `mqc`, `wflc`, `payc`, `rlc`, `cool2` | 59 to 61% | 48 to 51% | 2.80 to 3.01 | 30 to 32% |
+
+  The price is about 0.14: two against two `mnc` beats it by 0.144, 0.148, 0.132, 0.092 and 0.034 from the opening, SR1 and quarters 1 to 3. It is still stronger than `cool2` (+0.111, +0.102, +0.060, +0.032, +0.035).
+  So it is a strong opponent of an unfamiliar kind: `mnc` alone among three of it loses 0.202 from the opening and wins 0.086, 0.130, 0.112 and 0.074 after the auction.
+  Being tested: whether it can stand for people in look-ahead's play-outs, against a second such network made from another line (`rlc`) and other people's games (`humB`).
 - **Starting games from unfamiliar positions gains nothing.** `std` again with 20% of the games from auctions under way among random bidders (`oda`), or 30% from just after one random move (`odd`), in place of openings. Two against two against `std`:
   -0.028, -0.004 and +0.003 (`oda`), +0.022, -0.006 and +0.009 (`odd`) from the opening, SR1 and quarter 1 (± 0.01). Alone among payers both are behind `std` on average, by 0.12 and 0.10 from the opening and 0.03 to 0.06 from SR1 and quarter 1; among `cloneB`, whose play is the least familiar, they are level with it.
 - **A network trained only to beat `stc` does so in the auction, and nowhere else.** Every environment seats one learner among three frozen `stc`, for 480 iterations and 240 small steps. Alone among three `stc`:
