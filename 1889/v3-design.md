@@ -869,6 +869,9 @@ The aim is one network that plays well whatever the others do: among payers, amo
   Only the two networks that always open with UR see a large gain in it. In 87 human games the player who floated UR first of all finished badly: -0.56 ± 0.15 in 18 games, on a scale from +1 (first) to -1 (last), where all first floats average -0.13 and TR first (24 games) +0.01.
   Among each table's first floats, SR did best (+0.30 ± 0.11, 39) and UR worst (-0.22 ± 0.10, 66). This is an association in few games. All four networks put TR first last or nearly so, which people do in 29% of games at no loss.
 - **The mean of a run's last four checkpoints does not replace the small steps.** `ras` averaged so loses to `ras` itself (-0.043 from the opening, -0.015 at SR1) and to `rasc`, its 240 small steps (-0.150, -0.070).
+- **From a finished network, small steps all the way are at least as good as big steps with small ones at the end.** Both go on from `mqc` at its tables for 960 iterations: `ssl` at 5e-5 throughout, `ssbc` at 2e-4 for 720 and then 5e-5 for 240. Two against two
+  `ssl` beats `ssbc` by 0.063, 0.022, 0.032, 0.014 and 0.011 from the opening, SR1 and quarters 1 to 3 (± 0.01). Against `mqc` it gains 0.063, 0.053 and 0.052 from SR1 and quarters 1 and 2, `ssbc` 0.039, 0.033 and 0.012. Alone at the usual tables neither leads.
+  So a long run can take small steps once play has settled, and then every checkpoint can be measured as it is. One pair, and only 960 iterations: over many thousands big steps might still travel further.
 - **Pushing play towards such moves blindly does harm.** Two runs of an hour from `wflc`, against the same hour of plain self-play, two against two (± 0.013): `sf2`, which keeps selling at 5% or more of every stock decision
   that allows it, -0.108 from the opening, -0.092 at SR1 and -0.095 in quarter 1; `try3`, which plays one of the next three moves at 3% of the decisions that matter and trains its logit directly, -0.191, -0.085 and -0.059.
   The network already sold at 8-10% of those decisions, so this was no vanished habit as withholding was (2.7). **Inferred:** look-ahead wants the extra sales at particular moments, which a floor does not pick out.
@@ -915,7 +918,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 - Settled by experiment: the learning rate of the body of the run, where its opponents come from (frozen ones will be the weaker side within a day), and how they are seated.
 - In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, milestones kept, and a chosen share of 4-player games.
 
-**While it runs:** a day first, the week only if the day still gains. Every 2,000 iterations or so (4 hours) branch off 240 small-step iterations and measure the branch, not the trunk.
+**While it runs:** a day first, the week only if the day still gains. Measure every 2,000 iterations or so (4 hours): the run itself if it takes small steps throughout (2.14), else a branch of 240 small-step iterations.
 
 - **Stop** if three branches in a row gain nothing at the tables of the other line, or gain only against the previous branch: that is learning its own habits.
 - **Warnings:** fewer kinds of auction, float order or price; fewer games that reach the 6s; less agreement with human moves in stock rounds.
