@@ -887,6 +887,17 @@ The aim is one network that plays well whatever the others do: among payers, amo
   Payers' tables: `cool2`, `payc`, `zapc`; withholders': `rlc`, `zac`. The gain reaches payers never met (`zapc` for all of them, `cool2` too), and costs nothing among withholders, where half the environments cost 0.06 to 0.09 (`mnd`). Two against two all five are level with `std` after the auction.
   That a weak payer would teach what `scc` did not was predicted before `wp` ran. `os1`, an earlier network of another run (`raoc`), is so weak that the learner wins by 0.3 at those tables, so what teaches is the style and not the difficulty; a strong payer teaches somewhat more. Three `scc` were the hardest opponents, and taught nothing.
   A run can make a payer of its own: a network from before the withholding floor, given 240 small steps. One seed each, so the size of the gains is uncertain, but all three runs that met a payer gain at all three tables of payers and at both stages.
+- **Recognizing the table is not what limits adapting: the board already tells.** `orc` and `ouc` are `stc` after 480 iterations at 2e-4 and 240 small ones, with half the environments among three `payc`, `rlc` or `zhum`. `orc` is told which of them it faces, through an embedding of the label on every token; `ouc` is not.
+  One seat alone on the fresh games, from SR1 / quarter 1 (± 0.013):
+
+  | | `payc` | `zapc` | `rlc` | `zac` | `zhum` |
+  |---|---|---|---|---|---|
+  | `orc`, told | +0.08 / +0.10 | +0.11 / +0.09 | -0.01 / -0.01 | -0.05 / +0.01 | +0.33 / +0.31 |
+  | `orc`, the label withheld | -0.06 / -0.01 | -0.02 / -0.04 | -0.02 / -0.03 | -0.03 / +0.02 | +0.31 / +0.29 |
+  | `ouc`, never told | +0.10 / +0.06 | +0.11 / +0.09 | -0.03 / -0.01 | -0.02 / 0.00 | +0.32 / +0.32 |
+
+  `orc` did learn to use the label: without it, it loses 0.13 among payers. But `ouc` found the same gain from the board alone. So no memory of the others' play and no model of them is needed as an input, at least to tell these kinds apart; one pair of runs.
+  Both gain 0.13 to 0.17 on `stc` among payers and give nothing up among withholders, where half the environments among mostly payers (`mnd`) did.
 - **Our stand-ins for people withhold too little.** People withhold at 12.2% of the dividends of the 87 games: 17 to 20% in phases 4 to 6, 1% in phase 2 and 4% at the end. At the same decisions of games it never saw the clone gives withholding 13.0%, but `zhum` 6.1%, `hum` 5.5% and `shumB` 4.7%; `std` gives 8.0%, `rlc` 9.5% and `payc` 0.
   Matches make it worse: they are played at temperature 0.5, which turns a chance of 20% into 6%, so there even the clones nearly always pay. **So every human-like table above is closer to a table of payers than people are,** and what practice against payers is worth among people is open. Being made: a stand-in pulled ten times as hard at dividends, and tables where the stand-ins play their own odds.
   There will be no more human games to learn from: the maintainers of 18xx.games will not export any, and their rules forbid scraping. The 87 on disk are what there is.
