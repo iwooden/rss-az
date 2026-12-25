@@ -880,6 +880,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
   Being tested: `pl`, `std` again with 30% of the environments among copies that bid by random price lists, spread as people's prices are.
 - **Starting games from unfamiliar positions gains nothing.** `std` again with 20% of the games from auctions under way among random bidders (`oda`), or 30% from just after one random move (`odd`), in place of openings. Two against two against `std`:
   -0.028, -0.004 and +0.003 (`oda`), +0.022, -0.006 and +0.009 (`odd`) from the opening, SR1 and quarter 1 (± 0.01). Alone among payers both are behind `std` on average, by 0.12 and 0.10 from the opening and 0.03 to 0.06 from SR1 and quarter 1; among `cloneB`, whose play is the least familiar, they are level with it.
+  Nor from first stock rounds floated in the order of a human game (`vf`, 30% of the games). Two against two it gains 0.050 ± 0.009 on `std` from 200 such rounds it had not seen, and is level with it from the usual positions.
+  But alone at nine tables from the 512 fresh games, whose floats vary as much, it is 0.021 ± 0.006 behind from SR1 and 0.012 ± 0.005 from quarter 1, most among three `zhum` (-0.042).
 - **A network trained only to beat `stc` does so in the auction, and nowhere else.** Every environment seats one learner among three frozen `stc`, for 480 iterations and 240 small steps. Alone among three `stc`:
 
   | Exploiter | Opening | SR1 | Quarter 1 | Quarter 2 |
