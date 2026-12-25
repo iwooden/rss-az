@@ -963,7 +963,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
 - **Met (2.14):** doubling a run (`rlc`'s 4,320 iterations to 8,640) gains 0.04 or more for a lone seat at tables of networks from another line, from positions no run has started games from. The last quarter alone gained that.
 - Settled by experiment: the learning rate of the body of the run, where its opponents come from (frozen ones will be the weaker side within a day), and how they are seated.
-- In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, milestones kept, and a chosen share of 4-player games.
+- In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
 
 **While it runs:** a day first, the week only if the day still gains. Measure every 2,000 iterations or so (4 hours): the run itself if it takes small steps throughout (2.14), else a branch of 240 small-step iterations.
 
@@ -985,7 +985,8 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 - **The errors printed for matches from human positions are too small.** They count games, but the games start from 17 positions, and a lone seat's result differs between positions by 0.13 to 0.19 (standard deviation; 0.2 for the difference
   between two networks, whose good and bad positions are unrelated). At 512 games from SR1 the real error is about twice the printed one, 0.045 for one network and 0.07 for the difference of two, and more games hardly shrink it. So a difference
   under about 0.14 at one table from SR1 is not established. What holds is what repeats over several tables, stages and pairs of runs. 2.14 has the main comparisons again on 512 fresh games, where the errors are honest.
-- **Only 32% of the training games have 4 players,** the only count most tests use: 38% have 3 and 30% have 5.
+- **Only 32% of the training games have 4 players,** the only count most tests use: 38% have 3 and 30% have 5. The mix seems to matter little: `mq5` (`mq` with 60% of the games from the opening at 5 players and 20% at 4) is level with `mq` after the auction at 3, 4 and 5 players,
+  two against two (within 0.017, ± 0.01 to 0.015), and is ahead by 0.098 and 0.148 only from the opening at 4 and 3, where one auction decides. Alone at 5 players it gains 0.02 on average after the auction, which is not established either.
 - **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
 - **Buying, bidding or passing in the company auction may be the weakest part of the network's play, but the size varies between checkpoints.** The move audit plays decisions of a network's own games
   out 64 times an option. The best option beats the first choice by 0.219 ± 0.053 for `finlong` at 1,440 iterations, by 0.069 ± 0.021 for `flc` (the same after an hour more of self-play) and
