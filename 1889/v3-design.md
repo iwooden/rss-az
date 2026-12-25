@@ -878,6 +878,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | `std`, no exploiter: self-play from `stc` | -0.045 | -0.027 | +0.029 | +0.018 |
 
   Before the small steps `exs` stood at +0.282 and -0.130, so step noise alone costs 0.12 there. After the auction more entropy finds nothing either.
+  The same against `mqc`, which practiced among other networks (`exqs`, from `mqc`, alone among three): +0.246 from the opening, -0.022, -0.031 and -0.009 from SR1 and quarters 1 and 2. So its auction can be exploited too, by less than `stc`'s, and nothing else can.
 - **After the auction `stc` can be beaten from positions practiced thousands of times, and only from those, and only `stc`.** `fxs` is `exss` with every game from the 17 positions the SR1 matches use. ± 0.017:
 
   | Alone, from SR1 | 17 practiced positions, among `stc` | 16 other positions, among `stc` | 17 practiced positions, mean over seven other networks |
