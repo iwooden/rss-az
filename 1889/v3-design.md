@@ -1031,7 +1031,16 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
 - **Met (2.14):** doubling a run (`rlc`'s 4,320 iterations to 8,640) gains 0.04 or more for a lone seat at tables of networks from another line, from positions no run has started games from. The last quarter alone gained that.
 - Where its opponents come from: **settled** (2.14), three copies of one payer at a table. A weak one teaches too, so frozen payers may keep working after they fall behind, and the run can make its own. Being repeated with a second seed.
-- The learning rate of the body of the run: small steps throughout did at least as well in one pair (2.14); the pilot (`go1`, from `scc`) and its control in self-play (`gs`) are running.
+- The learning rate of the body of the run: small steps throughout did at least as well in one pair (2.14), and the pilot below took nothing else.
+- **A pilot gained all the way.** `go1` goes on from `scc` for 4,320 iterations at 5e-5 with a fifth of the environments among three `payc` or three `ssl` (5.5 hours on vast.ai). Two against two, from the opening, SR1 and quarters 1 to 3 (± 0.01, less in the later quarters):
+
+  | | Opening | SR1 | Q1 | Q2 | Q3 |
+  |---|---|---|---|---|---|
+  | Halfway against `scc` | +0.170 | +0.083 | +0.067 | +0.033 | +0.017 |
+  | The end against `scc` | +0.094 | +0.113 | +0.093 | +0.062 | +0.018 |
+  | The end against halfway | +0.111 | +0.039 | +0.030 | +0.026 | +0.008 |
+
+  The second half gained less than the first. Running: a lone seat at the nine tables of the fresh games, and the same 2,160 iterations in plain self-play (`gs`), which tells what the opponents add.
 - In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
 
 **While it runs:** a day first, the week only if the day still gains. Measure every 2,000 iterations or so (4 hours): the run itself if it takes small steps throughout (2.14), else a branch of 240 small-step iterations.
