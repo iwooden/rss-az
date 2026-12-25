@@ -830,7 +830,22 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | `scc` v `mqc` | +0.111 | +0.083 | +0.101 | +0.048 | +0.037 |
 
   Alone on the 512 fresh games it is the best at each of the five tables, from SR1 / quarter 1: `cool2` +0.20 / +0.20, `payc` +0.13 / +0.14, `hum` +0.17 / +0.18, `rlc` +0.11 / +0.11, `payc` + `rlc` + `hum` +0.36 / +0.28; on average 0.07 / 0.06 above `ssl` and 0.11 / 0.09 above `std` (± 0.008).
-  `cool2` was a practice opponent and `rlc` is a near relative. Being tested: tables of a line of its own (`zac`, its payer `zapc`), trained from random weights with another seed and never met in training.
+  `cool2` was a practice opponent and `rlc` is a near relative.
+- **It holds among strangers.** `zac` and its payer `zapc` are a line of their own, from random weights with another seed, never an opponent or a parent of anything. Alone among three of each, from SR1 / quarter 1 on the 512 fresh games (± 0.013):
+
+  | | Three `zac` | Three `zapc` | Mean |
+  |---|---|---|---|
+  | `scc` | +0.06 / +0.10 | +0.17 / +0.13 | +0.12 / +0.11 |
+  | `ssl` | +0.06 / +0.05 | +0.06 / +0.04 | +0.06 / +0.04 |
+  | `mnd` | -0.04 / -0.03 | +0.14 / +0.09 | +0.05 / +0.03 |
+  | `scm` | +0.02 / +0.09 | +0.07 / +0.06 | +0.04 / +0.07 |
+  | `std` | +0.02 / +0.06 | -0.02 / -0.03 | 0.00 / +0.01 |
+  | `mqc` | -0.07 / -0.01 | +0.04 / 0.00 | -0.02 / 0.00 |
+  | `stc` | -0.05 / 0.00 | -0.02 / -0.05 | -0.03 / -0.03 |
+  | `rlc` | -0.03 / 0.00 | -0.16 / -0.16 | -0.09 / -0.08 |
+
+  Length pays here as elsewhere: `scc` - `scm` +0.073 ± 0.012 / +0.040 ± 0.011 on the mean of the two, for 2,160 iterations; `scc` - `rlc` +0.21 / +0.19 for 4,320 and the opponents. So does the trade: half the environments among others (`mnd` - `std`) gains 0.16 / 0.12 among
+  the payers and loses 0.06 / 0.09 among the withholders. `scc`, with one payer and one withholder as opponents, gains among both.
 - **The recipe from random weights works a third time.** `zac` (seed 91, 4,320 iterations) is level with `wflc`: -0.020, 0.000, +0.018, +0.001 and +0.008.
 - **Among three of `hum` the auction decides, and practice at mixed tables gives nothing after it.** One seat against three `hum`, which none of them has met (± 0.02):
 
@@ -946,7 +961,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
 **Before it starts**
 
-- Doubling a run (`rlc`'s 4,320 iterations to 8,640) gains 0.04 or more for a lone seat at tables of networks from another line, from positions no run has started games from.
+- **Met (2.14):** doubling a run (`rlc`'s 4,320 iterations to 8,640) gains 0.04 or more for a lone seat at tables of networks from another line, from positions no run has started games from. The last quarter alone gained that.
 - Settled by experiment: the learning rate of the body of the run, where its opponents come from (frozen ones will be the weaker side within a day), and how they are seated.
 - In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, milestones kept, and a chosen share of 4-player games.
 
