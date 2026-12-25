@@ -597,6 +597,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   exposure to them.
 - **Extra practice of the auction gains next to nothing.** An eighth of the environments playing only auctions (`drill`, 60 minutes from `finlong` at 2,880) against the same hour of plain play: +0.023 from the
   opening, +0.016 from SR1, +0.012 and +0.016 in quarters 1 and 2 (± 0.01), and level for a lone seat from the opening.
+  Nor does it help against strangers: with a second seed, alone from the opening at nine tables of unfamiliar networks, the practice is worth -0.027 ± 0.063.
 - **Nor did a larger entropy bonus in the auction** (`aent`, six times as large, against `flc`: within 0.012 everywhere). The auction's entropy rose, then fell back.
 - **Two other readouts did not win from random weights,** but the test was poor. Against `fslr`, 300 iterations: a readout for each kind of decision (`hdlr`) -0.074 from the opening, -0.039 from SR1,
   -0.047 in quarter 1; the same with the choices compared (`hdclr`) -0.112, -0.133 and -0.099, still in the ¥65 phase (2.2).
