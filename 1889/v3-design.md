@@ -13,7 +13,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 2. **Use a network about a third of v2's size:** d_model 192, 8 layers, 4.4M parameters (2.3, 2.13).
 3. **Train the critic on fresh games, and on their final results rather than GAE targets** (2.4, 2.13). It is the largest gain from one change so far, measured from trained
    networks. From random weights it hurts, so switch once play has settled (`value_targets`, `final_from`).
-   Start half the games from varied positions, which helps a little on human-like ones (2.8).
+   Half the games start from varied positions; one early pair gained a little from it on human-like ones (2.8), a later one nothing (2.13).
 4. **Take four cheap input groups; leave the hex rows out** (2.5).
 5. **Shorten the game's decision list** by 15-20% with changes shown to lose nothing, or almost nothing (2.6).
 6. **Judge runs by cross-play between checkpoints,** not by a score against v2, which saturates (2.2).
@@ -288,7 +288,7 @@ The question is whether that is a trap that better training escapes, or what goo
   withholds, level with it (0.742).
 - **It is one case of a general fault: near-certain, and sometimes wrong.** Of 530 audited decisions of `finlong` with a first choice above 99.9%, the second choice was better by two standard
   errors in 11% (2% by chance). On average the sure choice is right (the second costs about 0.1).
-- **Humans are still far off:** 92% of their games reach the 6s, and no run withholds.
+- **Humans were far off then:** 92% of their games reach the 6s, and no run without the floor withholds.
 
 - **A start from human play goes the same way.** `h1` began at a clone of the human games (2.12), which withholds 13% of its dividends, as humans do.
   Within 15 iterations that was 1.6%, soon none, and its games ended at 2.6 5s, 0.06 6s and 0.01 Ds with ¥71 pars.
@@ -717,7 +717,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
   The near-zero scores at 5 players are not weak play as such: `v2` alone among `stc` gets -0.78, -0.74 and -0.67 there, and -0.81 to -0.71 at 4. With more seats the others set the economy. `mqc` averages 0.02 to 0.04 above `stc` against these three and `wf47`, at 3 players and at 5.
 - **A run's own earlier selves do not do the same.** From random weights (seed 43), the last 720 iterations with half the environments among three earlier networks of the same run (`ramc`) or in self-play (`rasc`): `ramc` loses two
   against two by 0.203 from the opening and 0.044 at SR1. Alone it gains 0.057 and 0.055 from SR1 at two of the three tables of payers, loses 0.018 at the third, and is worse among `wf47`. Those opponents were weaker than
-  the learner and also its kin, and it is the weakness that counts: networks of the same ages out of a second run, equally strong (`rabc`), do no better. Mean gain over `rasc` at the three tables of payers, from SR1 / quarter 1:
+  the learner and also its kin. Kinship is not the reason: networks of the same ages out of a second run, equally strong (`rabc`), do no better. But they were also taken in the middle of training, without small steps at the end,
+  and the tables of payers are relatives of the next point's opponents, so a run's own *finished* earlier selves are still untested. Mean gain over `rasc` at the three tables of payers, from SR1 / quarter 1:
   own earlier selves +0.03 / +0.05, a second run's +0.06 / +0.07, the strong networks of the next point +0.19 / +0.17.
 - **Nor do copies of the learner with random leanings.** In `lean` (`wflc`, one hour) half the games seat the learner among copies of its current self, half of those pushed towards or away from one to three kinds of move. Against the same hour of plain self-play:
   -0.131, -0.015 and -0.050 two against two from the opening, SR1 and quarter 1; alone among payers no gain beyond noise, and behind among `wf47`. The leaning copies scored about as well as the learner, so the tables may have differed too little.
@@ -792,10 +793,12 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | `mnc` | 60.2% | 49.0% | 2.89 | 31% |
   | `std`, `mqc`, `wflc`, `payc`, `rlc`, `cool2` | 59 to 61% | 48 to 51% | 2.80 to 3.01 | 30 to 32% |
 
-  The price is about 0.14: two against two `mnc` beats it by 0.144, 0.148, 0.132, 0.092 and 0.034 from the opening, SR1 and quarters 1 to 3. It is still stronger than `cool2` (+0.111, +0.102, +0.060, +0.032, +0.035).
+  The price is about 0.14, some of it for ending on large steps (`mnc` after 480 more of those, with no penalty, lost 0.084, 0.030 and 0.032 to `mnc`): two against two `mnc` beats it by 0.144, 0.148, 0.132, 0.092 and 0.034 from the opening, SR1 and quarters 1 to 3. It is still stronger than `cool2` (+0.111, +0.102, +0.060, +0.032, +0.035).
   So it is a strong opponent of an unfamiliar kind: `mnc` alone among three of it loses 0.202 from the opening and wins 0.086, 0.130, 0.112 and 0.074 after the auction.
   **It repeats from another network and other people.** `humB` started from `rlc` and leaned towards the clone of the other half of the games. On the games it never saw it picks the human's move in 69.6% (`mnc` and `rlc` 60.2%), loses to `mnc` by 0.149, 0.150 and 0.120, and is level with `hum` after the auction (+0.027, -0.012, +0.001).
-  Being tested: whether `hum` can stand for people in look-ahead's play-outs, with `humB` really in the other seats, and whether practice against `hum` helps at a table of `humB` (`mh`).
+  **But the two are twins, not two samples of people.** On `humB`'s own moves `hum` has the same first choice 88% of the time, at 0.36 nats a move, and gives 1.4% of them under 1%; for people's moves those are 69.5%, 1.54 and 15%, and for `humB`'s
+  own parent `rlc` 78%, 1.21 and 12%. Both also float companies by a script, as all our networks do: one order of the first four in 77% and 71% of 48 games, where `cloneB` has 40 different ones in 48 and people 31 in 33.
+  So a gain at a table of `humB` from knowing `hum` (look-ahead with `hum` in its play-outs, or practice against it, `mh`; both running) says nothing yet about people.
 - **Among three of `hum` the auction decides, and practice at mixed tables gives nothing after it.** One seat against three `hum`, which none of them has met (± 0.02):
 
   | | Opening | SR1 | Quarter 1 | Quarter 2 | The auction (opening - SR1) |
@@ -810,6 +813,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | `payc` | -0.275 | -0.135 | -0.064 | -0.055 | -0.14 |
 
   The payers `cool2` and `payc` do badly after the auction too. `std` and `stc` are self-play only, and are no worse than the networks with mixed practice (`mnd`, `mqc`, `mqsc`, `mnc`).
+  One table can't rank networks this close: from SR1, differences under about 0.12 are within the error of having only 17 positions (Section 5).
 - **Fixed price lists meet, and ¥5 decides who owns what.** `hum` pays up to 20/30/45/60/65/80/150 for the seven privates. `mnc`'s list has UTF ¥5 higher, so it buys UTF in 96% of 160 auctions, keeps ¥224 where the others keep ¥316 to ¥361, and `hum`'s critic puts it at -0.21;
   against its own copies the same purchase is worth 0. `stc` buys SMR in 72% (-0.13). `std` spreads its purchases and loses nothing.
   In 87 human games prices vary far more: MF 30 to 50, ER 40 to 60, SMR 55 to 85, DR 60 to 90 (10th to 90th percentile). Nor is UTF a mistake there: its 40 buyers finish +0.11 ± 0.11 on a scale from +1 (first) to -1 (last).
@@ -877,8 +881,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
 | D1 | Train by PPO self-play instead of search and a replay buffer | 2.1, 2.2 | high |
 | D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours; taught by `mnc` and trained on at mixed tables (`c256m`) it lost once more, by 0.085 from the opening and 0.076 at SR1 to its control, in twice the time. 3, 4 and 6 attention heads play alike, and a readout for each kind of decision gained nothing when repeated |
 | D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high from a trained start (two seeds, two machines, and a lead that grew to 1,440 iterations); from random weights use GAE targets first |
-| D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | low to medium: a small gain on human positions, no cost from the opening, but from one pair of 20-minute runs on GAE targets, and judged on positions the varied run had started games from |
-| D5 | Once play has settled and the withholding stage is done: in a fifth of the environments one learning seat among three of another strong network, payers and withholders; before that, plain self-play | 2.14 | medium: the gain among payers held in three pairs of runs at a share of half, which costs strength at even tables; a fifth kept half to three quarters of it at no such cost, in three pairs, one from random weights with the opponents in from iteration 300 |
+| D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | low: a small gain on human positions in one pair of 20-minute runs on GAE targets, judged on positions the varied run had started games from; a later pair showed at most +0.015 (2.13) |
+| D5 | Once play has settled and the withholding stage is done: in a fifth of the environments one learning seat among three of another strong network, payers and withholders; before that, plain self-play | 2.14 | medium: the gain among payers held in three pairs of runs at a share of half, which costs strength at even tables; a fifth kept half to three quarters of it at no such cost, in three pairs, one from random weights with the opponents in from iteration 300. Those tables are three copies of one payer, most of them relatives of the practice opponents; low elsewhere: 0.01 to 0.04 at tables of three different networks, nothing among `hum` |
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only. Weakest on the hex rows: they were judged by value error, which GAE targets limited (2.13), not by tile play |
 | D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that nothing is lost; no gain seen in 75 minutes, so optional |
 | D8 | An exploration floor for DIVIDEND: keep withholding at 5% or more | 2.7: left alone the policy drops it, and never sees the cases where it pays; kept in play, it learns them | high at even tables: three pairs of runs (`wf47`, `wfl`, `wfl2`); open for a lone seat among payers. Not from random weights: switch `withhold_floor` on once play has settled; for the small steps at the end it makes no difference |
@@ -899,17 +903,22 @@ The aim is one network that plays well whatever the others do: among payers, amo
 3. **A local run,** overnight on the 9070 XT, before paying for anything. It costs nothing, and these results came from runs of 20 to 45 minutes.
 4. **A cloud run** only if the local one passes Section 4.
 
-## 4. Go/no-go
+## 4. Go/no-go for the long run
 
-Play every candidate against a fixed panel, 384 games a cell, from the opening *and* from human positions at the start of the first stock round
-and in the first and second quarters. Read an auction or two before trusting the opening (2.10). The panel: v2@57, `p1`'s last checkpoint and `l1`'s last checkpoint.
+The longest line will have 8,640 iterations when its current run (`sc1`) ends; at 7.6 s each, a week on a 5090 is about 80,000. Length has shown a clear gain only against relatives.
 
-- **Go** if the overnight run beats both PPO checkpoints from all four sets of starts, and still improves over its own last quarter.
-- **No-go** if it gains only from the opening. That means it is learning its own habits, and D4 needs work first.
+**Before it starts**
+
+- Doubling a run (`rlc`'s 4,320 iterations to 8,640) gains 0.04 or more for a lone seat at tables of networks from another line, from positions no run has started games from.
+- Settled by experiment: the learning rate of the body of the run, where its opponents come from (frozen ones will be the weaker side within a day), and how they are seated.
+- In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, milestones kept, and a chosen share of 4-player games.
+
+**While it runs:** a day first, the week only if the day still gains. Every 2,000 iterations or so (4 hours) branch off 240 small-step iterations and measure the branch, not the trunk.
+
+- **Stop** if three branches in a row gain nothing at the tables of the other line, or gain only against the previous branch: that is learning its own habits.
+- **Warnings:** fewer kinds of auction, float order or price; fewer games that reach the 6s; less agreement with human moves in stock rounds.
+- **Judge strength after the auction,** one seat alone against three. Two against two between a payer and a withholder shows whose economy a half-and-half table suits, and the opening shows one auction (2.13, 2.14).
 - **Before live play:** you read a few games, since every number here is a model playing other models.
-- **Judge strength after the auction,** two against two and one seat alone against three. The opening mostly compares auction habits (2.13).
-- Watch but do not gate on: the human benchmark (move agreement, and value error, which also measures how unlike self-play human games are), pars,
-  withholding, 5s, 6s and Ds.
 
 ## 5. Not tested, and risks
 
@@ -919,7 +928,12 @@ and in the first and second quarters. Read an auction or two before trusting the
 - **The human test positions were not held out.** Every run from `l1` to `fs` started 15% of its games from a file that also holds all the positions of
   quarters 1 to 4 tested here; v2 started games from human positions too. Runs with the same start positions compare fairly. Leads over v2 from human
   positions may be flattered: `l2`, with varied starts, was only 0.016 and 0.051 ahead of `p1`, without, in the first two quarters. Since then
-  17 of the 33 four-player games are held out (`human_starts_v3_{train,test}.npz`), in `1889-v3.json` and its matches.
+  17 of the 33 four-player games are held out (`human_starts_v3_{train,test}.npz`), in `1889-v3.json` and its matches. But `finc`, `finlong`, `cool` and `cool2` still trained on the whole file, and `wflc`, `std`, `mnc`, `mqc`, `payc` and `hum` descend from them.
+  The lines from random weights (`wcl2`, `rlc`, `easc`, `humB`) do not. Comparisons within a line are fair; between the two they may favor the first.
+- **The errors printed for matches from human positions are too small.** They count games, but the games start from 17 positions, and a lone seat's result differs between positions by 0.13 to 0.19 (standard deviation; 0.2 for the difference
+  between two networks, whose good and bad positions are unrelated). At 512 games from SR1 the real error is about twice the printed one, 0.045 for one network and 0.07 for the difference of two, and more games hardly shrink it. So a difference
+  under about 0.14 at one table from SR1 is not established. What holds is what repeats over several tables, stages and pairs of runs. A test set of 512 fresh games is being made.
+- **Only 32% of the training games have 4 players,** the only count most tests use: 38% have 3 and 30% have 5.
 - **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
 - **Buying, bidding or passing in the company auction may be the weakest part of the network's play, but the size varies between checkpoints.** The move audit plays decisions of a network's own games
   out 64 times an option. The best option beats the first choice by 0.219 ± 0.053 for `finlong` at 1,440 iterations, by 0.069 ± 0.021 for `flc` (the same after an hour more of self-play) and
