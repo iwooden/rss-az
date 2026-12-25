@@ -849,7 +849,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 - **The recipe from random weights works a third time.** `zac` (seed 91, 4,320 iterations) is level with `wflc`: -0.020, 0.000, +0.018, +0.001 and +0.008.
 - **A different opponent in every other seat made practice worse, in one run.** `msc` is `mqc` with every other seat drawing its own opponent: `cool2`, `wfl2`, `s1` or the learner itself. Two against two it is level with `mqc` after the auction (+0.005, -0.023, +0.002).
   Alone it is behind on the mean of nine tables of the fresh games, by 0.080 ± 0.006 from SR1 and 0.043 ± 0.005 from quarter 1, and behind plain self-play (`stc`) too, by 0.058 and 0.023; at the two tables of three different networks by 0.03 to 0.12 against either.
-  **Inferred:** such tables are easy. The learner won by 0.17 to 0.24 at them in training, where among three copies of a strong network (`mqs`, `mqsc`) it stood between -0.10 and +0.07. The gap to `mqc` is several times what the training seed alone moves (next entry).
+  One guess is that such tables are easy: the learner won by 0.17 to 0.24 at them in training, where among three copies of a strong network (`mqs`, `mqsc`) it stood between -0.10 and +0.07. The gap to `mqc` is several times what the training seed alone moves (next entry).
 - **A separate network for the values adds nothing.** `sv` starts as two copies of `stc`, one for the policy and one for the values, so neither has to serve both, and trains as `std` did. Against `std`: +0.024 from the opening, then +0.005, +0.005, -0.001 and +0.005. Twice the parameters for the same play.
 - **What the training seed alone moves.** The errors above are over positions, not over runs. Three pairs trained alike but for the seed (`mq` / `mq2`, `st1` / `st2`, `mn` / `mn2`: 480 iterations from `wflc`), each network alone at six tables of the fresh games, SR1 / quarter 1:
 
@@ -862,6 +862,20 @@ The aim is one network that plays well whatever the others do: among payers, amo
   So between two single runs, a gap under about 0.06 at one table, or about 0.03 on the mean of the tables, says nothing about the recipe. Three pairs make this a rough figure, and longer lines of runs may differ by more.
   By it `msc`'s loss from SR1 stands. `vf` against `std` (-0.021, -0.012) is no difference, and so is `mnd` against `std` on the mean of ten tables (+0.032, +0.026) or among `zhum` alone.
   What repeats over seeds still counts. With both seeds, practice among others gains among payers (`mn` - `st`, two pairs: +0.08 to +0.15 at `payc` and `zapc`) and loses among withholders (-0.04 to -0.11 at `rlc` and `zac`). Among `zhum`, counting `mq` - `st` as well, seven of eight figures are positive, +0.03 on average.
+- **A stronger opponent of one's own style teaches nothing.** `hd` is `std` again with a fifth of the environments among three `scc`, our strongest. In training it went from -0.22 to about 0 against them. Yet two against two it is level with `std` (+0.028 from the opening, then within 0.013),
+  and alone at the nine tables of the fresh games too: -0.015 from SR1 and -0.021 from quarter 1, less than a seed moves. So hard tables are not what makes practice pay. With `cool2`, `wfl2` and `s1` as the opponents, half the environments gained 0.10 to 0.18 among payers from SR1 (`mnd` - `std`), and a fifth, the share used here, 0.06 to 0.10 (`mqc` - `stc`).
+  **Inferred:** what counts is a style the learner does not meet in its own games. `scc` withholds more than any of the others, so to `std` it is more of the same.
+- **The networks already withhold more among payers, and practice among payers makes them do it more.** Share of dividends at which one seat wants to withhold (chance above 1/2), 48 games from the opening, ± 1 to 3 points:
+
+  | One seat | Among three `payc` | Among three `zhum` | Among three `rlc` | In its own games, all seats |
+  |---|---|---|---|---|
+  | `scc` | 23% | 15% | 13% | 17% |
+  | `mnd` | 28% | 10% | 19% | 11% |
+  | `ssl` | 26% | 11% | 11% | 11% |
+  | `hd` | 20% | 11% | 6% | 10% |
+  | `std` | 14% | 10% | 10% | 8% |
+
+  In their own games `payc`, `cool2` and `zapc` never want to, `zhum` at 2%, `hum` 5%, `zac` 9%, `rlc` 14%. `scc`, `mnd` and `ssl`, the three of these that practiced among payers, are also the three that score best among `payc`. `hd` withholds there nearly as often and scores no better than `std`, so how often is not all of it.
 - **Pulled four times as hard towards human play, a network plays nearly as people do and is far stronger than the clone.** `zhum` is `zac` after an hour of self-play (241 iterations) with KL weight 0.2 to the clone of half A. On the other half of the games, which it never saw:
 
   | Network | Picks the human's move | In stock rounds | Nats a human move | Gives the human's move under 1% | Different first four floats in 48 games |
