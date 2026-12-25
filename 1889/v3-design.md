@@ -1045,7 +1045,9 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   | The end against halfway | +0.111 | +0.039 | +0.030 | +0.026 | +0.008 |
 
   **But alone among other networks only the first half gained.** On the mean of the nine tables of the fresh games, from SR1 / quarter 1: halfway +0.042 / +0.054 over `scc`, the end +0.041 / +0.058, the second half -0.001 / +0.003 (± 0.006). What it learned late works against its own kind alone, which is the stop rule below. So a week of the same is not justified yet.
-  In plain self-play (`gs`, 2,160 iterations from `scc`) the gain two against two is the same as halfway: +0.087, +0.075 and +0.040 from SR1 and quarters 1 and 2; its lone seat is being scored. Also running: the second half again with larger steps (`gb2`).
+  **The opponents made that first half.** In plain self-play (`gs`, the same 2,160 iterations from `scc`) the gain two against two is the same: +0.087, +0.075 and +0.040 from SR1 and quarters 1 and 2. But alone at the nine tables it gains nothing on `scc` on average (-0.019 / -0.001), 0.06 behind the pilot's middle:
+  it gains among withholders (`zac` +0.13 / +0.08, `rlc` +0.07 / +0.05) and loses among all three payers (-0.02 to -0.10). So matches at even tables cannot judge the long run, and it needs payers in its games all along.
+  Running: the second half again with larger steps (`gb2`).
 - In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
 
 **While it runs:** a day first, the week only if the day still gains. Measure every 2,000 iterations or so (4 hours): the run itself if it takes small steps throughout (2.14), else a branch of 240 small-step iterations.
