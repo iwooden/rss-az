@@ -772,7 +772,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
   Matches agree. `lta`, trained on the auction's corrections alone, scores +0.132 ± 0.016 from the opening alone among three `mnc`, but among `stc`, `finlong`, `cool2` and `cloneB` it is no better than `mnc` on average (+0.028, -0.081, +0.101 and -0.001, ± 0.035).
   `ltl`, trained on all of them, is weaker everywhere: two against two against `mnc` -0.060, -0.118, -0.105 and -0.071 from the opening, SR1 and quarters 1 and 2.
   **Whole games show the same.** `mnc` looks ahead from SR1 among three real `cool2`, but plays out with itself in every seat (`look4`, 48 games): its result is +0.331, against +0.176 for its plain play from the same positions, a gain of +0.155 ± 0.082.
-  By its own play-outs it should have been 1.58. So look-ahead with the wrong idea of the others does no harm, and helps a little at most.
+  By its own play-outs it should have been 1.58. So look-ahead with the wrong idea of the others helps a little at most there; among human-like players it may do harm (`look7s`, below).
 - **Look-ahead that knows its opponents wins nearly every game.** `look4k` is `look4` with `cool2` instead of `mnc` in the other seats of its play-outs, from the same 48 positions:
 
   | `mnc` among three `cool2`, from SR1 | Result | Gain over plain play | Gain its play-outs promised |
@@ -803,7 +803,9 @@ The aim is one network that plays well whatever the others do: among payers, amo
   **But the two are twins, not two samples of people.** On `humB`'s own moves `hum` has the same first choice 88% of the time, at 0.36 nats a move, and gives 1.4% of them under 1%; for people's moves those are 69.5%, 1.54 and 15%, and for `humB`'s
   own parent `rlc` 78%, 1.21 and 12%. Both also float companies by a script, as all our networks do: one order of the first four in 77% and 71% of 48 games, where `cloneB` has 40 different ones in 48 and people 31 in 33.
   So a gain at a table of `humB` from knowing `hum` (look-ahead with `hum` in its play-outs, or practice against it) says nothing yet about people.
-  Look-ahead there: `mnc` alone among three `humB`, 32 games from SR1, gets +0.511 ± 0.059 with `hum` in its play-outs and +0.357 ± 0.095 with itself there (paired difference 0.154 ± 0.097), against about +0.08 without look-ahead.
+  Look-ahead there: `mnc` alone among three `humB`, 32 games from SR1, gets +0.511 ± 0.059 with `hum` in its play-outs and +0.357 ± 0.095 with itself there (paired difference 0.154 ± 0.097). Plain play from the same 32 positions gets +0.233, so the gains are 0.278 ± 0.056 and 0.124 ± 0.081.
+  **With `scc` among three `shumB`, taking the others for itself gains nothing and probably costs** (`look7s`, 32 games): +0.314 ± 0.110 where plain play from the same positions gets +0.483, a loss of 0.169 ± 0.106 (95%: -0.38 to +0.03). Its own play-outs promised +1.42 a game.
+  `scc` withholds at 17% of its dividends in its own games and human-like networks at 2%, so its play-outs are of another kind of game. `look7`, the same games with `zhum` in the play-outs, is running.
 - **On 512 fresh games, practice among other networks is a trade, and more self-play a gain everywhere.** The games were played by the two clones of human play, `hum` and `humB`, a random one in each seat, all moves at temperature 1; no network has trained on them.
   One seat of each network at five tables, 512 positions from SR1 and as many from quarter 1. Differences on the same positions, with errors over positions (± 0.015 to 0.02 a table, ± 0.008 the mean); from SR1 / from quarter 1:
 
