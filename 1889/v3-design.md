@@ -800,6 +800,20 @@ The aim is one network that plays well whatever the others do: among payers, amo
   **But the two are twins, not two samples of people.** On `humB`'s own moves `hum` has the same first choice 88% of the time, at 0.36 nats a move, and gives 1.4% of them under 1%; for people's moves those are 69.5%, 1.54 and 15%, and for `humB`'s
   own parent `rlc` 78%, 1.21 and 12%. Both also float companies by a script, as all our networks do: one order of the first four in 77% and 71% of 48 games, where `cloneB` has 40 different ones in 48 and people 31 in 33.
   So a gain at a table of `humB` from knowing `hum` (look-ahead with `hum` in its play-outs, or practice against it, `mh`; both running) says nothing yet about people.
+- **On 512 fresh games, practice among other networks is a trade, and more self-play a gain everywhere.** The games were played by the two clones of human play, `hum` and `humB`, a random one in each seat, all moves at temperature 1; no network has trained on them.
+  One seat of each network at five tables, 512 positions from SR1 and as many from quarter 1. Differences on the same positions, with errors over positions (± 0.015 to 0.02 a table, ± 0.008 the mean); from SR1 / from quarter 1:
+
+  | | Three `cool2` | Three `payc` | Three `hum` | Three `rlc` | `payc`, `rlc`, `hum` | Mean |
+  |---|---|---|---|---|---|---|
+  | Half the environments: `mnd` - `std` | +0.18 / +0.15 | +0.10 / +0.12 | -0.01 / -0.02 | -0.08 / -0.07 | -0.06 / -0.01 | +0.03 / +0.03 |
+  | Half: `mnc` - `stc` | +0.18 / +0.14 | +0.11 / +0.10 | -0.04 / +0.01 | -0.08 / -0.09 | -0.06 / +0.01 | +0.02 / +0.04 |
+  | A fifth: `mqc` - `stc` | +0.10 / +0.08 | +0.06 / +0.04 | -0.02 / 0.00 | -0.03 / -0.04 | -0.01 / +0.02 | +0.02 / +0.02 |
+  | A fifth, from random weights: `easc` - `rasc` | +0.13 / +0.14 | +0.11 / +0.06 | -0.06 / +0.01 | +0.06 / +0.01 | +0.03 / +0.04 | +0.06 / +0.05 |
+  | 480 more small-step iterations of self-play: `std` - `stc` | +0.05 / +0.03 | +0.04 / +0.03 | +0.04 / +0.06 | +0.06 / +0.03 | +0.05 / +0.03 | +0.05 / +0.03 |
+  | Twice the iterations: `rlc` - `rasc` | +0.09 / +0.09 | +0.11 / +0.10 | +0.04 / +0.07 | | | |
+
+  So the practice carries over to `payc`, a payer it never met, and is paid for among withholders. Two of its three opponents were payers. On the mean of the tables `mnd` leads (+0.11 / +0.12), then `std` (+0.09 / +0.09), `mqsc` and `mqc`;
+  at the table of three different networks `std` does (+0.34 / +0.26). Training longer helps at every table, those of another line too.
 - **Among three of `hum` the auction decides, and practice at mixed tables gives nothing after it.** One seat against three `hum`, which none of them has met (± 0.02):
 
   | | Opening | SR1 | Quarter 1 | Quarter 2 | The auction (opening - SR1) |
@@ -886,7 +900,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 | D2 | Network: v2's design at d192, 8 layers | 2.3, 2.13 | high: three times the parameters gained nothing for the same games and lost for the same time, on either critic, up to 4 hours; taught by `mnc` and trained on at mixed tables (`c256m`) it lost once more, by 0.085 from the opening and 0.076 at SR1 to its control, in twice the time. 3, 4 and 6 attention heads play alike, and a readout for each kind of decision gained nothing when repeated |
 | D3 | Critic on the final results of fresh games, policy on GAE (λ 0.98); keep v2's value head | 2.4, 2.13 | high from a trained start (two seeds, two machines, and a lead that grew to 1,440 iterations); from random weights use GAE targets first |
 | D4 | Half the games start from varied positions (human, random stock round, random economy), drawn so that human games are not swamped | 2.8 | low: a small gain on human positions in one pair of 20-minute runs on GAE targets, judged on positions the varied run had started games from; a later pair showed at most +0.015 (2.13) |
-| D5 | Once play has settled and the withholding stage is done: in a fifth of the environments one learning seat among three of another strong network, payers and withholders; before that, plain self-play | 2.14 | medium: the gain among payers held in three pairs of runs at a share of half, which costs strength at even tables; a fifth kept half to three quarters of it at no such cost, in three pairs, one from random weights with the opponents in from iteration 300. Those tables are three copies of one payer, most of them relatives of the practice opponents; low elsewhere: 0.01 to 0.04 at tables of three different networks, nothing among `hum` |
+| D5 | Once play has settled and the withholding stage is done: in a fifth of the environments one learning seat among three of another strong network, payers and withholders; before that, plain self-play | 2.14 | medium: the gain among payers held in three pairs of runs at a share of half, which costs strength at even tables; a fifth kept half to three quarters of it at no such cost, in three pairs, one from random weights with the opponents in from iteration 300. Those tables are three copies of one payer, most of them relatives of the practice opponents; on 512 fresh games it holds there, for an unfamiliar payer too, but costs 0.03 to 0.09 among withholders and gives nothing among `hum` or at a mixed table. Being tested: a different opponent in every seat |
 | D6 | Layout 4's four cheap input groups; no hex rows | 2.5 | medium: offline only. Weakest on the hex rows: they were judged by value error, which GAE targets limited (2.13), not by tile play |
 | D7 | A stock buy ends the turn, with "buy c, then sell c" slots; no bid grid | 2.6 | high that nothing is lost; no gain seen in 75 minutes, so optional |
 | D8 | An exploration floor for DIVIDEND: keep withholding at 5% or more | 2.7: left alone the policy drops it, and never sees the cases where it pays; kept in play, it learns them | high at even tables: three pairs of runs (`wf47`, `wfl`, `wfl2`); open for a lone seat among payers. Not from random weights: switch `withhold_floor` on once play has settled; for the small steps at the end it makes no difference |
@@ -910,7 +924,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 ## 4. Go/no-go for the long run
 
 The longest line will have 8,640 iterations when its current run (`sc1`) ends. A week on a 5090 with opponents in a fifth of the environments is about 80,000 at runpod's
-7.5 s an iteration and 125,000 at vast.ai's 4.8 s (self-play alone: 4.9 s and 3.5 s). Length has shown a clear gain only against relatives.
+7.5 s an iteration and 125,000 at vast.ai's 4.8 s (self-play alone: 4.9 s and 3.5 s). On fresh positions doubling `rasc` to `rlc` gained 0.04 to 0.11 at three tables, all of another line (2.14), so length still paid at 4,320.
 
 **Before it starts**
 
@@ -937,7 +951,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   The lines from random weights (`wcl2`, `rlc`, `easc`, `humB`) do not. Comparisons within a line are fair; between the two they may favor the first.
 - **The errors printed for matches from human positions are too small.** They count games, but the games start from 17 positions, and a lone seat's result differs between positions by 0.13 to 0.19 (standard deviation; 0.2 for the difference
   between two networks, whose good and bad positions are unrelated). At 512 games from SR1 the real error is about twice the printed one, 0.045 for one network and 0.07 for the difference of two, and more games hardly shrink it. So a difference
-  under about 0.14 at one table from SR1 is not established. What holds is what repeats over several tables, stages and pairs of runs. A test set of 512 fresh games is being made.
+  under about 0.14 at one table from SR1 is not established. What holds is what repeats over several tables, stages and pairs of runs. 2.14 has the main comparisons again on 512 fresh games, where the errors are honest.
 - **Only 32% of the training games have 4 players,** the only count most tests use: 38% have 3 and 30% have 5.
 - **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
 - **Buying, bidding or passing in the company auction may be the weakest part of the network's play, but the size varies between checkpoints.** The move audit plays decisions of a network's own games
