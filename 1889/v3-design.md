@@ -849,8 +849,19 @@ The aim is one network that plays well whatever the others do: among payers, amo
 - **The recipe from random weights works a third time.** `zac` (seed 91, 4,320 iterations) is level with `wflc`: -0.020, 0.000, +0.018, +0.001 and +0.008.
 - **A different opponent in every other seat made practice worse, in one run.** `msc` is `mqc` with every other seat drawing its own opponent: `cool2`, `wfl2`, `s1` or the learner itself. Two against two it is level with `mqc` after the auction (+0.005, -0.023, +0.002).
   Alone it is behind on the mean of nine tables of the fresh games, by 0.080 ± 0.006 from SR1 and 0.043 ± 0.005 from quarter 1, and behind plain self-play (`stc`) too, by 0.058 and 0.023; at the two tables of three different networks by 0.03 to 0.12 against either.
-  **Inferred:** such tables are easy. The learner won by 0.17 to 0.24 at them in training, where among three copies of a strong network (`mqs`, `mqsc`) it stood between -0.10 and +0.07. The errors are over positions, not over training seeds: being measured on three pairs of runs that differ only in the seed.
+  **Inferred:** such tables are easy. The learner won by 0.17 to 0.24 at them in training, where among three copies of a strong network (`mqs`, `mqsc`) it stood between -0.10 and +0.07. The gap to `mqc` is several times what the training seed alone moves (next entry).
 - **A separate network for the values adds nothing.** `sv` starts as two copies of `stc`, one for the policy and one for the values, so neither has to serve both, and trains as `std` did. Against `std`: +0.024 from the opening, then +0.005, +0.005, -0.001 and +0.005. Twice the parameters for the same play.
+- **What the training seed alone moves.** The errors above are over positions, not over runs. Three pairs trained alike but for the seed (`mq` / `mq2`, `st1` / `st2`, `mn` / `mn2`: 480 iterations from `wflc`), each network alone at six tables of the fresh games, SR1 / quarter 1:
+
+  | Difference within a pair | SR1 | Quarter 1 | From the positions alone |
+  |---|---|---|---|
+  | One table, root mean square | 0.030 | 0.028 | 0.017 / 0.015 |
+  | One table, largest of 18 | 0.075 | 0.079 | |
+  | Mean of six tables, root mean square | 0.013 | 0.012 | 0.007 / 0.006 |
+
+  So between two single runs, a gap under about 0.06 at one table, or about 0.03 on the mean of the tables, says nothing about the recipe. Three pairs make this a rough figure, and longer lines of runs may differ by more.
+  By it `msc`'s loss from SR1 stands. `vf` against `std` (-0.021, -0.012) is no difference, and so is `mnd` against `std` on the mean of ten tables (+0.032, +0.026) or among `zhum` alone.
+  What repeats over seeds still counts. With both seeds, practice among others gains among payers (`mn` - `st`, two pairs: +0.08 to +0.15 at `payc` and `zapc`) and loses among withholders (-0.04 to -0.11 at `rlc` and `zac`). Among `zhum` seven of eight figures are positive, +0.03 on average.
 - **Pulled four times as hard towards human play, a network plays nearly as people do and is far stronger than the clone.** `zhum` is `zac` after an hour of self-play (241 iterations) with KL weight 0.2 to the clone of half A. On the other half of the games, which it never saw:
 
   | Network | Picks the human's move | In stock rounds | Nats a human move | Gives the human's move under 1% | Different first four floats in 48 games |
