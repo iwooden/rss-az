@@ -794,7 +794,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   The price is about 0.14: two against two `mnc` beats it by 0.144, 0.148, 0.132, 0.092 and 0.034 from the opening, SR1 and quarters 1 to 3. It is still stronger than `cool2` (+0.111, +0.102, +0.060, +0.032, +0.035).
   So it is a strong opponent of an unfamiliar kind: `mnc` alone among three of it loses 0.202 from the opening and wins 0.086, 0.130, 0.112 and 0.074 after the auction.
-  Being tested: whether it can stand for people in look-ahead's play-outs, against a second such network made from another line (`rlc`) and other people's games (`humB`).
+  **It repeats from another network and other people.** `humB` started from `rlc` and leaned towards the clone of the other half of the games. On the games it never saw it picks the human's move in 69.6% (`mnc` and `rlc` 60.2%), loses to `mnc` by 0.149, 0.150 and 0.120, and is level with `hum` after the auction (+0.027, -0.012, +0.001).
+  Being tested: whether `hum` can stand for people in look-ahead's play-outs, with `humB` really in the other seats, and whether practice against `hum` helps at a table of `humB` (`mh`).
 - **Among three of `hum` the auction decides, and practice at mixed tables gives nothing after it.** One seat against three `hum`, which none of them has met (± 0.02):
 
   | | Opening | SR1 | Quarter 1 | Quarter 2 | The auction (opening - SR1) |
