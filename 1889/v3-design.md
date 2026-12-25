@@ -905,7 +905,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
 ## 4. Go/no-go for the long run
 
-The longest line will have 8,640 iterations when its current run (`sc1`) ends; at 7.6 s each, a week on a 5090 is about 80,000. Length has shown a clear gain only against relatives.
+The longest line will have 8,640 iterations when its current run (`sc1`) ends. A week on a 5090 with opponents in a fifth of the environments is about 80,000 at runpod's
+7.5 s an iteration and 125,000 at vast.ai's 4.8 s (self-play alone: 4.9 s and 3.5 s). Length has shown a clear gain only against relatives.
 
 **Before it starts**
 
