@@ -811,9 +811,13 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | A fifth, from random weights: `easc` - `rasc` | +0.13 / +0.14 | +0.11 / +0.06 | -0.06 / +0.01 | +0.06 / +0.01 | +0.03 / +0.04 | +0.06 / +0.05 |
   | 480 more small-step iterations of self-play: `std` - `stc` | +0.05 / +0.03 | +0.04 / +0.03 | +0.04 / +0.06 | +0.06 / +0.03 | +0.05 / +0.03 | +0.05 / +0.03 |
   | Twice the iterations: `rlc` - `rasc` | +0.09 / +0.09 | +0.11 / +0.10 | +0.04 / +0.07 | | | |
+  | 960 more small-step iterations at a fifth: `ssl` - `mqc` | +0.08 / +0.05 | +0.08 / +0.07 | +0.05 / +0.03 | +0.09 / +0.07 | +0.05 / +0.04 | +0.07 / +0.05 |
+  | Half, own earlier selves as the opponents: `ramc` - `rasc` | +0.03 / +0.04 | +0.05 / +0.01 | -0.11 / -0.08 | -0.02 / -0.08 | -0.04 / -0.08 | -0.02 / -0.04 |
 
   So the practice carries over to `payc`, a payer it never met, and is paid for among withholders. Two of its three opponents were payers. On the mean of the tables `mnd` leads (+0.11 / +0.12), then `std` (+0.09 / +0.09), `mqsc` and `mqc`;
   at the table of three different networks `std` does (+0.34 / +0.26). Training longer helps at every table, those of another line too.
+  **The best network over the five tables is `ssl`** (+0.13 / +0.12), and it shows the trade can be avoided: it is level with `std` among `hum`, among `rlc` and at the mixed table, and 0.09 to 0.13 ahead of it among payers. It had 480 iterations more than `std`.
+  Its rival with big steps first, `ssbc`, is level with it on average and 0.03 to 0.04 behind at the mixed table.
 - **Among three of `hum` the auction decides, and practice at mixed tables gives nothing after it.** One seat against three `hum`, which none of them has met (± 0.02):
 
   | | Opening | SR1 | Quarter 1 | Quarter 2 | The auction (opening - SR1) |
