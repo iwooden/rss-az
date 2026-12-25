@@ -782,7 +782,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
   The network's moves are the same three candidates in both runs, and most of the gain is in stock rounds (+0.36), so it already proposes winning moves and picks among them wrongly for the table it is at.
   **Guessing them from their moves gets about half of that.** `look5o` weighs eight candidate networks by how likely each makes an opponent's moves so far, and draws the play-outs' opponents by those weights. `cool2` is not among them, but `finlong`, which it was trained from, is.
   On the first 24 of the same positions: +0.550 ± 0.084, where taking the others for itself gives +0.288 ± 0.109 and knowing them +0.801 ± 0.024. `finlong` has 72% of the weight by its 40th look-ahead decision of about 100 in a game, and 95% by its 80th.
-  People are not one of our networks, nor their relatives. Being tested: the same with `cool2` among the candidates, with none of its relatives among them, and against human-leaning networks (below).
+  With `cool2` itself among the candidates, recognizing it costs nothing: +0.829 ± 0.007, first in all 24 games. It has 48% of the weight by the 10th look-ahead decision, 76% by the 20th and 94% by the 40th.
+  People are not one of our networks, nor their relatives. Being tested: the same with none of `cool2`'s relatives among the candidates, and against human-leaning networks (below).
 - **A strong network can play much more like people.** `hum` is `mnc` after an hour of self-play (235 iterations) with a penalty for leaving the clone of human play (2.12) that never fades (KL weight 0.05). On the 44 games neither it nor the clone saw,
   track and tiles left out:
 
