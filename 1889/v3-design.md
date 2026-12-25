@@ -718,8 +718,11 @@ The aim is one network that plays well whatever the others do: among payers, amo
 - **A run's own earlier selves do not do the same.** From random weights (seed 43), the last 720 iterations with half the environments among three earlier networks of the same run (`ramc`) or in self-play (`rasc`): `ramc` loses two
   against two by 0.203 from the opening and 0.044 at SR1. Alone it gains 0.057 and 0.055 from SR1 at two of the three tables of payers, loses 0.018 at the third, and is worse among `wf47`. Those opponents were weaker than
   the learner and also its kin. Kinship is not the reason: networks of the same ages out of a second run, equally strong (`rabc`), do no better. But they were also taken in the middle of training, without small steps at the end,
-  and the tables of payers are relatives of the next point's opponents, so a run's own *finished* earlier selves are still untested. Mean gain over `rasc` at the three tables of payers, from SR1 / quarter 1:
+  and the tables of payers are relatives of the next point's opponents, so a run's own *finished* earlier selves were still to be tested (next point). Mean gain over `rasc` at the three tables of payers, from SR1 / quarter 1:
   own earlier selves +0.03 / +0.05, a second run's +0.06 / +0.07, the strong networks of the next point +0.19 / +0.17.
+- **Finished first, two earlier selves are nearly as good as strong networks trained apart.** `raoc` is `ramc` with `os1` and `os2` as the opponents: two earlier networks of the run, one from before the withholding floor and one from after it, each given 240 small steps of its own.
+  Alone against `rasc` on the fresh games it gains 0.18 / 0.15 among `cool2` and 0.14 / 0.10 among `payc`, where `raxc`, with strong networks trained apart, gains 0.18 / 0.20 and 0.16 / 0.12. It pays for it among `hum` (-0.10 / -0.03) and two against two (-0.081, -0.044, -0.038 and -0.019 from the opening, SR1 and quarters 1 and 2).
+  `os1` never wants to withhold: it is a payer, though a weak one, 0.28 behind `os2` at SR1. So a run can make its own payer. One run of each, but the gains are well above what a seed moves.
 - **Nor do copies of the learner with random leanings.** In `lean` (`wflc`, one hour) half the games seat the learner among copies of its current self, half of those pushed towards or away from one to three kinds of move. Against the same hour of plain self-play:
   -0.131, -0.015 and -0.050 two against two from the opening, SR1 and quarter 1; alone among payers no gain beyond noise, and behind among `wf47`. The leaning copies scored about as well as the learner, so the tables may have differed too little.
 - **Strong networks trained apart do it from random weights too.** `raxc` is `ramc` with `cool2`, `wfl2` and `s1` as the opponents. Against `rasc`, alone among the three tables of payers: +0.15 to +0.23 from SR1 and +0.15 to +0.18 in
@@ -813,7 +816,9 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | 480 more small-step iterations of self-play: `std` - `stc` | +0.05 / +0.03 | +0.04 / +0.03 | +0.04 / +0.06 | +0.06 / +0.03 | +0.05 / +0.03 | +0.05 / +0.03 |
   | Twice the iterations: `rlc` - `rasc` | +0.09 / +0.09 | +0.11 / +0.10 | +0.04 / +0.07 | | | |
   | 960 more small-step iterations at a fifth: `ssl` - `mqc` | +0.08 / +0.05 | +0.08 / +0.07 | +0.05 / +0.03 | +0.09 / +0.07 | +0.05 / +0.04 | +0.07 / +0.05 |
-  | Half, own earlier selves as the opponents: `ramc` - `rasc` | +0.03 / +0.04 | +0.05 / +0.01 | -0.11 / -0.08 | -0.02 / -0.08 | -0.04 / -0.08 | -0.02 / -0.04 |
+  | Half, own earlier selves, unfinished: `ramc` - `rasc` | +0.03 / +0.04 | +0.05 / +0.01 | -0.11 / -0.08 | -0.02 / -0.08 | -0.04 / -0.08 | -0.02 / -0.04 |
+  | Half, own earlier selves, finished: `raoc` - `rasc` | +0.18 / +0.15 | +0.14 / +0.10 | -0.10 / -0.03 | -0.01 / -0.02 | 0.00 / -0.01 | +0.04 / +0.04 |
+  | Half, strong networks trained apart: `raxc` - `rasc` | +0.18 / +0.20 | +0.16 / +0.12 | -0.02 / +0.02 | 0.00 / -0.01 | +0.01 / 0.00 | +0.06 / +0.06 |
 
   So the practice carries over to `payc`, a payer it never met, and is paid for among withholders. Two of its three opponents were payers. On the mean of the tables `mnd` leads (+0.11 / +0.12), then `std` (+0.09 / +0.09), `mqsc` and `mqc`;
   at the table of three different networks `std` does (+0.34 / +0.26). Training longer helps at every table, those of another line too.
