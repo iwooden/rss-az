@@ -669,7 +669,17 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | `mnd` | +0.425 | +0.423 | +0.397 | +0.309 | +0.298, +0.376, +0.369, +0.279 |
 
   Practice at mixed tables is worth 0.01 to 0.04 here, where it is worth 0.10 and more among three payers of one kind. So the uniform tables overstate what it gives at a table of strangers.
-  `cloneB` loses 0.7 to 0.77 a game there, which the other three share: a table without such a weak seat is still to be measured.
+  `cloneB` loses 0.7 to 0.77 a game there, which the other three share. Without such a weak seat it is the same: one seat with one each of `wflc` (a withholder), `payc` (a strong payer, below) and `wcl2`, ± 0.015:
+
+  | | Opening | SR1 | Quarter 1 | Quarter 2 |
+  |---|---|---|---|---|
+  | `stc` | +0.320 | +0.293 | +0.232 | +0.142 |
+  | `std` | +0.294 | +0.298 | +0.261 | +0.152 |
+  | `mqc` | +0.286 | +0.274 | +0.221 | +0.163 |
+  | `mnc` | +0.198 | +0.248 | +0.257 | +0.162 |
+  | `mnd` | +0.302 | +0.290 | +0.288 | +0.178 |
+
+  Practice among others gives at most 0.03 to 0.06 over self-play here, and only `mnd`, which had the most of it, shows that.
 - **Which strong networks fill that fifth matters little.** `mqsc` is `mqc` with two opponents, a payer and a strong withholder trained apart from random weights (`cool2`, `rlc`), in place of three (`cool2`, `wfl2`, `s1`). From the opening, SR1 and quarters 1 and 2 (± 0.01 two against two, ± 0.017 alone):
 
   | | Opening | SR1 | Quarter 1 | Quarter 2 |
