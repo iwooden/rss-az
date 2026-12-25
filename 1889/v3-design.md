@@ -793,6 +793,24 @@ The aim is one network that plays well whatever the others do: among payers, amo
   The price is about 0.14: two against two `mnc` beats it by 0.144, 0.148, 0.132, 0.092 and 0.034 from the opening, SR1 and quarters 1 to 3. It is still stronger than `cool2` (+0.111, +0.102, +0.060, +0.032, +0.035).
   So it is a strong opponent of an unfamiliar kind: `mnc` alone among three of it loses 0.202 from the opening and wins 0.086, 0.130, 0.112 and 0.074 after the auction.
   Being tested: whether it can stand for people in look-ahead's play-outs, against a second such network made from another line (`rlc`) and other people's games (`humB`).
+- **Among three of `hum` the auction decides, and practice at mixed tables gives nothing after it.** One seat against three `hum`, which none of them has met (± 0.02):
+
+  | | Opening | SR1 | Quarter 1 | Quarter 2 | The auction (opening - SR1) |
+  |---|---|---|---|---|---|
+  | `std` | +0.158 | +0.167 | +0.163 | +0.158 | -0.01 |
+  | `stc` | -0.139 | +0.119 | +0.112 | +0.116 | -0.26 |
+  | `mqsc` | -0.031 | +0.128 | +0.152 | +0.122 | -0.16 |
+  | `mnd` | -0.047 | +0.125 | +0.138 | +0.149 | -0.17 |
+  | `mqc` | -0.085 | +0.090 | +0.085 | +0.117 | -0.18 |
+  | `mnc` | -0.202 | +0.086 | +0.130 | +0.112 | -0.29 |
+  | `rlc` | -0.148 | +0.007 | +0.051 | +0.107 | -0.16 |
+  | `payc` | -0.275 | -0.135 | -0.064 | -0.055 | -0.14 |
+
+  The payers `cool2` and `payc` do badly after the auction too. `std` and `stc` are self-play only, and are no worse than the networks with mixed practice (`mnd`, `mqc`, `mqsc`, `mnc`).
+- **Fixed price lists meet, and ¥5 decides who owns what.** `hum` pays up to 20/30/45/60/65/80/150 for the seven privates. `mnc`'s list has UTF ¥5 higher, so it buys UTF in 96% of 160 auctions, keeps ¥224 where the others keep ¥316 to ¥361, and `hum`'s critic puts it at -0.21;
+  against its own copies the same purchase is worth 0. `stc` buys SMR in 72% (-0.13). `std` spreads its purchases and loses nothing.
+  In 87 human games prices vary far more: MF 30 to 50, ER 40 to 60, SMR 55 to 85, DR 60 to 90 (10th to 90th percentile). Nor is UTF a mistake there: its 40 buyers finish +0.11 ± 0.11 on a scale from +1 (first) to -1 (last).
+  Being tested: `pl`, `std` again with 30% of the environments among copies that bid by random price lists, spread as people's prices are.
 - **Starting games from unfamiliar positions gains nothing.** `std` again with 20% of the games from auctions under way among random bidders (`oda`), or 30% from just after one random move (`odd`), in place of openings. Two against two against `std`:
   -0.028, -0.004 and +0.003 (`oda`), +0.022, -0.006 and +0.009 (`odd`) from the opening, SR1 and quarter 1 (± 0.01). Alone among payers both are behind `std` on average, by 0.12 and 0.10 from the opening and 0.03 to 0.06 from SR1 and quarter 1; among `cloneB`, whose play is the least familiar, they are level with it.
 - **A network trained only to beat `stc` does so in the auction, and nowhere else.** Every environment seats one learner among three frozen `stc`, for 480 iterations and 240 small steps. Alone among three `stc`:
