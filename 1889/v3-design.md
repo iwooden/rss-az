@@ -861,7 +861,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   So between two single runs, a gap under about 0.06 at one table, or about 0.03 on the mean of the tables, says nothing about the recipe. Three pairs make this a rough figure, and longer lines of runs may differ by more.
   By it `msc`'s loss from SR1 stands. `vf` against `std` (-0.021, -0.012) is no difference, and so is `mnd` against `std` on the mean of ten tables (+0.032, +0.026) or among `zhum` alone.
-  What repeats over seeds still counts. With both seeds, practice among others gains among payers (`mn` - `st`, two pairs: +0.08 to +0.15 at `payc` and `zapc`) and loses among withholders (-0.04 to -0.11 at `rlc` and `zac`). Among `zhum` seven of eight figures are positive, +0.03 on average.
+  What repeats over seeds still counts. With both seeds, practice among others gains among payers (`mn` - `st`, two pairs: +0.08 to +0.15 at `payc` and `zapc`) and loses among withholders (-0.04 to -0.11 at `rlc` and `zac`). Among `zhum`, counting `mq` - `st` as well, seven of eight figures are positive, +0.03 on average.
 - **Pulled four times as hard towards human play, a network plays nearly as people do and is far stronger than the clone.** `zhum` is `zac` after an hour of self-play (241 iterations) with KL weight 0.2 to the clone of half A. On the other half of the games, which it never saw:
 
   | Network | Picks the human's move | In stock rounds | Nats a human move | Gives the human's move under 1% | Different first four floats in 48 games |
