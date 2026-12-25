@@ -680,6 +680,18 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | Alone among `cloneB`: `mqsc`, `mqc` | +0.700, +0.722 | +0.675, +0.681 | +0.629, +0.640 | +0.433, +0.454 |
 
   On the mean of the three styles they are within 0.03 after the auction. The openings differ by 0.25 among `wf47`, which rests on one auction (below).
+- **A stronger payer for that fifth can be trained apart in 720 iterations.** `payc` is `std` and 480 iterations of self-play with the chance to withhold held at 2% or less, then 240 small steps. From the opening, SR1 and quarters 1 and 2:
+
+  | | Opening | SR1 | Quarter 1 | Quarter 2 |
+  |---|---|---|---|---|
+  | `payc` v `cool2`, two against two (± 0.01) | +0.134 | +0.041 | +0.022 | +0.016 |
+  | `cool2` alone among three `payc` (± 0.017) | -0.122 | -0.102 | -0.076 | -0.044 |
+  | `std` alone among `payc` | -0.061 | -0.038 | -0.010 | +0.008 |
+  | `mqc` alone among `payc` | +0.088 | +0.029 | +0.011 | +0.064 |
+  | `mnd` alone among `payc` | +0.076 | +0.072 | +0.103 | +0.081 |
+  | `payc` alone among three `stc`, withholders | -0.490 | -0.480 | -0.448 | -0.290 |
+
+  None of the three has met it, and the order among it is that among the other payers: practice among others in half the games, in a fifth, none. It is the payer to use in a long run, beside a strong withholder.
 - **The ranking holds at 3 and 5 players, and a lone seat's style matters more the more others there are.** One seat of `stc` / `mqc` against the rest from the opening, quarter 1 and quarter 2 (± 0.02; human positions from the training file, of only 7 games at 5 players):
 
   | Against | 3 players | 4 players | 5 players |
