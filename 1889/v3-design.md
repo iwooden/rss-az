@@ -901,7 +901,19 @@ The aim is one network that plays well whatever the others do: among payers, amo
 - **Our stand-ins for people withhold too little.** People withhold at 12.2% of the dividends of the 87 games: 17 to 20% in phases 4 to 6, 1% in phase 2 and 4% at the end. At the same decisions of games it never saw the clone gives withholding 13.0%, but `zhum` 6.1%, `hum` 5.5% and `shumB` 4.7%; `std` gives 8.0%, `rlc` 9.5% and `payc` 0.
   Matches make it worse: they are played at temperature 0.5, which turns a chance of 20% into 6%, so there even the clones nearly always pay. **So every human-like table above is closer to a table of payers than people are,** and what practice against payers is worth among people is open. 
   **Pulled ten times as hard at dividends, a stand-in withholds nearly as people do.** `whum` is `zhum` after 40 more minutes of that (KL weight 2 at dividends, 0.2 elsewhere). On the games it never saw it gives withholding 10.8% (people 12.5%, `zhum` 6.1%), near people in every phase, and predicts their dividends slightly better than the clone does (0.306 nats against 0.316).
-  It is closer to people in the rest too: 74.2% first choice and 0.77 nats a move (`zhum` 73.8% and 0.82, the clone 75.2% and 0.67). It has fewer opening float orders than `zhum`: 11 different first fours in 48 games against 15. It replaces `zhum`, at its own odds (temperature 1); scores among three of it are being measured.
+  It is closer to people in the rest too: 74.2% first choice and 0.77 nats a move (`zhum` 73.8% and 0.82, the clone 75.2% and 0.67). It has fewer opening float orders than `zhum`: 11 different first fours in 48 games against 15. It replaces `zhum`, at its own odds (temperature 1); one seat alone among three of it, from SR1 / quarter 1 (± 0.01):
+
+  | | among `whum` | among `zhum` | among `cloneB` |
+  |---|---|---|---|
+  | `scc` | +0.59 / +0.53 | +0.46 / +0.43 | +0.82 / +0.75 |
+  | `sp` | +0.58 / +0.55 | +0.47 / +0.43 | +0.82 / +0.76 |
+  | `go1`, the pilot | +0.57 / +0.54 | +0.46 / +0.45 | +0.81 / +0.75 |
+  | `mnd` | +0.57 / +0.56 | +0.48 / +0.42 | +0.81 / +0.76 |
+  | `std` | +0.53 / +0.50 | +0.45 / +0.39 | +0.81 / +0.75 |
+  | `rlc`, a withholder | +0.48 / +0.47 | +0.35 / +0.37 | +0.80 / +0.73 |
+  | `payc`, never withholds | +0.46 / +0.46 | +0.31 / +0.30 | +0.82 / +0.77 |
+
+  All stand-ins play at temperature 1. Both specialists trail the networks that practiced against several styles by about 0.1 among `whum`. The best four are level: the pilot's gain among networks does not show here. The clone is too weak to tell any of them apart.
   There will be no more human games to learn from: the maintainers of 18xx.games will not export any, and their rules forbid scraping. The 87 on disk are what there is.
 - **The networks already withhold more among payers, and practice among payers makes them do it more.** Share of dividends at which one seat wants to withhold (chance above 1/2), 48 games from the opening, ± 1 to 3 points:
 
