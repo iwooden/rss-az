@@ -862,6 +862,8 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   Three of them hold a strong network to +0.23 to +0.36 (three clones: +0.66 to +0.72, three `hum`: -0.06 to +0.17). It still floats TR last but one, where people float it third on average. It is the best stand-in for people so far, and replaces `hum` in the tests below.
   From SR1 / quarter 1 of the fresh games: `scc` +0.36 / +0.34, `mnd` +0.35 / +0.32, `ssl` and `mqc` +0.32 / +0.30, `std` +0.30 / +0.26, `stc` +0.27 / +0.26, `rlc` +0.23 / +0.23 (± 0.011).
+  **It repeats:** `shumB`, from `std` towards the clone of the other half, picks the human's move in 73.4% of the games it never saw (0.86 nats, 4.1% under 1%), is level with `zhum` (-0.030 ± 0.016 alone, -0.010 ± 0.010 two against two), and gives the networks the same marks:
+  `mnd` +0.39 / +0.33, `scc` +0.38 / +0.34, `std` +0.36 / +0.32, `mqc` +0.34 / +0.30, `ssl` +0.32 / +0.32, `rlc` +0.24 / +0.23. The two are twins once more: `zhum` gives `shumB`'s moves 0.41 nats, where `shumB` itself has 0.37. So they are one stand-in, not two samples of people.
   Here practice among others helps (`mnd` - `std` +0.05 / +0.06, `mqc` - `stc` +0.04 / +0.04, ± 0.015). At a table of one each of `zac`, `zapc` and `zhum` the order is the same but the gaps small: `scc` +0.38 / +0.30, `std` +0.35 / +0.32, `stc` +0.31 / +0.28.
 - **Among three of `hum` the auction decides, and practice at mixed tables gives nothing after it.** One seat against three `hum`, which none of them has met (± 0.02):
 
