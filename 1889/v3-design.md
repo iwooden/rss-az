@@ -1119,7 +1119,6 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   **A long mean helps every run tried, and can stand in for the small steps at the end.** At the nine tables, SR1 / quarter 1: `gs` (self-play for the same length as `go1`'s second half) +0.023 / +0.018 on its own last checkpoint (`so_gs36`); the large-step
   half of `rlc`'s run, averaged, +0.008 / +0.023 on `rlc`, which ended in 240 small-step iterations; `scc`'s, averaged, level with `scc` (0.000 / +0.003). A third round of averaging every 240 iterations added nothing (`br3` - `br2` -0.005 / -0.005).
   **With the noise averaged out, what opponents add is plainer:** `so_t36` (a fifth of the environments among strong payers) against `so_gs36` (self-play), +0.065 / +0.062, most of it among `cool2` and `payc`, and +0.028 / +0.014 among `whum`.
-  Running overnight: `go1` itself for 4,320 more iterations, to see whether its means over 2,160 keep rising (`so_q3`, `so_q4`).
 - **Running, 26 to 28 December: does the network's design hold the recipe back?** The earlier tests of size, of a readout per decision and of a separate value network (2.13, 2.14) were short, mostly started from copies of a
   small network, came before the present recipe, and were judged two against two; and "weaker for the same time" counts for less once more time gains nothing. So each is tested again, alone, in pairs and all together, as the
   whole recipe from random weights: 300 iterations with GAE targets, 660 with final results, 480 with the withholding floor, 2,880 small steps with a fifth of the environments among `payc` or `ssl`.
@@ -1138,6 +1137,10 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   Fixed before any result: they are compared at equal iterations, so equal decisions played (131,072 an iteration, 566 million in all), **not at equal time**. The measure is a lone seat on the 512 fresh positions, the mean of the nine
   tables from SR1 and quarter 1, for the mean weights of stage 4's last 2,160 iterations; the human-like tables beside it. A change's effect is the mean of its four paired differences (with and without it, all else equal), which halves
   the luck of single runs; one pair below 0.03 says nothing. The same lone seat is also scored at 3 and at 5 players, on 512 fresh games each, since the network has to serve all three counts. The means over stage 4's two halves show whether a design is still rising at the end.
+
+  **The control's result (`so_Ca`), SR1 / quarter 1, ± about 0.006:** +0.074 / +0.031 on the mean of `rlc`'s second half, the older recipe at the same length, so the recipe is worth that much (two against two they looked level). But it is -0.252 / -0.226 behind `so_all`,
+  whose line has two to four times the iterations, and it still climbs fast: the mean of stage 4's second half is +0.112 / +0.096 on its first half's, 1,440 iterations earlier, where the pilot's line now gains about 0.02 in 4,320.
+  **So this test measures how fast a design climbs, not where it ends.** A design that loses here but rises more steeply over stage 4 has to be carried on before it is dropped.
   **A fresh payer does not break it.** `gr` is the second half with `pagc`, a payer made from the pilot's own middle, in `payc`'s place: +0.008 / +0.001 on the middle at the nine tables, and two against two level with `go1`'s end. `pagc` is no stronger than `payc` (-0.014 / +0.011).
 - In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
 
