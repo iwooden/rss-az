@@ -1161,6 +1161,18 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   repeat the same position. The higher bonus did not keep the bidding varied and left the network level with `flc`. Under test: extra practice of the auction alone.
 - **The move audit finds blunders, not habits.** It plays out alternatives with the network's own policy in every seat, so a move that pays only if the
   player or the table then plays differently looks bad.
+- **Cities are left unbuilt and tokens unplaced (found by the user in a game of `go1`, December 26).** Ends of 4-player games, 128 of self-play for each network (T 0.5):
+
+  | | Tokens left, of 8 that can be bought | Tokens on I4 | I4 brown | F9 brown |
+  |---|---|---|---|---|
+  | Humans (33 games) | 0.48 | 1.06 | 85% | 91% |
+  | `go1` | 2.80 | 0.23 | 43% | 49% |
+  | `so_all` | 2.21 | 1.38 | 59% | 58% |
+
+  In that game I4 could be laid on 30 track turns and never was. In 18 of them it added nothing to the company's next run, the only gain the inputs show. The president of KO and KU stood to gain most from it, about ¥125 a round once
+  brown against ¥88 for the player who beat them by ¥82. Played out by `so_all`, withholding once with KO, then building I4 and placing its token there, was worth ¥80 to ¥107 to them (+0.03 to +0.04, too late to leave last place), though
+  withholding without the rest cost 0.14 to 0.17. On their earlier turns building I4 was even or worse, by up to 0.6. So the move audit rates track and tokens as nearly fine, since it changes one move at a time.
+  **Inferred:** the network needs to see what a city will be worth once upgraded, and what a token takes from rivals (D6 has the rivals' route gains). Not yet known: what the habit costs in strength.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
   dropped, like withholding, are effectively gone. **Inferred:** this also weakens search on top of it.
 - **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
