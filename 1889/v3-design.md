@@ -1102,7 +1102,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   From SR1 it is ahead of the parent at all nine tables (by 0.01 to 0.08), withholders and payers alike. Among three `whum` it is level with the pilot's end (+0.017 / +0.009) and behind `gh`.
   **It repeats on another family.** `so_nine` is the mean of nine children of `stc` with 480 small steps each (`std`, `sp` and `wp` with both seeds, `mzp`, `mz`, `hd`): ahead of seven of them by 0.02 to 0.07 on the mean of the tables, and level with the two best, `sp` and `sp2`. So a mean is worth 0.03 to 0.04 more than its members are on average, for no training but theirs.
   Not yet known: whether the mean of one run's own checkpoints does the same for a third of the training (`so_t36`), and whether averaging every 240 iterations adds up (`br3`: three branches a round, 2,160 iterations in all). An older mean of a run's last four checkpoints at the larger steps was worse than its last one (`ras_av`).
-  Also running: the second half against a payer made from the pilot's own middle (`gr`); two against two it is level with `go1`'s.
+  **A fresh payer does not break it.** `gr` is the second half with `pagc`, a payer made from the pilot's own middle, in `payc`'s place: +0.008 / +0.001 on the middle at the nine tables, and two against two level with `go1`'s end. `pagc` is no stronger than `payc` (-0.014 / +0.011).
 - In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
 
 **While it runs:** a day first, the week only if the day still gains. Measure every 2,000 iterations or so (4 hours): the run itself if it takes small steps throughout (2.14), else a branch of 240 small-step iterations.
