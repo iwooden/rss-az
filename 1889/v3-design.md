@@ -1088,7 +1088,20 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   **Small steps are not what stops it.** `gb2` repeats the second half as 1,440 iterations at 2e-4 and 720 at 5e-5. Alone at the nine tables it stands at -0.019 / -0.022 (± 0.005) against the pilot's middle, which one pair of runs cannot tell from nothing; two against two it gains 0.01 on it from SR1 on, and is behind the pilot's end by 0.02 to 0.04.
   **Nor does half the practice among a balanced mix clearly break it.** `gh` is the second half with half the environments among three `payc`, `rlc` or `zhum`. Two against two it is level with the pilot's middle; alone at the nine tables it stands at +0.020 / +0.009 on it, under the 0.03 that luck gives.
   It moves by table: +0.04 to +0.06 among all three payers, two of them unmet, +0.07 / +0.05 among `zhum`, -0.05 / -0.03 among `hum`. Among three `whum` it has the best score yet, +0.63 / +0.58 against +0.57 / +0.54 for the pilot's end, but `whum` was made from `zhum`, which `gh` practiced against; human-leaning networks of other lines are to tell.
-  Running: the second half again against a payer made from the pilot's own middle (`gr`), and in three branches averaged every 240 iterations (`br3`).
+  **The mean of the weights of several second halves passes it.** `so_go` is the mean of `go1`'s end, `gb2` and `gh`, each trained for 2,160 iterations from the pilot's middle. One seat alone at the nine tables of the fresh games, from SR1 / quarter 1 (± 0.005):
+
+  | `so_go` against | Mean of nine tables |
+  |---|---|
+  | the pilot's middle, their parent | +0.049 / +0.029 |
+  | `go1`'s end | +0.047 / +0.024 |
+  | `gb2`, larger steps | +0.063 / +0.048 |
+  | `gh`, the balanced mix | +0.021 / +0.014 |
+  | `scc` | +0.082 / +0.077 |
+
+  From SR1 it is ahead of the parent at all nine tables (by 0.01 to 0.08), withholders and payers alike. Among three `whum` it is level with the pilot's end (+0.017 / +0.009) and behind `gh`.
+  **It repeats on another family.** `so_nine` is the mean of nine children of `stc` with 480 small steps each (`std`, `sp` and `wp` with both seeds, `mzp`, `mz`, `hd`): ahead of seven of them by 0.02 to 0.07 on the mean of the tables, and level with the two best, `sp` and `sp2`. So a mean is worth 0.03 to 0.04 more than its members are on average, for no training but theirs.
+  Not yet known: whether the mean of one run's own checkpoints does the same for a third of the training (`so_t36`), and whether averaging every 240 iterations adds up (`br3`: three branches a round, 2,160 iterations in all). An older mean of a run's last four checkpoints at the larger steps was worse than its last one (`ras_av`).
+  Also running: the second half against a payer made from the pilot's own middle (`gr`); two against two it is level with `go1`'s.
 - In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
 
 **While it runs:** a day first, the week only if the day still gains. Measure every 2,000 iterations or so (4 hours): the run itself if it takes small steps throughout (2.14), else a branch of 240 small-step iterations.
