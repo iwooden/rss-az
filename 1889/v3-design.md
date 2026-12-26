@@ -1164,6 +1164,17 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   out 64 times an option. The best option beats the first choice by 0.219 ± 0.053 for `finlong` at 1,440 iterations, by 0.069 ± 0.021 for `flc` (the same after an hour more of self-play) and
   by 0.105 ± 0.024 for `aent` (the same hour with six times the entropy bonus there), against 0.040 ± 0.006 for `finlong` over all kinds of decision. The errors allow for auctions that
   repeat the same position. The higher bonus did not keep the bidding varied and left the network level with `flc`. Under test: extra practice of the auction alone.
+- **By area, the auction and track are where the strongest network, `so_all`, leads human play least.** Gain = how much better the best option was than the network's choice, played out one move at a time (± clustered by position). Swap = the change in its lone-seat score
+  from the opening when a clone of human play decides that area for it, at tables of `payc` and of `whum`:
+
+  | Area | Decisions a seat and game | Gain a decision, own games | From human positions | Swap |
+  |---|---|---|---|---|
+  | Auction | 4 | 0.061 ± 0.012 | 0.049 ± 0.014 | -0.07, -0.03 |
+  | Stock rounds | 79 | 0.028 ± 0.012 | 0.022 ± 0.009 | -0.82, -0.91 |
+  | Track | 29 | 0.010 ± 0.004 | 0.009 ± 0.004 | -0.08, -0.14 |
+  | Other OR moves | 44 | 0.027 ± 0.007 | 0.015 ± 0.004 | -1.03, -0.98 |
+
+  The audit misses plans of several moves, so it flatters track and tokens (next points). The clone's trains may also fit the network's stock play badly, which would exaggerate that swap.
 - **The move audit finds blunders, not habits.** It plays out alternatives with the network's own policy in every seat, so a move that pays only if the
   player or the table then plays differently looks bad.
 - **Cities are left unbuilt and tokens unplaced (found by the user in a game of `go1`, December 26).** Ends of 4-player games, 128 of self-play for each network (T 0.5):
