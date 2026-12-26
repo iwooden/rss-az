@@ -446,6 +446,11 @@ main policy prefers.
 
   Its value error on human positions is the same as `c1`'s (0.222 against 0.221).
 
+- **A second rule, `auction_minimum_bids` (the user's idea; built, off by default, not yet trained with):** no prices. A normal turn bids the minimum, on privates the player has no bid on; a closed auction offers the minimum raise or the drop.
+  Humans hardly use what it removes: 7 second bids and 5 bids over the minimum in all 100 games on disk. Each player bids at most once on a private before its closed auction, so other bids cannot put off the capped purchase for long: at most
+  4 such bids a player in random play, against 12 to 26 without the rule. It makes `auction_no_self_raise` redundant. Of `auction_no_stalling`, the limit of twice face then acts only in closed auctions, which otherwise stop only at the players' cash.
+  A game with human players must run with it off, as for the other policy options; a bot still sees the position under its own rule.
+
 ### 2.11 Training on a third of the decisions
 
 Most decisions teach the policy nothing. **Measured** on 48,000 self-play decisions of `g1`: 65% have an entropy below 0.01, and the 5% with the largest
@@ -1173,7 +1178,8 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   brown against ¥88 for the player who beat them by ¥82. Played out by `so_all`, withholding once with KO, then building I4 and placing its token there, was worth ¥80 to ¥107 to them (+0.03 to +0.04, too late to leave last place), though
   withholding without the rest cost 0.14 to 0.17. On their earlier turns building I4 was even or worse, by up to 0.6. So the move audit rates track and tokens as nearly fine, since it changes one move at a time.
   **Inferred:** the network needs to see what a city will be worth once upgraded, and what a token takes from rivals (D6 has the rivals' route gains).
-  **Placing more tokens is not the cure:** one seat of `go1` or `so_all` made to place a token whenever it could left about as few as humans (0.41 for `so_all`) and scored 0.03 lower on average over three tables and three stages (± about 0.01);
+  **Placing more tokens is not the cure:** one seat of `go1` or `so_all` made to place a token whenever it could scored 0.03 lower on average over three tables and three stages (± about 0.01),
+  though `so_all`, with every seat made to, leaves as few as humans (0.41);
   a mild push changed nothing, and never placing cost 0.09. The network chose the places, and its opponents were networks, so better places and opponents who block are untested.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
   dropped, like withholding, are effectively gone. **Inferred:** this also weakens search on top of it.
