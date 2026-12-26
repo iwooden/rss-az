@@ -1172,7 +1172,9 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   In that game I4 could be laid on 30 track turns and never was. In 18 of them it added nothing to the company's next run, the only gain the inputs show. The president of KO and KU stood to gain most from it, about ¥125 a round once
   brown against ¥88 for the player who beat them by ¥82. Played out by `so_all`, withholding once with KO, then building I4 and placing its token there, was worth ¥80 to ¥107 to them (+0.03 to +0.04, too late to leave last place), though
   withholding without the rest cost 0.14 to 0.17. On their earlier turns building I4 was even or worse, by up to 0.6. So the move audit rates track and tokens as nearly fine, since it changes one move at a time.
-  **Inferred:** the network needs to see what a city will be worth once upgraded, and what a token takes from rivals (D6 has the rivals' route gains). Not yet known: what the habit costs in strength.
+  **Inferred:** the network needs to see what a city will be worth once upgraded, and what a token takes from rivals (D6 has the rivals' route gains).
+  **Placing more tokens is not the cure:** one seat of `go1` or `so_all` made to place a token whenever it could left about as few as humans (0.41 for `so_all`) and scored 0.03 lower on average over three tables and three stages (± about 0.01);
+  a mild push changed nothing, and never placing cost 0.09. The network chose the places, and its opponents were networks, so better places and opponents who block are untested.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
   dropped, like withholding, are effectively gone. **Inferred:** this also weakens search on top of it.
 - **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
