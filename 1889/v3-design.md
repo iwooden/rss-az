@@ -1116,6 +1116,16 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   **The strongest network so far is the mean of three runs' long means** (`so_all`: 36 epochs each of `go1`, `gh` and `gr`): +0.058 / +0.047 on the pilot's middle, and +0.024 / +0.019 on the pilot's own long mean.
   **Doubling the pilot's training does as well as those three branches:** the mean of its iterations 6,480 to 8,640 (`so_q4`) is +0.025 / +0.015 on that of 2,160 to 4,320 (`so_t36`), and level with `so_all` (+0.001 / -0.003). So a longer run still pays, slowly: about 0.02 for 4,320 iterations. Two against two the same step looks
   larger (+0.14 from the opening, +0.05 at SR1, +0.04 and +0.03 at quarters 1 and 2).
+  **But past about 7,300 iterations the gain is only against networks like our own.** From `so_sc36` (the middle of its window at 7,320 iterations of its line) to `so_q4` (16,200), SR1 / quarter 1, ± 0.01:
+
+  | Alone among | Change |
+  |---|---|
+  | Payers (`payc`, `zapc`, `cool2`) | +0.149 / +0.153 |
+  | Withholders (`rlc`, `zac`) | +0.202 / +0.164 |
+  | Networks that lean on human play (`zhum`, `hum`, `whum`) | -0.013 / +0.003 |
+
+  Before that all three kinds still gained (`so_sc36` on `so_Cl`: +0.12 / +0.08 among the human-leaning). `so_all`, one of whose branches trained among `zhum`, has +0.040 from quarter 1. Two of the nine tables are human-leaning and the mean of nine hides this, so **a longer run of this recipe can't be expected to play people better**. The three
+  stand-ins all come from the same 87 games, so whether it holds for people is not known.
   **A long mean helps every run tried, and can stand in for the small steps at the end.** At the nine tables, SR1 / quarter 1: `gs` (self-play for the same length as `go1`'s second half) +0.023 / +0.018 on its own last checkpoint (`so_gs36`); the large-step
   half of `rlc`'s run, averaged, +0.008 / +0.023 on `rlc`, which ended in 240 small-step iterations; `scc`'s, averaged, level with `scc` (0.000 / +0.003). A third round of averaging every 240 iterations added nothing (`br3` - `br2` -0.005 / -0.005).
   **With the noise averaged out, what opponents add is plainer:** `so_t36` (a fifth of the environments among strong payers) against `so_gs36` (self-play), +0.065 / +0.062, most of it among `cool2` and `payc`, and +0.028 / +0.014 among `whum`.
@@ -1140,7 +1150,8 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
   **The control's result (`so_Ca`), SR1 / quarter 1, ± about 0.006:** +0.074 / +0.031 on the mean of `rlc`'s second half, the older recipe at the same length, so the recipe is worth that much (two against two they looked level). But it is -0.252 / -0.226 behind `so_all`,
   whose line has two to four times the iterations, and it still climbs fast: the mean of stage 4's second half is +0.112 / +0.096 on its first half's, 1,440 iterations earlier, where the pilot's line now gains about 0.02 in 4,320.
-  **So this test measures how fast a design climbs, not where it ends.** A design that loses here but rises more steeply over stage 4 has to be carried on before it is dropped.
+  **So this test measures how fast a design climbs, not where it ends.** The averaged networks of all our lines lie close to one curve, about +0.12 / +0.11 for each doubling of the iterations (from 2,160 to 16,200, residuals up to 0.02), and the control is on it. The two halves of stage 4 are too
+  close together to rank the designs by slope, so the best designs have to be carried on, with the control, before one is dropped or chosen.
   **A fresh payer does not break it.** `gr` is the second half with `pagc`, a payer made from the pilot's own middle, in `payc`'s place: +0.008 / +0.001 on the middle at the nine tables, and two against two level with `go1`'s end. `pagc` is no stronger than `payc` (-0.014 / +0.011).
 - In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
 
