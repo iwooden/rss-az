@@ -1114,6 +1114,8 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   **Averaging every 240 iterations does not add up.** Three branches of 240 iterations, their mean, and again from there: after one round +0.018 / +0.012 on the pilot's middle at the nine tables (`br1`), after two +0.014 / +0.011 (`br2`), half of what `so_t36` has. The window has to be long.
   **The averaged pilot still rises, slowly:** its mean over epochs 54-71 against 18-35, 2,160 iterations apart, +0.012 / +0.013 (`so_l18`, `so_e18`), less than one pair of runs can prove.
   **The strongest network so far is the mean of three runs' long means** (`so_all`: 36 epochs each of `go1`, `gh` and `gr`): +0.058 / +0.047 on the pilot's middle, and +0.024 / +0.019 on the pilot's own long mean.
+  **Doubling the pilot's training does as well as those three branches:** the mean of its iterations 6,480 to 8,640 (`so_q4`) is +0.025 / +0.015 on that of 2,160 to 4,320 (`so_t36`), and level with `so_all` (+0.001 / -0.003). So a longer run still pays, slowly: about 0.02 for 4,320 iterations. Two against two the same step looks
+  larger (+0.14 from the opening, +0.05 at SR1, +0.04 and +0.03 at quarters 1 and 2).
   **A long mean helps every run tried, and can stand in for the small steps at the end.** At the nine tables, SR1 / quarter 1: `gs` (self-play for the same length as `go1`'s second half) +0.023 / +0.018 on its own last checkpoint (`so_gs36`); the large-step
   half of `rlc`'s run, averaged, +0.008 / +0.023 on `rlc`, which ended in 240 small-step iterations; `scc`'s, averaged, level with `scc` (0.000 / +0.003). A third round of averaging every 240 iterations added nothing (`br3` - `br2` -0.005 / -0.005).
   **With the noise averaged out, what opponents add is plainer:** `so_t36` (a fifth of the environments among strong payers) against `so_gs36` (self-play), +0.065 / +0.062, most of it among `cool2` and `payc`, and +0.028 / +0.014 among `whum`.
@@ -1161,6 +1163,13 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   under about 0.14 at one table from SR1 is not established. What holds is what repeats over several tables, stages and pairs of runs. 2.14 has the main comparisons again on 512 fresh games, where the errors are honest.
 - **Only 32% of the training games have 4 players,** the only count most tests use: 38% have 3 and 30% have 5. The mix seems to matter little: `mq5` (`mq` with 60% of the games from the opening at 5 players and 20% at 4) is level with `mq` after the auction at 3, 4 and 5 players,
   two against two (within 0.017, ± 0.01 to 0.015), and is ahead by 0.098 and 0.148 only from the opening at 4 and 3, where one auction decides. Alone at 5 players it gains 0.02 on average after the auction, which is not established either.
+  **The order found at 4 players holds at 3 and 5** (December 26; one seat alone, 512 fresh games a cell, mean of eight tables, ± 0.007 or less):
+
+  | SR1 / quarter 1 | 3 players | 4 players | 5 players |
+  |---|---|---|---|
+  | `so_all` - `go1` | +0.059 / +0.019 | +0.054 / +0.038 | +0.054 / +0.033 |
+  | `go1` - `scc` | +0.071 / +0.082 | +0.047 / +0.031 | +0.039 / +0.045 |
+  | `so_all` - `scc` | +0.131 / +0.100 | +0.101 / +0.069 | +0.093 / +0.078 |
 - **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
 - **Buying, bidding or passing in the company auction may be the weakest part of the network's play, but the size varies between checkpoints.** The move audit plays decisions of a network's own games
   out 64 times an option. The best option beats the first choice by 0.219 ± 0.053 for `finlong` at 1,440 iterations, by 0.069 ± 0.021 for `flc` (the same after an hour more of self-play) and
