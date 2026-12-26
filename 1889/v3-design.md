@@ -923,7 +923,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
   | `rlc`, a withholder | +0.48 / +0.47 | +0.35 / +0.37 | +0.80 / +0.73 |
   | `payc`, never withholds | +0.46 / +0.46 | +0.31 / +0.30 | +0.82 / +0.77 |
 
-  All stand-ins play at temperature 1. Both specialists trail the networks that practiced against several styles by about 0.1 among `whum`. The best four are level: the pilot's gain among networks does not show here. The clone is too weak to tell any of them apart.
+  All stand-ins play at temperature 1. Both specialists trail the networks that practiced against several styles by about 0.1 among `whum`. The best four are level: the pilot's gain among networks does not show here. Practice against a strong payer does: `sp` over `std` is +0.047 / +0.049 among `whum`, and +0.046 / +0.059 with the second seed; against the weak payer it is +0.001 / +0.036 (`wp2` over `std2`). The clone is too weak to tell any of them apart.
   There will be no more human games to learn from: the maintainers of 18xx.games will not export any, and their rules forbid scraping. The 87 on disk are what there is.
 - **The networks already withhold more among payers, and practice among payers makes them do it more.** Share of dividends at which one seat wants to withhold (chance above 1/2), 48 games from the opening, ± 1 to 3 points:
 
