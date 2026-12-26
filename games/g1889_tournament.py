@@ -22,7 +22,7 @@ from games.g1889_starts import engine_options
 if TYPE_CHECKING:
     from train.config import TrainingConfig
 
-SEAT_OPTIONS = ("auction_no_self_raise", "auction_no_stalling", "no_voluntary_bankruptcy")
+SEAT_OPTIONS = ("auction_no_self_raise", "auction_no_stalling", "auction_minimum_bids", "no_voluntary_bankruptcy")
 
 
 def _describe(options: dict[str, Any]) -> str:

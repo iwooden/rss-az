@@ -365,7 +365,8 @@ cdef class GameState:
     def __cinit__(self, int num_players, bint _alloc=True, int max_players=0,
                   bint private_sale_same_president=False, bint train_sale_same_president=False,
                   int auction_pass_payout_cap=0, bint auction_no_self_raise=False,
-                  bint auction_no_stalling=False, bint no_voluntary_bankruptcy=False):
+                  bint auction_no_stalling=False, bint auction_minimum_bids=False,
+                  bint no_voluntary_bankruptcy=False):
         max_players = _validate_storage_players(num_players, max_players)
         self.max_players = max_players
         self.private_sale_same_president = private_sale_same_president
@@ -373,6 +374,7 @@ cdef class GameState:
         self.auction_pass_payout_cap = auction_pass_payout_cap
         self.auction_no_self_raise = auction_no_self_raise
         self.auction_no_stalling = auction_no_stalling
+        self.auction_minimum_bids = auction_minimum_bids
         self.no_voluntary_bankruptcy = no_voluntary_bankruptcy
         if _alloc:
             _reset_storage(self, num_players, max_players)

@@ -1,6 +1,6 @@
 """What ``train.ppo`` needs from 1889 beyond its ``games.Game``: a parallel
-environment's game statistics, the withholding probe, and the human positions
-its matches start from."""
+environment's game statistics, the bids it settles itself, the withholding probe,
+and the human positions its matches start from."""
 
 from __future__ import annotations
 
@@ -74,6 +74,14 @@ class GameStats:
             max(scores), sum(scores) / len(scores),
             self._auction_decisions, self._auction_max_spent,
         )
+
+
+def settled_bid(state: GameState) -> int:
+    """BID's id if ``state``'s ``auction_minimum_bids`` leaves one amount for the
+    private just selected, else -1. The driver makes that bid by itself under the
+    game's own options, but not under one seat's, nor at a start position."""
+    due = state.auction_minimum_bids and TURN.step(state) == K.STEP_BID and TURN.auction_private(state) < 0
+    return K.BID_POINT if due else -1
 
 
 def withhold_probe(game: Game) -> tuple[int, int]:

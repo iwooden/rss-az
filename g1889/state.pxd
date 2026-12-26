@@ -161,6 +161,7 @@ cdef class GameState:
     cdef int _auction_pass_payout_cap          # 0 = off; see the property
     cdef public bint auction_no_self_raise
     cdef public bint auction_no_stalling
+    cdef public bint auction_minimum_bids
     cdef public bint no_voluntary_bankruptcy
 
     cpdef void initialize_game(

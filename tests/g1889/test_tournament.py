@@ -11,6 +11,7 @@ import dataclasses
 import itertools
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,6 +19,8 @@ import numpy as np
 import pytest
 import torch
 
+import g1889.constants as K
+from g1889.entities.player import PLAYERS
 from g1889.entities.turn import TURN
 from games import get_game
 from games.g1889_tournament import SEAT_OPTIONS, EngineRules
@@ -295,12 +298,13 @@ def test_checkpoints_of_two_games_or_unlike_engine_options_are_refused(
         name: getattr(CONFIG, name)
         for name in (
             "private_sale_same_president", "train_sale_same_president", "auction_pass_payout_cap",
-            "auction_no_self_raise", "auction_no_stalling", "no_voluntary_bankruptcy",
+            "auction_no_self_raise", "auction_no_stalling", "auction_minimum_bids", "no_voluntary_bankruptcy",
         )
     })
     assert rules.describe() == (
         "private_sale_same_president=True, train_sale_same_president=True, auction_pass_payout_cap=1, "
-        "auction_no_self_raise=False, auction_no_stalling=False, no_voluntary_bankruptcy=False"
+        "auction_no_self_raise=False, auction_no_stalling=False, auction_minimum_bids=False, "
+        "no_voluntary_bankruptcy=False"
     )
     with pytest.raises(ValueError, match="different games: a.pt 1889, rss.pt rss"):
         _resolve_game_rules([a, entry("rss.pt", TrainingConfig())])
@@ -334,8 +338,8 @@ def test_a_game_drops_only_the_moves_every_checkpoint_was_trained_without():
         assert isinstance(resolved, EngineRules)
         return tuple(resolved.options[name] for name in SEAT_OPTIONS)
 
-    assert rules("v1", "v2", "v2b") == rules("v2b", "v2") == (False, False, False)
-    assert rules("v2b", "v2b") == (True, False, True)
+    assert rules("v1", "v2", "v2b") == rules("v2b", "v2") == (False, False, False, False)
+    assert rules("v2b", "v2b") == (True, False, False, True)
     mixed = _resolve_game_rules([entries["v2"], entries["v2b"]])
     assert [mixed.seat(entries[name].config, None, 4, 5)[2] for name in ("v2", "v2b")] == [
         "", "searches with auction_no_self_raise=True, no_voluntary_bankruptcy=True",
@@ -392,6 +396,40 @@ def test_each_seat_searches_under_its_own_move_filters(monkeypatch, num_players)
     assert min(removed.values()) > 0
 
 
+@pytest.mark.parametrize("num_players", [3, 4, 5])
+def test_a_seat_with_minimum_bids_searches_no_prices(monkeypatch, num_players):
+    """Random games of v2 and of v2 with ``auction_minimum_bids``: the second never
+    searches the amount of a bid, and only v2 bids over the minimum or twice."""
+    configs = {"v2": V2_CONFIG, "minimum": dataclasses.replace(V2_CONFIG, auction_minimum_bids=True)}
+    rules = _resolve_game_rules([ModelEntry(Path(n), 0, None, c, n) for n, c in configs.items()])
+    assert isinstance(rules, EngineRules) and not rules.options["auction_minimum_bids"]
+    searched: Counter[tuple[str, str]] = Counter()
+
+    def fake_run_search(game, state, evaluator, mcts_config, rng, *, state_pool=None):
+        del game, mcts_config, state_pool
+        legal = _policy_actions(state)
+        assert state.auction_minimum_bids == (evaluator == "minimum")
+        if TURN.step(state) == K.STEP_BID:
+            closed = TURN.auction_private(state) >= 0
+            searched[evaluator, "raise" if closed else "amount"] += 1
+            assert evaluator == "v2" or (closed and legal == [K.BID_DROP, K.BID_POINT])
+        elif TURN.step(state) == K.STEP_AUCTION:
+            bidding = PLAYERS[TURN.active_player(state)]
+            again = [a for a in legal if a >= K.AUCTION_BID and bidding.bid(state, a - K.AUCTION_BID + 1)]
+            searched[evaluator, "second bid"] += len(again)
+        return SimpleNamespace(legal_actions=np.array(legal), visit_counts=rng.random(len(legal)))
+
+    monkeypatch.setattr(tournament, "run_search", fake_run_search)
+    players = [ModelPlayer(evaluator, MCTSConfig(num_simulations=1, num_players=num_players), view)
+               for evaluator, view, _ in (rules.seat(c, n, num_players, 5) for n, c in configs.items())]
+    for seed in range(6):
+        tournament._play_game(
+            get_game(rules.game_config(V2_CONFIG)), players, [seat % 2 for seat in range(num_players)], num_players, 5,
+            seed, np.random.default_rng(seed), None,  # type: ignore[arg-type]
+        )
+    assert set(+searched) == {("v2", "amount"), ("v2", "raise"), ("v2", "second bid"), ("minimum", "raise")}
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("workers", [1, 2])
 def test_v2b_plays_v1_and_v2(checkpoints, monkeypatch, capsys, workers):
@@ -401,5 +439,6 @@ def test_v2b_plays_v1_and_v2(checkpoints, monkeypatch, capsys, workers):
         "--sample-moves", "10", "--workers", str(workers),
     )
     assert "All 6 games completed" in out
-    assert "auction_no_self_raise=False, auction_no_stalling=False, no_voluntary_bankruptcy=False" in out
+    assert ("auction_no_self_raise=False, auction_no_stalling=False, auction_minimum_bids=False, "
+            "no_voluntary_bankruptcy=False") in out
     assert out.count("; searches with auction_no_self_raise=True, no_voluntary_bankruptcy=True") == 1

@@ -301,8 +301,9 @@ def test_networks_with_and_without_the_dividend_record_play_a_match(config):
 
 
 def test_a_match_counts_every_game_and_seats_both_models(config):
-    """A plays its first legal move and B a random one, so A's turns can be told from B's."""
-    turns = {"a": 0, "b": 0}
+    """A plays its first legal move and B a random one, so A's turns can be told from B's.
+    A was trained with ``auction_minimum_bids`` and B without, so only B is asked for a bid's amount."""
+    turns, bid = {"a": 0, "b": 0}, get_game(config).policy.offsets[int(K.DPHASE_BID)]
 
     class Fixed(torch.nn.Module):
         def __init__(self, name: str) -> None:
@@ -311,11 +312,13 @@ def test_a_match_counts_every_game_and_seats_both_models(config):
 
         def forward(self, inputs: torch.Tensor, legal: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
             turns[self.name] += len(inputs)
+            assert self.name == "b" or not (legal[:, bid + K.BID_POINT] & ~legal[:, bid + K.BID_DROP]).any()
             logits = torch.zeros(legal.shape).masked_fill(~legal, -1e9)
             return logits, torch.zeros(len(inputs), 5)
 
     loose = dataclasses.replace(config, auction_no_stalling=False, auction_no_self_raise=False)
-    a, b = Player("a", Fixed("a"), config), Player("b", Fixed("b"), loose)
+    strict = dataclasses.replace(config, auction_minimum_bids=True)
+    a, b = Player("a", Fixed("a"), strict), Player("b", Fixed("b"), loose)
     results = play_match(a, b, games=16, positions=("opening", "q3"), num_workers=2)
     assert sum(r.games for r in results.values()) == 36  # 32, rounded up to whole sets of seatings
     assert results["opening"].stats["from_opening"] == 1 and results["q3"].stats["from_opening"] == 0

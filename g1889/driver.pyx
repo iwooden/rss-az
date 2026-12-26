@@ -56,7 +56,8 @@ cdef class GameDriver:
         above it is a choice (§6): forcing it would hide them from a human whose
         off-grid bid left a range narrower than a grid step. When the policy
         drops legal grid points (the pass cap), self-play never uses exact
-        amounts, so its one point is forced."""
+        amounts, so its one point is forced; so is a bid's under
+        ``auction_minimum_bids``, whatever the range."""
         cdef uint16_t ids[46]  # MAX_ACTION_SIZE
         cdef int count = enumerate_policy_actions(state, ids)
         cdef int action_id, phase
@@ -65,7 +66,8 @@ cdef class GameDriver:
             return -1
         action_id = ids[0]
         phase = get_decision_phase(state)
-        if has_exact_amounts(phase) and enumerate_legal_actions(state, ids) == 1 and wide_amount_range(state, phase):
+        if (has_exact_amounts(phase) and not (phase == DPHASE_BID and state.auction_minimum_bids)
+                and enumerate_legal_actions(state, ids) == 1 and wide_amount_range(state, phase)):
             return -1
         return action_id
 

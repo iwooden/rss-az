@@ -622,7 +622,9 @@ PRIVATE_PRICE's ⌈face/2⌉ to the lesser of twice face and the treasury, one
 value when the treasury holds just ⌈face/2⌉). When a
 flag drops legal grid points (the auction pass cap), the one remaining
 policy point is still forced: only self-play sets flags, and it never plays
-exact amounts.
+exact amounts. Under `auction_minimum_bids` (Section 7) a selected private's
+bid is therefore always forced, a range narrower than ¥5 included, so
+AUCTION's choice is the whole bid.
 
 ### 6.1 Rounds and steps
 
@@ -831,6 +833,7 @@ policy-restricted. Search roots copied from it turn them on, as in self-play.
 | `train_sale_same_president` | True | corp-to-corp train sales only between corps with the same president: BUY_TRAIN's corp sources |
 | `auction_pass_payout_cap` | 1 (0 = off) | after this many all-pass payouts, a player who can buy the topmost private may neither pass nor bid in a way that leaves them unable to buy it: AUCTION's pass and bids, and BID's points on another private. A closed auction's BID is left alone: its private is the topmost |
 | `auction_no_stalling` | v3 only | a capped player who can buy the topmost private must, and no bid may exceed twice a private's value, the most a corp may pay for it. Without it, self-play learned to put the purchase off by raising other bids, to five times the value ([`v3-design.md`](v3-design.md), 2.10) |
+| `auction_minimum_bids` | off | no prices in the auction. AUCTION: no bid on a private the player already has a bid on, high or not; they can raise in its closed auction. BID: the minimum only, which is forced after AUCTION, and in a closed auction the minimum raise or the drop, with no limit on the raises. Each player then bids at most once on each private before its closed auction, so other bids can't put the topmost's purchase off for long, with `auction_no_stalling` or without. BID's other points stay in the action space, never offered |
 
 - **Same-president flags.** These settle blueprint §4.4 and rules §12.11.
   18xx.games enforces no consent (`depot.rb:118-126`,

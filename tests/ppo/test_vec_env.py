@@ -10,6 +10,7 @@ import pytest
 
 import g1889.constants as K
 from g1889.entities.player import PLAYERS
+from g1889.entities.private import PRIVATES
 from g1889.entities.turn import TURN
 from games import get_game
 from games.g1889_ppo import STAT_NAMES
@@ -30,8 +31,10 @@ def _policy_slots(game, state) -> np.ndarray:
     return game.policy.offsets[game.decision_phase(state)] + ids[:count].astype(int)
 
 
-def test_whole_games_equal_the_engine_and_do_not_depend_on_the_workers(config):
+@pytest.mark.parametrize("minimum_bids", [False, pytest.param(True, marks=pytest.mark.slow)])
+def test_whole_games_equal_the_engine_and_do_not_depend_on_the_workers(config, minimum_bids):
     """Random games from the opening and from files, beside the engine stepped directly."""
+    config = dataclasses.replace(config, auction_minimum_bids=minimum_bids)
     rng, game, finished, kinds = np.random.default_rng(5), get_game(config), 0, set()
     options: dict[str, Any] = dict(num_envs=12, seed=6, starts=STARTS, opening_weight=2.0, inputs_dtype="float32")
     with VecEnv(config, num_workers=2, **options) as env, VecEnv(config, num_workers=5, **options) as other:
@@ -148,6 +151,54 @@ def test_each_side_moves_under_its_own_options(config):
                 env.actions[s] = random_actions(env.legal[s], rng)
                 env.send(g)
     assert min(differed) > 20
+
+
+def test_a_side_with_minimum_bids_makes_no_choice_of_an_amount(config):
+    """Side 0 bids the minimum as it selects a private, where the game leaves side 1 the amount."""
+    options = [dict(auction_no_self_raise=False, auction_no_stalling=False, auction_minimum_bids=on) for on in (True, False)]
+    game_config = dataclasses.replace(config, **options[1])
+    game, sides = get_game(game_config), np.tile(np.array([0, 1, 0, 1, 0], np.uint8), (32, 1))
+    root, rng = game.new_game(MAX_PLAYERS, MAX_PLAYERS, 0), np.random.default_rng(4)
+    drop, minimum = game.policy.offsets[int(K.DPHASE_BID)] + np.array([K.BID_DROP, K.BID_POINT])
+    selected: dict[int, tuple[int, int, int]] = {}  # by environment: side 0's bidder, its private, and the minimum
+    seen = {"amount": 0, "raise": 0, "bids": 0}
+    with VecEnv(game_config, num_envs=32, num_workers=3, sides=sides, side_options=options) as env:
+        for _ in range(60):
+            for g in range(2):
+                env.wait(g)
+                s = env.slice(g)
+                env.actions[s] = random_actions(env.legal[s], rng)
+                for i in range(s.start, s.stop):
+                    state, player, slots = game.scratch_state(root, env.states[i]), env.actor[i], np.flatnonzero(env.legal[i])
+                    if i in selected and not env.done[i]:
+                        bidder, private, amount = selected[i]
+                        assert player != bidder and PLAYERS[bidder].bid(state, private) == amount
+                        seen["bids"] += 1
+                    selected.pop(i, None)
+                    if env.phase[i] == K.DPHASE_BID and sides[i, player] == 0:
+                        assert slots.tolist() == [drop, minimum]
+                    elif env.phase[i] == K.DPHASE_BID:
+                        seen["raise" if drop in slots else "amount"] += 1
+                    elif env.phase[i] == K.DPHASE_AUCTION and env.actions[i] >= K.AUCTION_BID and sides[i, player] == 0:
+                        private = int(env.actions[i]) - K.AUCTION_BID + 1
+                        selected[i] = player, private, PRIVATES[private].min_bid(state)
+                env.send(g)
+    assert min(seen.values()) > 20
+
+
+def test_a_start_at_a_bid_s_amount_goes_on_past_it(config):
+    """Under ``auction_minimum_bids`` the bid is made, as the driver would have; without it, the amount is a choice."""
+    file = load_start_positions(DATA / "human_starts.npz")
+    rows = file.rows[file.decision_phase == K.DPHASE_BID]
+    for minimum_bids in (False, True):
+        run = dataclasses.replace(config, auction_minimum_bids=minimum_bids)
+        with VecEnv(run, num_envs=64, num_workers=2, starts=[(rows, 1.0)], opening_weight=0) as env:
+            for g in range(2):
+                env.wait(g)
+            at_bid = env.phase == K.DPHASE_BID
+            raises = env.legal[:, env.game.policy.offsets[int(K.DPHASE_BID)] + K.BID_DROP].astype(bool)
+            assert at_bid.any() and (at_bid & ~raises).any() != minimum_bids
+            assert (env.decisions == 0).all()
 
 
 def test_an_illegal_action_and_a_dead_worker_raise(config, capfd):

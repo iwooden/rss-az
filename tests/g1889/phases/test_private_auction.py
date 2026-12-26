@@ -19,6 +19,7 @@ from g1889.entities.bank import BANK, BANK_ACCOUNT
 from g1889.entities.player import PLAYERS
 from g1889.entities.private import PRIVATES, topmost
 from g1889.entities.turn import TURN
+from g1889.state import GameState
 
 from tests.g1889.phases.conftest import (
     apply_and_verify, bid_slot, end_auction, enter_auction, enter_stock_round, exact_id, find_legal_action,
@@ -725,3 +726,153 @@ class TestNoStalling:
                            for i in range(n) for p in range(D.NUM_PRIVATES))
                 moves += 1
             assert moves < 150
+
+
+class TestMinimumBids:
+    """``auction_minimum_bids``: every bid is the minimum, and a normal turn bids
+    only on privates the player has no bid on."""
+
+    @staticmethod
+    def _new_game(n=3, cap=0, **kwargs):
+        state = new_game(n, auction_pass_payout_cap=cap, **kwargs)
+        state.auction_minimum_bids = True
+        return state
+
+    @staticmethod
+    def _seen(state):
+        """``state``, played with the option off as replay and live play do, as a bot trained with it sees it."""
+        view = GameState.from_array(state._array, TURN.num_players(state), max_players=state.max_players)
+        view.auction_pass_payout_cap, view.auction_minimum_bids = 1, True
+        return view
+
+    def test_selecting_a_private_bids_its_minimum(self):
+        state = self._new_game()
+        for player, amount in enumerate((45, 50, 55)):
+            result = apply_and_verify(state, bid_slot(ER))
+            assert result.forced == [(K.DPHASE_BID, K.BID_POINT)]
+            assert bids_on(state, ER)[player] == amount
+
+    def test_a_player_bids_once_on_a_private_until_its_closed_auction(self):
+        """Players 0 and 1 have ER bids, the low and the high one: neither may
+        bid on it again, and player 2 may."""
+        state = self._new_game()
+        for _ in range(2):
+            apply_and_verify(state, bid_slot(ER))
+        assert bid_slot(ER) in policy_ids(state)
+        pass_turn(state)
+        for _ in range(2):
+            assert bid_slot(ER) in legal_ids(state)
+            assert policy_ids(state) == [K.AUCTION_PASS, K.AUCTION_BUY] + [bid_slot(p) for p in (MF, SMR, DR, SIR)]
+            pass_turn(state)
+
+    def test_a_closed_auction_offers_the_minimum_raise_or_the_drop(self):
+        """¥5 a raise, with no limit but the cash: player 1 has ¥390 and player 0 ¥420."""
+        state = self._new_game()
+        enter_auction(state, 2, sold=[(TR, 2, 20), (MF, 1, 30)], bids=[(0, ER, 45), (1, ER, 50)])
+        for amount in range(55, 391, 5):
+            assert policy_ids(state) == [K.BID_DROP, K.BID_POINT]
+            player = TURN.active_player(state)
+            assert apply_and_verify(state, K.BID_POINT).forced == []
+            assert bids_on(state, ER)[player] == amount
+        result = apply_and_verify(state, K.BID_POINT)  # ¥395
+        assert result.forced[0] == (K.DPHASE_BID, K.BID_DROP) and owner(state, ER) == K.OWNER_PLAYER
+
+    def test_the_only_amount_is_bid_even_with_exact_amounts_above_it(self):
+        """Player 0 has ¥48 left, and ER takes ¥45: one grid point, and ¥46-48 beside it."""
+        for minimum_bids in (False, True):
+            state = new_game(3)
+            state.auction_minimum_bids = minimum_bids
+            enter_auction(state, 0, bids=[(0, SIR, 372)])
+            assert bool(apply_and_verify(state, bid_slot(ER)).forced) == minimum_bids
+            assert (TURN.step(state) == K.STEP_BID) != minimum_bids
+
+    def test_humans_still_bid_what_they_like(self):
+        """The game runs with the option off, as replay and live play do, beside
+        bots that have it on: a second bid on a private, amounts over the minimum,
+        in both kinds of auction, and a bid on the topmost, private 0 included."""
+        state = new_game(3)
+        for private, amount in ((ER, 47), (ER, 60), (SMR, 100), (ER, 88), (ER, 101), (SMR, 122)):
+            assert bid_slot(private) in legal_ids(self._seen(state))
+            assert len(policy_ids(self._seen(state))) > 1
+            apply_and_verify(state, bid_slot(private))
+            seen = self._seen(state)
+            assert policy_ids(seen) == [K.BID_POINT] and A.is_legal_action_py(seen, _amount_id(state, amount))
+            assert DRIVER.apply_action(seen, _amount_id(state, amount)) == STATUS_OK
+            player = TURN.active_player(state)
+            apply_and_verify(state, _amount_id(state, amount))
+            assert bids_on(seen, private)[player] == bids_on(state, private)[player] == amount
+        assert bids_on(state, ER) == {0: 88, 1: 101} and bids_on(state, SMR) == {2: 122}
+        DRIVER.override_topmost_bid(state)
+        assert policy_ids(self._seen(state)) == [K.BID_POINT]
+        apply_and_verify(state, _amount_id(state, 33))
+        buy(state)  # MF, so ER's closed auction opens at player 0's ¥88
+        assert TURN.auction_private(state) == ER and policy_ids(self._seen(state)) == [K.BID_DROP, K.BID_POINT]
+        for amount in (119, 129):  # an exact amount, and the grid point above the minimum of ¥124
+            assert apply_and_verify(state, _amount_id(state, amount)).forced == []
+            assert max(bids_on(state, ER).values()) == amount
+
+    @pytest.mark.parametrize('how', ['random', 'bid', 'pass', 'raise'])
+    @pytest.mark.parametrize('n', [3, 4, 5])
+    def test_auctions_end_however_long_the_players_stretch_them(self, n, how):
+        """With the pass cap and without ``auction_no_stalling``: each player bids
+        once at most on a private outside its closed auction, so a player who may
+        not pass soon has only the purchase left. ``auction_no_self_raise`` changes
+        nothing, and a normal turn's bid stays within twice the value. Players
+        choose at random, or stretch the auction by any new bid, by any pass, or
+        by raising to the end in closed auctions."""
+        for seed in range(25):
+            state = self._new_game(n, cap=1, seed=seed, priority_player=-1)
+            rng, bids, turns = np.random.default_rng(seed), set(), 0
+            while TURN.round(state) == K.ROUND_AUCTION:
+                ids, closed = policy_ids(state), TURN.auction_private(state) >= 0
+                state.auction_no_self_raise = True
+                assert policy_ids(state) == ids
+                state.auction_no_self_raise = state.auction_minimum_bids = False
+                assert set(ids) <= set(policy_ids(state))
+                state.auction_minimum_bids = True
+                action, player = int(rng.choice(ids)), TURN.active_player(state)
+                if closed:
+                    assert ids == [K.BID_DROP, K.BID_POINT]
+                    action = K.BID_POINT if how == 'raise' else action
+                elif how == 'pass' and K.AUCTION_PASS in ids:
+                    action = K.AUCTION_PASS
+                elif how != 'random' and ids[-1] >= K.AUCTION_BID:
+                    action = ids[-1]
+                if not closed and action >= K.AUCTION_BID:
+                    private = action - K.AUCTION_BID + 1
+                    assert PRIVATES[private].min_bid(state) <= 2 * D.PRIVATE_VALUE[private]
+                    assert (player, private) not in bids
+                    bids.add((player, private))
+                turns += not closed
+                apply_and_verify(state, action)
+            # The bids and purchases, a round of passes for each ¥5 off TR and a payout, and passes between the rest.
+            in_play = 6 if n == 3 else 7
+            assert len(bids) <= n * (in_play - 1) and turns <= n * (len(bids) + in_play + 5)
+
+    @pytest.mark.parametrize('no_stalling', [False, True])
+    @pytest.mark.parametrize('n', [3, 4, 5])
+    def test_bots_and_humans_share_an_auction(self, n, no_stalling):
+        """Seat 0 bids as humans may, at any legal amount and again on the same
+        private; the others see the game under their own rule, and always have a
+        move there, at low cash too."""
+        lowest = 420
+        for seed in range(40):
+            state, rng = new_game(n, seed=seed, priority_player=-1), np.random.default_rng(seed)
+            for _ in range(2000):
+                if TURN.round(state) != K.ROUND_AUCTION:
+                    break
+                seen, legal = self._seen(state), legal_ids(state)
+                seen.auction_no_stalling = no_stalling
+                policy, player = policy_ids(seen), TURN.active_player(state)
+                assert policy and set(policy) <= set(legal)
+                action = int(rng.choice(policy))
+                if player == 0:
+                    action = int(rng.choice(legal))
+                    if TURN.step(state) == K.STEP_BID and action != K.BID_DROP:
+                        p = max(TURN.auction_private(state), TURN.pending_private(state))
+                        low, high = PRIVATES[p].min_bid(state), PLAYERS[0].available(state, p)
+                        action = exact_id(state, int(rng.integers(low, high + 1)))
+                apply_and_verify(state, action)
+                lowest = min(lowest, PLAYERS[player].available(state, -1))
+            assert TURN.round(state) == K.ROUND_STOCK
+        assert lowest < 10

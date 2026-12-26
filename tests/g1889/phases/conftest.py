@@ -627,11 +627,14 @@ def assert_action_sets(state, msg=''):
 def is_choice(state):
     """Whether the current decision is one the driver returns rather than
     applies: two or more policy actions, or an amount decision whose one legal
-    grid point has legal exact amounts above it (engine-design §6)."""
+    grid point has legal exact amounts above it (engine-design §6), which
+    ``auction_minimum_bids`` rules out for BID."""
     policy = get_policy_actions(state)
     if len(policy) >= 2:
         return True
     phase = A.get_decision_phase_py(state)
+    if phase == K.DPHASE_BID and state.auction_minimum_bids:
+        return False
     if not A.has_exact_amounts(phase) or len(legal_ids(state)) != 1 or policy[0][1].type != A.ACTION_PRICE_POINT:
         return False
     return A.is_legal_action_py(state, exact_id(state, price_of(state, policy[0][1].count) + 1))

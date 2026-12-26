@@ -65,25 +65,26 @@ def test_engine_options_belong_to_their_game():
     assert (
         config.private_sale_same_president, config.train_sale_same_president,
         config.auction_pass_payout_cap, config.auction_no_self_raise,
-        config.auction_no_stalling, config.no_voluntary_bankruptcy,
-    ) == (True, True, 1, False, False, False)
+        config.auction_no_stalling, config.auction_minimum_bids, config.no_voluntary_bankruptcy,
+    ) == (True, True, 1, False, False, False, False)
     off = '{"game": "1889", "private_sale_same_president": false, "train_sale_same_president": false, ' \
           '"auction_pass_payout_cap": 0, "auction_no_self_raise": true, "auction_no_stalling": true, ' \
-          '"no_voluntary_bankruptcy": true}'
+          '"auction_minimum_bids": true, "no_voluntary_bankruptcy": true}'
     config = TrainingConfig.from_json(off)
     assert TrainingConfig.from_json(config.to_json()) == config
     state = get_game(config).new_game(3, 3, 1)
     assert (
         state.private_sale_same_president, state.train_sale_same_president,
         state.auction_pass_payout_cap, state.auction_no_self_raise,
-        state.auction_no_stalling, state.no_voluntary_bankruptcy,
-    ) == (False, False, 0, True, True, True)
+        state.auction_no_stalling, state.auction_minimum_bids, state.no_voluntary_bankruptcy,
+    ) == (False, False, 0, True, True, True, True)
     scratch = get_game(config).scratch_state(state, state._array.copy())
-    assert (scratch.auction_no_self_raise, scratch.auction_no_stalling, scratch.no_voluntary_bankruptcy) \
-        == (True, True, True)
+    assert (scratch.auction_no_self_raise, scratch.auction_no_stalling, scratch.auction_minimum_bids,
+            scratch.no_voluntary_bankruptcy) == (True, True, True, True)
     for game, name, value in (
         ("rss", "auction_pass_payout_cap", 0), ("rss", "train_sale_same_president", False),
-        ("rss", "auction_no_self_raise", True), ("rss", "auction_no_stalling", True), ("rss", "no_voluntary_bankruptcy", True),
+        ("rss", "auction_no_self_raise", True), ("rss", "auction_no_stalling", True),
+        ("rss", "auction_minimum_bids", True), ("rss", "no_voluntary_bankruptcy", True),
         ("1889", "v3_behavior", True), ("1889", "max_acq_price_actions", 8),
     ):
         with pytest.raises(ValueError, match=f"{name}: engine options of game"):
@@ -95,6 +96,8 @@ def test_engine_options_belong_to_their_game():
             TrainingConfig(game="1889", auction_no_self_raise=invalid)  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="auction_no_stalling must be bool"):
             TrainingConfig(game="1889", auction_no_stalling=invalid)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="auction_minimum_bids must be bool"):
+            TrainingConfig(game="1889", auction_minimum_bids=invalid)  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="no_voluntary_bankruptcy must be bool"):
             TrainingConfig(game="1889", no_voluntary_bankruptcy=invalid)  # type: ignore[arg-type]
     for invalid in (-1, True, 1.0, "1"):

@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from games import STATUS_GAME_OVER, get_game
+from games import STATUS_GAME_OVER, STATUS_OK, get_game
 from train.config import TrainingConfig
 
 if TYPE_CHECKING:
@@ -380,16 +380,30 @@ class _Worker:
         self.timing[0] += applied - start
         self.timing[1] += time.perf_counter() - applied
 
+    def seen(self, group: int) -> list[Any]:
+        """Write the group's actors, and return its states under their options."""
+        arrays, block, states, active_player = self.arrays, self.blocks[group], self.states[group], self.game.active_player
+        arrays["actor"][block] = [active_player(state) for state in states]
+        if not self.views:
+            return states
+        sides = arrays["sides"][np.arange(block.start, block.stop), arrays["actor"][block]].tolist()
+        return [self.views[side][group][i] for i, side in enumerate(sides)]
+
     def observe(self, group: int) -> None:
         """Write the group's current masks, columns, and inputs."""
+        from games.g1889_ppo import settled_bid
+
         start = time.perf_counter()
-        arrays, block, states, rows = self.arrays, self.blocks[group], self.states[group], self.rows[group]
+        arrays, block, rows = self.arrays, self.blocks[group], self.rows[group]
         enumerate_actions, decision_phase = self.game.enumerate_policy_actions, self.game.decision_phase
-        active_player = self.game.active_player
-        arrays["actor"][block] = [active_player(state) for state in states]
-        if self.views:
-            sides = arrays["sides"][np.arange(block.start, block.stop), arrays["actor"][block]].tolist()
-            states = [self.views[side][group][i] for i, side in enumerate(sides)]
+        states = self.seen(group)
+        bids = [settled_bid(state) for state in states]
+        if max(bids) >= 0:
+            for state, bid in zip(self.states[group], bids):
+                if bid >= 0:
+                    status = self.game.apply_action(state, bid)
+                    assert status == STATUS_OK
+            states = self.seen(group)
         counts = np.array([enumerate_actions(state, ids) for state, ids in zip(states, self.id_rows)])
         phases = np.array([decision_phase(state) for state in states])
         assert counts.min() > 0 and phases.min() >= 0, "a state without a decision"
