@@ -1125,7 +1125,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
   Fixed before any result: they are compared at equal iterations, so equal decisions played (131,072 an iteration, 566 million in all), **not at equal time**. The measure is a lone seat on the 512 fresh positions, the mean of the nine
   tables from SR1 and quarter 1, for the mean weights of stage 4's last 2,160 iterations; the human-like tables beside it. A change's effect is the mean of its four paired differences (with and without it, all else equal), which halves
-  the luck of single runs; one pair below 0.03 says nothing. The means over stage 4's two halves show whether a design is still rising at the end.
+  the luck of single runs; one pair below 0.03 says nothing. The same lone seat is also scored at 3 and at 5 players, on 512 fresh games each, since the network has to serve all three counts. The means over stage 4's two halves show whether a design is still rising at the end.
   **A fresh payer does not break it.** `gr` is the second half with `pagc`, a payer made from the pilot's own middle, in `payc`'s place: +0.008 / +0.001 on the middle at the nine tables, and two against two level with `go1`'s end. `pagc` is no stronger than `payc` (-0.014 / +0.011).
 - In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
 
