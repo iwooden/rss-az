@@ -1106,6 +1106,24 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   Being measured: whether the averaged network still improves from the first half to the second (`so_e18`, `so_l18`: iterations 1,080 to 2,160 and 3,240 to 4,320), which decides whether a longer run pays, and whether a third round of averaging every 240 iterations adds anything (`br3`).
   **Averaging every 240 iterations does not add up.** Three branches of 240 iterations, their mean, and again from there: after one round +0.018 / +0.012 on the pilot's middle at the nine tables (`br1`), after two +0.014 / +0.011 (`br2`), half of what `so_t36` has. The window has to be long.
   Running overnight: `go1` itself for 4,320 more iterations, to see whether its means over 2,160 keep rising (`so_q3`, `so_q4`).
+- **Running, 26 to 28 December: does the network's design hold the recipe back?** The earlier tests of size, of a readout per decision and of a separate value network (2.13, 2.14) were short, mostly started from copies of a
+  small network, came before the present recipe, and were judged two against two; and "weaker for the same time" counts for less once more time gains nothing. So each is tested again, alone, in pairs and all together, as the
+  whole recipe from random weights: 300 iterations with GAE targets, 660 with final results, 480 with the withholding floor, 2,880 small steps with a fifth of the environments among `payc` or `ssl`.
+
+  | Run | 3× the size (d256, 15 layers) | Own network for the values | Readout MLP per decision | Parameters |
+  |---|---|---|---|---|
+  | `drs` (control, seed 95), `nC` (control, seed 96) | | | | 4.4M |
+  | `nL` | x | | | 13.7M |
+  | `nS` | | x | | 8.9M |
+  | `nP` | | | x | 7.8M |
+  | `nLS` | x | x | | 27.4M |
+  | `nLP` | x | | x | 19.6M |
+  | `nSP` | | x | x | 12.2M |
+  | `nLSP` | x | x | x | 33.3M |
+
+  Fixed before any result: they are compared at equal iterations, so equal decisions played (131,072 an iteration, 566 million in all), **not at equal time**. The measure is a lone seat on the 512 fresh positions, the mean of the nine
+  tables from SR1 and quarter 1, for the mean weights of stage 4's last 2,160 iterations; the human-like tables beside it. A change's effect is the mean of its four paired differences (with and without it, all else equal), which halves
+  the luck of single runs; one pair below 0.03 says nothing. The means over stage 4's two halves show whether a design is still rising at the end.
   **A fresh payer does not break it.** `gr` is the second half with `pagc`, a payer made from the pilot's own middle, in `payc`'s place: +0.008 / +0.001 on the middle at the nine tables, and two against two level with `go1`'s end. `pagc` is no stronger than `payc` (-0.014 / +0.011).
 - In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
 
