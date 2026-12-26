@@ -1167,9 +1167,9 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
   | SR1 / quarter 1 | 3 players | 4 players | 5 players |
   |---|---|---|---|
-  | `so_all` - `go1` | +0.059 / +0.019 | +0.054 / +0.038 | +0.054 / +0.033 |
-  | `go1` - `scc` | +0.071 / +0.082 | +0.047 / +0.031 | +0.039 / +0.045 |
-  | `so_all` - `scc` | +0.131 / +0.100 | +0.101 / +0.069 | +0.093 / +0.078 |
+  | `so_all` - `go1` | +0.059 / +0.019 | +0.058 / +0.049 | +0.054 / +0.033 |
+  | `go1` - `scc` | +0.071 / +0.082 | +0.042 / +0.053 | +0.039 / +0.045 |
+  | `so_all` - `scc` | +0.131 / +0.100 | +0.100 / +0.102 | +0.093 / +0.078 |
 - **D6 has not been trained with PPO.** It could help less than the offline numbers suggest.
 - **Buying, bidding or passing in the company auction may be the weakest part of the network's play, but the size varies between checkpoints.** The move audit plays decisions of a network's own games
   out 64 times an option. The best option beats the first choice by 0.219 ± 0.053 for `finlong` at 1,440 iterations, by 0.069 ± 0.021 for `flc` (the same after an hour more of self-play) and
