@@ -886,6 +886,16 @@ The aim is one network that plays well whatever the others do: among payers, amo
 
   Payers' tables: `cool2`, `payc`, `zapc`; withholders': `rlc`, `zac`. The gain reaches payers never met (`zapc` for all of them, `cool2` too), and costs nothing among withholders, where half the environments cost 0.06 to 0.09 (`mnd`). Two against two all five are level with `std` after the auction.
   That a weak payer would teach what `scc` did not was predicted before `wp` ran. `os1`, an earlier network of another run (`raoc`), is so weak that the learner wins by 0.3 at those tables, so what teaches is the style and not the difficulty; a strong payer teaches somewhat more. Three `scc` were the hardest opponents, and taught nothing.
+  **It repeats with a second seed** (`sp2`, `wp2` and `std2` instead of `sp`, `wp` and `std`), on the same fresh games. Learner minus plain self-play, from SR1 / quarter 1, by kind of table:
+
+  | | three payers | two withholders | `zhum`, `hum` | mean of the seven |
+  |---|---|---|---|---|
+  | strong payer, first seed | +0.13 / +0.10 | -0.01 / -0.01 | +0.03 / +0.04 | +0.06 / +0.05 |
+  | strong payer, second seed | +0.17 / +0.14 | -0.05 / -0.05 | 0.00 / +0.06 | +0.06 / +0.06 |
+  | weak payer, first seed | +0.08 / +0.07 | +0.01 / 0.00 | 0.00 / +0.02 | +0.04 / +0.04 |
+  | weak payer, second seed | +0.09 / +0.08 | -0.01 / -0.03 | -0.03 / +0.02 | +0.03 / +0.03 |
+
+  Both seeds put the strong payer ahead of the weak one, and `zapc` and `cool2`, which neither met in practice, gain as much as `payc`. The strong payer may cost a little among withholders (-0.03 on both seeds, two tables). Two against two, all are level with self-play, as before.
   A run can make a payer of its own: a network from before the withholding floor, given 240 small steps. One seed each, so the size of the gains is uncertain, but all three runs that met a payer gain at all three tables of payers and at both stages.
 - **Recognizing the table is not what limits adapting: the board already tells.** `orc` and `ouc` are `stc` after 480 iterations at 2e-4 and 240 small ones, with half the environments among three `payc`, `rlc` or `zhum`. `orc` is told which of them it faces, through an embedding of the label on every token; `ouc` is not.
   One seat alone on the fresh games, from SR1 / quarter 1 (± 0.013):
@@ -1059,7 +1069,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 **Before it starts**
 
 - **Met (2.14):** doubling a run (`rlc`'s 4,320 iterations to 8,640) gains 0.04 or more for a lone seat at tables of networks from another line, from positions no run has started games from. The last quarter alone gained that.
-- Where its opponents come from: **settled** (2.14), three copies of one payer at a table. A weak one teaches too, so frozen payers may keep working after they fall behind, and the run can make its own. Being repeated with a second seed.
+- Where its opponents come from: **settled** (2.14), three copies of one payer at a table. A weak one teaches too, so frozen payers may keep working after they fall behind, and the run can make its own. It repeats with a second seed; the strong payer is the better one.
 - The learning rate of the body of the run: small steps throughout did at least as well in one pair (2.14), and the pilot below took nothing else.
 - **A pilot gained all the way.** `go1` goes on from `scc` for 4,320 iterations at 5e-5 with a fifth of the environments among three `payc` or three `ssl` (5.5 hours on vast.ai). Two against two, from the opening, SR1 and quarters 1 to 3 (± 0.01, less in the later quarters):
 
