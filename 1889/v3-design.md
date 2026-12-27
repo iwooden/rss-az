@@ -1144,6 +1144,8 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   | Mean of the nine tables | +0.012 / -0.004 |
 
   So the stall comes from the opponents practiced against, not from a limit of the network or its critic, but at the same length it is a trade: what it gains there it loses among payers (`payc` -0.06), whom `so_t36` met in a fifth of its environments and `gm` never. All these networks lean on the same 87 games.
+  **The mean of the two keeps both.** `so_tm`, the mean of `so_t36`'s and `so_gm36`'s weights, against `so_t36`: +0.046 / +0.032 among `zhum`, `hum` and `whum`, +0.030 / +0.035 among the stand-ins at temperature 1, +0.019 / -0.004 among payers, +0.037 / +0.013 among withholders, +0.029 / +0.011 on the nine. It is level with `so_all` (+0.002 / -0.006),
+  and 0.04 ahead of it among the human-leaning from SR1. So branches with different opponents, then their mean, is one way to have both; `gp`, one run with both in its mix, is the other, and is queued. A quarter of `so_gm36` added to `so_all` changes little (+0.002 / +0.000).
   **A long mean helps every run tried, and can stand in for the small steps at the end.** At the nine tables, SR1 / quarter 1: `gs` (self-play for the same length as `go1`'s second half) +0.023 / +0.018 on its own last checkpoint (`so_gs36`); the large-step
   half of `rlc`'s run, averaged, +0.008 / +0.023 on `rlc`, which ended in 240 small-step iterations; `scc`'s, averaged, level with `scc` (0.000 / +0.003). A third round of averaging every 240 iterations added nothing (`br3` - `br2` -0.005 / -0.005).
   **With the noise averaged out, what opponents add is plainer:** `so_t36` (a fifth of the environments among strong payers) against `so_gs36` (self-play), +0.065 / +0.062, most of it among `cool2` and `payc`, and +0.028 / +0.014 among `whum`.
@@ -1191,6 +1193,8 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
 ## 5. Not tested, and risks
 
+- **The critic's error is not for want of data or of a better target.** Against play-outs `so_all`'s critic errs by 0.17 at random positions and 0.29 before its largest changes over ten decisions (rms, noise removed), and most of its changes come at moves the policy was sure of. Retrained on 30 million decisions of its own play, final results, lambda-returns, a penalty
+  on changes at sure moves and more weight on positions before large changes all end within 2% of each other, flat from the start (December 27). What it can see, its size or the trunk it shares with the policy may be the limit; that is being tested.
 - **No human has played it.** The strength claims are model against model. Its lead over v2 is smallest from human positions.
 - **Human games are no measure of strong play, and differing from them is no fault by itself.** The 87 games are the latest finished ones, not chosen by strength, so they likely include beginners. They cannot be sorted by it either: 182 of their 232 players appear once, and two appear more than four times. Every network that leans on human play
   imitates this mix. So:
