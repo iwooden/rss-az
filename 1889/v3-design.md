@@ -1171,13 +1171,19 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 **While it runs:** a day first, the week only if the day still gains. Measure every 2,000 iterations or so (4 hours): the run itself if it takes small steps throughout (2.14), else a branch of 240 small-step iterations.
 
 - **Stop** if three branches in a row gain nothing at the tables of the other line, or gain only against the previous branch: that is learning its own habits.
-- **Warnings:** fewer kinds of auction, float order or price; fewer games that reach the 6s; less agreement with human moves in stock rounds.
+- **Warnings:** fewer kinds of auction, float order or price; fewer games that reach the 6s. Less agreement with human moves in stock rounds is a reason to look at games, not a warning by itself (section 5, on what the human games can tell).
 - **Judge strength after the auction,** one seat alone against three. Two against two between a payer and a withholder shows whose economy a half-and-half table suits, and the opening shows one auction (2.13, 2.14).
 - **Before live play:** you read a few games, since every number here is a model playing other models.
 
 ## 5. Not tested, and risks
 
 - **No human has played it.** The strength claims are model against model. Its lead over v2 is smallest from human positions.
+- **Human games are no measure of strong play, and differing from them is no fault by itself.** The 87 games are the latest finished ones, not chosen by strength, so they likely include beginners. They cannot be sorted by it either: 182 of their 232 players appear once, and two appear more than four times. Every network that leans on human play
+  imitates this mix. So:
+  - Human figures (withholding, bankruptcies, tokens, private prices, stock-round moves) say where to look, not what to aim for. As the networks improve, moving away from them may be better play. Whether a difference is a fault is for play-outs, look-ahead and matches to say, or a strong player's judgement.
+  - A bankruptcy, for one, may be an opponent punished. Three `whum` with a fourth go bankrupt in 3% of games; with `so_all` in the fourth seat 16% of games end so, and 60 of those 62 bankruptcies are the `whum`s' (December 26). That shows it puts them under pressure, not whether strong players would escape it. Its lead does not rest on those games.
+  - Scores among the human-leaning networks say how it does against imitations of average play. Neither a gain nor a stall there says how it would do against strong players.
+  - **Not known: how strong it is against known-strong people, and what their games look like.** Only games against such players can tell, as they did for RSS's v2 in summer 2026.
 - **One run per setting, except one.** Only `s1`'s recipe was repeated: the two runs end within 0.016 of each other everywhere (2.11). Other settings may
   vary more between runs, so read small differences with care, above all from the opening.
 - **The human test positions were not held out.** Every run from `l1` to `fs` started 15% of its games from a file that also holds all the positions of
