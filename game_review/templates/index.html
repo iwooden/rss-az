@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>1889 games to review</title>
+    <link rel="icon" href="/images/favicon-32x32.png?v={{ version }}">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ version }}">
+    <style>
+      :root { color-scheme: light dark; }
+      body { font: 16px/1.4 system-ui, sans-serif; margin: 0 auto; max-width: 40rem; padding: 0.75rem; }
+      h1 { font-size: 1.3rem; margin: 0.25rem 0 0; }
+      h2 { font-size: 1.1rem; margin: 1.5rem 0 0.5rem; }
+      nav a { background: #8882; border-radius: 0.6rem; display: inline-block; margin: 0.6rem 0.4rem 0 0; }
+      ul { list-style: none; margin: 0; padding: 0; }
+      li { border: 1px solid #8886; border-radius: 0.6rem; margin: 0 0 0.6rem; overflow: hidden; }
+      a { color: inherit; display: block; padding: 0.7rem 0.8rem; text-decoration: none; }
+      a:active { background: #af8cff55; }
+      .description { overflow-wrap: anywhere; }
+      .facts { font-size: 0.875rem; opacity: 0.75; }
+      summary { border-top: 1px solid #8886; cursor: pointer; padding: 0.7rem 0.8rem; }
+      details p { margin: 0 0.8rem 0.7rem; }
+    </style>
+  </head>
+  <body>
+    <h1>1889 games to review</h1>
+    <nav>
+      {% for name, positions in sets.items() %}
+      <a href="#{{ name }}">Review {{ name.replace("-", " ") }} ({{ positions | length }})</a>
+      {% endfor %}
+      <a href="#games">Games ({{ games | length }})</a>
+    </nav>
+    {% macro item(game, question=None) %}
+      <li>
+        <a href="/fixture/1889/{{ game.id }}">
+          <b>{{ game.name }}</b>
+          <div class="description">{{ game.description }}</div>
+          <div class="facts">
+            {{ game.players }} players · {{ game.actions }} actions ·
+            {{ "" if question or game.finished else "unfinished · " }}{{ game.updated.strftime("%-d %b %Y, %H:%M") }}
+          </div>
+        </a>
+        {% if question %}<details><summary>Question</summary>{{ question }}</details>{% endif %}
+      </li>
+    {% endmacro %}
+    {% for name, positions in sets.items() %}
+      <h2 id="{{ name }}">Review positions, {{ name.replace("-", " ") }}</h2>
+      <ul>{% for game in positions %}{{ item(game, questions.get(game.id)) }}{% endfor %}</ul>
+    {% endfor %}
+    <h2 id="games">Games</h2>
+    <ul>{% for game in games %}{{ item(game) }}{% else %}<li><a>None yet.</a></li>{% endfor %}</ul>
+  </body>
+</html>

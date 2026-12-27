@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <!-- Unlike the original, lets the page be zoomed with two fingers. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!-- The frontend sets these by their ids. -->
+    <meta id="theme_color" name="theme-color" content="#ffffff">
+    <meta id="theme_ms" name="msapplication-navbutton-color" content="#ffffff">
+    <meta id="theme_apple" name="apple-mobile-web-app-status-bar-style" content="#ffffff">
+    <link id="favicon_svg" rel="icon" type="image/svg+xml" href="/images/icon.svg">
+    <link id="favicon_32" rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32.png">
+    <link id="favicon_16" rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16.png">
+    <link id="favicon_apple" rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <title>{{ game.name }}</title>
+    <link rel="stylesheet" href="/assets/normalize.css?v={{ version }}">
+    <link rel="stylesheet" href="/assets/main.css?v={{ version }}">
+    <style>
+      {% for weight in (300, 400, 700) %}
+      @font-face {
+        font-family: Lato; font-weight: {{ weight }}; font-display: swap;
+        src: url(/assets/lato-latin-{{ weight }}-normal.woff2?v={{ version }}) format("woff2");
+      }
+      {% endfor %}
+      #question {
+        background: #fff; border: 1px solid #000; border-radius: 0.7rem 0.7rem 0 0; bottom: 0; box-sizing: border-box;
+        color: #000; left: 0; margin: 0 auto; max-height: 50vh; max-width: 40rem; overflow: auto; padding: 0.8rem;
+        position: fixed; right: 0; top: auto; width: 100%; z-index: 10000;
+      }
+      /* Bigger targets for fingers. */
+      @media (pointer: coarse), (max-width: 420px) {
+        button, button.small, .button_link { min-height: 2.4rem; min-width: 2.4rem; touch-action: manipulation; }
+        .button_link { padding: 0.7rem 0.5rem !important; }
+        input:not([type=radio]):not([type=checkbox]), select:not([multiple]) { font-size: 16px; height: 2.4rem; }
+      }
+      /* On a phone the history buttons stay below the menu, in one place, as the page scrolls. */
+      @media (max-width: 420px) {
+        #history_undo { display: contents; }
+        #undo_redo { float: none !important; }
+        #history { background: #fff; float: none !important; padding: 0.6rem 0 0.4rem; position: sticky; top: 3.6rem; z-index: 5000; }
+      }
+      @media (max-width: 420px) and (prefers-color-scheme: dark) {
+        #history { background: #000; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">Loading…</div>
+    {% if question %}
+    <dialog id="question">
+      {{ question }}
+      <button onclick="toggleQuestion()">Close</button>
+    </dialog>
+    {% endif %}
+    <script>
+      function toggleQuestion() {
+        var question = document.getElementById('question')
+        question.open ? question.close() : question.show()
+      }
+      // Browsers have no clipboard for a page without HTTPS: this does for the copy buttons.
+      navigator.clipboard = navigator.clipboard || {
+        writeText: function (text) {
+          var area = document.createElement('textarea')
+          area.value = text
+          document.body.appendChild(area)
+          area.select()
+          document.execCommand('copy')
+          area.remove()
+        }
+      }
+    </script>
+    <script src="/assets/review.js?v={{ version }}"></script>
+    <script>Opal.App.$attach('app', Opal.hash({ app_route: location.pathname, production: true }))</script>
+  </body>
+</html>
