@@ -1166,6 +1166,8 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
   **A value network of its own keeps a random network in the economy without late trains.** `nS`, `nSP` and `nLSP` hold 0.6, 0.1 and 0 sixes a game at the end of stage 3, with the withholding floor on; the control, `nP` and `nL`, whose policy and values share a trunk, are far past that by then (the control 1.3). After its 4,320 iterations `nS` has 0.6 sixes and 0.2 Ds, against
   1.6 and 1.3, and it does not catch up. Three of three against none of three, with one seed. It is as if learning the values is what teaches the shared trunk what the policy then needs. This says nothing about a value network split off from a trained one.
+  So on December 27 `nLSP` was stopped in stage 4, at iteration 461 of 2,880, and `nLS` dropped: both would mostly measure this again, and the mean of four paired differences below can't be had for size or for the separate network. `nSP` runs to its end and `nLP` follows. In their place `nL` and the control go on from 2,880 to 7,200 iterations of stage 4, 8,640 in all,
+  to see whether the larger network pulls ahead with length: the means of the last 2,160 iterations of each, by the same measure, and again a difference below 0.03 says nothing.
 
   `nP` changes two things: its per-decision readout weights are 3-D tensors, which Muon leaves to AdamW (`train/optimizers.py`), where the control's single readout layer is trained by Muon.
 
