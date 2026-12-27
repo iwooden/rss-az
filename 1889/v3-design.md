@@ -1164,6 +1164,9 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   | `nSP` | | x | x | 12.2M |
   | `nLSP` | x | x | x | 33.3M |
 
+  **A value network of its own keeps a random network in the economy without late trains.** `nS`, `nSP` and `nLSP` hold 0.6, 0.1 and 0 sixes a game at the end of stage 3, with the withholding floor on; the control, `nP` and `nL`, whose policy and values share a trunk, are far past that by then (the control 1.3). After its 4,320 iterations `nS` has 0.6 sixes and 0.2 Ds, against
+  1.6 and 1.3, and it does not catch up. Three of three against none of three, with one seed. It is as if learning the values is what teaches the shared trunk what the policy then needs. This says nothing about a value network split off from a trained one.
+
   `nP` changes two things: its per-decision readout weights are 3-D tensors, which Muon leaves to AdamW (`train/optimizers.py`), where the control's single readout layer is trained by Muon.
 
   Fixed before any result: they are compared at equal iterations, so equal decisions played (131,072 an iteration, 566 million in all), **not at equal time**. The measure is a lone seat on the 512 fresh positions, the mean of the nine
@@ -1176,6 +1179,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   |---|---|---|---|---|---|---|---|
   | `nP` | -0.031 / -0.020 | -0.058 / -0.037 | -0.010 / -0.008 | -0.025 / -0.010 | -0.014 / -0.022 | -0.018 / -0.017 | +0.103 / +0.081 |
   | `nL` | -0.017 / -0.001 | -0.033 / -0.001 | -0.018 / +0.004 | +0.008 / +0.006 | -0.004 / +0.008 | -0.003 / -0.007 | +0.118 / +0.111 |
+  | `nS` | -0.503 / -0.457 | -0.405 / -0.333 | -0.536 / -0.561 | -0.473 / -0.409 | -0.615 / -0.532 | -0.319 / -0.308 | +0.075 / +0.078 |
 
   **The control's result (`so_Ca`), SR1 / quarter 1, ± about 0.006:** +0.074 / +0.031 on the mean of `rlc`'s second half, the older recipe at the same length, so the recipe is worth that much (two against two they looked level). But it is -0.252 / -0.226 behind `so_all`,
   whose line has two to four times the iterations, and it still climbs fast: the mean of stage 4's second half is +0.112 / +0.096 on its first half's, 1,440 iterations earlier, where the pilot's line now gains about 0.02 in 4,320.
