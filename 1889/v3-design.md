@@ -1159,6 +1159,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   | | Nine tables | Payers | Withholders | Human-leaning (`zhum`, `hum`, `whum`) | 3 players | 5 players | Second half on first half (control +0.112 / +0.096) |
   |---|---|---|---|---|---|---|---|
   | `nP` | -0.031 / -0.020 | -0.058 / -0.037 | -0.010 / -0.008 | -0.025 / -0.010 | -0.014 / -0.022 | -0.018 / -0.017 | +0.103 / +0.081 |
+  | `nL` | -0.017 / -0.001 | -0.033 / -0.001 | -0.018 / +0.004 | +0.008 / +0.006 | -0.004 / +0.008 | -0.003 / -0.007 | +0.118 / +0.111 |
 
   **The control's result (`so_Ca`), SR1 / quarter 1, ± about 0.006:** +0.074 / +0.031 on the mean of `rlc`'s second half, the older recipe at the same length, so the recipe is worth that much (two against two they looked level). But it is -0.252 / -0.226 behind `so_all`,
   whose line has two to four times the iterations, and it still climbs fast: the mean of stage 4's second half is +0.112 / +0.096 on its first half's, 1,440 iterations earlier, where the pilot's line now gains about 0.02 in 4,320.
