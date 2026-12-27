@@ -1154,6 +1154,12 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   tables from SR1 and quarter 1, for the mean weights of stage 4's last 2,160 iterations; the human-like tables beside it. A change's effect is the mean of its four paired differences (with and without it, all else equal), which halves
   the luck of single runs; one pair below 0.03 says nothing. The same lone seat is also scored at 3 and at 5 players, on 512 fresh games each, since the network has to serve all three counts. The means over stage 4's two halves show whether a design is still rising at the end.
 
+  **Results so far**, each design's mean of stage 4's last 2,160 iterations against the control's, SR1 / quarter 1 (± 0.005 to 0.008 for the games; one pair of runs, so below 0.03 says nothing):
+
+  | | Nine tables | Payers | Withholders | Human-leaning (`zhum`, `hum`, `whum`) | 3 players | 5 players | Second half on first half (control +0.112 / +0.096) |
+  |---|---|---|---|---|---|---|---|
+  | `nP` | -0.031 / -0.020 | -0.058 / -0.037 | -0.010 / -0.008 | -0.025 / -0.010 | -0.014 / -0.022 | -0.018 / -0.017 | +0.103 / +0.081 |
+
   **The control's result (`so_Ca`), SR1 / quarter 1, ± about 0.006:** +0.074 / +0.031 on the mean of `rlc`'s second half, the older recipe at the same length, so the recipe is worth that much (two against two they looked level). But it is -0.252 / -0.226 behind `so_all`,
   whose line has two to four times the iterations, and it still climbs fast: the mean of stage 4's second half is +0.112 / +0.096 on its first half's, 1,440 iterations earlier, where the pilot's line now gains about 0.02 in 4,320.
   **So this test measures how fast a design climbs, not where it ends.** The averaged networks of all our lines lie close to one curve, about +0.12 / +0.11 for each doubling of the iterations (from 2,160 to 16,200, residuals up to 0.02), and the control is on it. The two halves of stage 4 are too
