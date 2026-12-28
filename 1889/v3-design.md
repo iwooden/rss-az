@@ -1182,7 +1182,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   **The mean of the two keeps both.** `so_tm`, the mean of `so_t36`'s and `so_gm36`'s weights, against `so_t36`: +0.046 / +0.032 among `zhum`, `hum` and `whum`, +0.030 / +0.035 among the stand-ins at temperature 1, +0.019 / -0.004 among payers, +0.037 / +0.013 among withholders, +0.029 / +0.011 on the nine. It is level with `so_all` (+0.002 / -0.006),
   and 0.04 ahead of it among the human-leaning from SR1. So branches with different opponents, then their mean, is one way to have both; `gp`, one run with both in its mix, is the other.
   **One run learns both as well.** `gp`: half the environments, `payc` and `hum` in turn, 2,160 iterations from `go1mid`, averaged like the others. It is level with `so_tm` on the nine (-0.003 / +0.001) for half the training, and against `so_t36` it gains +0.048 / +0.033 among the human-leaning, +0.032 / +0.027 among the stand-ins at temperature 1, +0.043 / +0.023 among payers
-  and +0.026 / +0.012 on the nine. Among withholders, whom it never practices against, it is behind: -0.014 / -0.019 on `so_t36` and -0.051 / -0.032 on `so_tm`. So the mix follows what it is made of, and `gq` adds a withholder (`rlc`), a third each. A quarter of `so_gm36` added to `so_all` changes little (+0.002 / +0.000).
+  and +0.026 / +0.012 on the nine. Among withholders, whom it never practices against, it is behind: -0.014 / -0.019 on `so_t36` and -0.051 / -0.032 on `so_tm`. So the mix follows what it is made of, and `gq` adds a withholder (`rlc`), a third each. It is level with `gp` (-0.007 ± 0.021 / -0.006 / -0.006, opening / SR1 / quarter 1 on the nine): it gains among withholders (+0.031 / +0.017 after the auction) and loses among payers (-0.054 ± 0.016 from the opening). So the choice of opponents moves strength about; it does not add to it. A quarter of `so_gm36` added to `so_all` changes little (+0.002 / +0.000).
   **A long mean helps every run tried, and can stand in for the small steps at the end.** At the nine tables, SR1 / quarter 1: `gs` (self-play for the same length as `go1`'s second half) +0.023 / +0.018 on its own last checkpoint (`so_gs36`); the large-step
   half of `rlc`'s run, averaged, +0.008 / +0.023 on `rlc`, which ended in 240 small-step iterations; `scc`'s, averaged, level with `scc` (0.000 / +0.003). A third round of averaging every 240 iterations added nothing (`br3` - `br2` -0.005 / -0.005).
   **With the noise averaged out, what opponents add is plainer:** `so_t36` (a fifth of the environments among strong payers) against `so_gs36` (self-play), +0.065 / +0.062, most of it among `cool2` and `payc`, and +0.028 / +0.014 among `whum`.
@@ -1202,7 +1202,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   | `nLSP` | x | x | x | 33.3M |
 
   **A value network of its own keeps a random network in the economy without late trains.** `nS`, `nSP` and `nLSP` hold 0.6, 0.1 and 0 sixes a game at the end of stage 3, with the withholding floor on; the control, `nP` and `nL`, whose policy and values share a trunk, are far past that by then (the control 1.3). After its 4,320 iterations `nS` has 0.6 sixes and 0.2 Ds, against
-  1.6 and 1.3, and it does not catch up. Three of three against none of three, with one seed. It is as if learning the values is what teaches the shared trunk what the policy then needs. This says nothing about a value network split off from a trained one.
+  1.6 and 1.3, and it does not catch up. Three of three against none of three, with one seed. It is as if learning the values is what teaches the shared trunk what the policy then needs. This says nothing about a value network split off from a trained one, which is tested below (`gqS`).
   So on December 27 `nLSP` was stopped in stage 4, at iteration 461 of 2,880, and `nLS` dropped: both would mostly measure this again, and the mean of four paired differences below can't be had for size or for the separate network. `nSP` runs to its end and `nLP` follows. In their place `nL` and the control go on from 2,880 to 7,200 iterations of stage 4, 8,640 in all,
   to see whether the larger network pulls ahead with length: the means of the last 2,160 iterations of each, by the same measure, and again a difference below 0.03 says nothing.
 
@@ -1211,6 +1211,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   | Larger minus control | Opening | SR1 | Quarter 1 |
   |---|---|---|---|
   | After 2,880 iterations of stage 4, nine tables | | -0.017 ± 0.005 | -0.001 ± 0.005 |
+  | After 5,040, nine tables | | +0.021 ± 0.006 | +0.032 ± 0.005 |
   | After 7,200, nine tables | +0.036 ± 0.019 | +0.052 ± 0.006 | +0.036 ± 0.005 |
   | After 7,200, stand-ins at temperature 1 | -0.002 ± 0.010 | +0.019 ± 0.007 | +0.028 ± 0.007 |
   | After 7,200, 3 players | -0.020 ± 0.050 | -0.011 ± 0.007 | +0.040 ± 0.006 |
@@ -1218,6 +1219,9 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
   One pair of runs, and the lead is smaller among the human-leaning networks (+0.02) than among payers and withholders (+0.05 to +0.09). Both are still well behind `so_all` (the larger one by 0.08), which practiced against more kinds of opponents. So the next pair, `gqL` and `gqC`, goes on from these two with the settled mix of opponents
   (`payc`, `hum` and `rlc` in half the environments, 2,160 iterations): does the size keep its lead there? A readout per decision alone lost a little at 2,880 (`nP` -0.031 / -0.020); `nLP` comes after `gqL`.
+
+  **Split off from a trained network, a separate value network does no harm, and no established good.** `gqS` is `gq` (`payc`, `hum` and `rlc` in half the environments, 2,160 iterations from `go1mid`) with the start's weights copied into a network of its own for the values. `so_gqS36` minus `so_gq36`, opening / SR1 / quarter 1:
+  +0.007 ± 0.027 / +0.011 / +0.006 at the nine tables, +0.006 ± 0.020 / +0.032 / +0.013 at 3 players and +0.021 ± 0.040 / +0.008 / +0.003 at 5. Nearly every difference is above zero and nearly every one is under 0.03, for twice the parameters. With 2.4's finding that the critic is near its floor, it is not worth its place in the recipe.
 
   `nP` changes two things: its per-decision readout weights are 3-D tensors, which Muon leaves to AdamW (`train/optimizers.py`), where the control's single readout layer is trained by Muon.
 
