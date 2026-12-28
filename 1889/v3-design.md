@@ -10,7 +10,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 
 1. **Replace AlphaZero self-play with PPO self-play.** Search was not improving v2's policy, so training on it had little
    to teach (2.1). PPO on one local GPU passed v2@57 within minutes and kept improving (2.2).
-2. **Use a network about a third of v2's size:** d_model 192, 8 layers, 4.4M parameters (2.3, 2.13).
+2. **Use a network about a third of v2's size for short runs:** d_model 192, 8 layers, 4.4M parameters (2.3, 2.13). Past about 5,000 iterations three times that size (d256, 15 layers) is stronger at equal games (section 4).
 3. **Train the critic on fresh games, and on their final results rather than GAE targets** (2.4, 2.13). It is the largest gain from one change so far, measured from trained
    networks. From random weights it hurts, so switch once play has settled (`value_targets`, `final_from`).
    Half the games start from varied positions; one early pair gained a little from it on human-like ones (2.8), a later one nothing (2.13).
@@ -1219,6 +1219,19 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
   One pair of runs, and the lead is smaller among the human-leaning networks (+0.02) than among payers and withholders (+0.05 to +0.09). Both are still well behind `so_all` (the larger one by 0.08), which practiced against more kinds of opponents. So the next pair, `gqL` and `gqC`, goes on from these two with the settled mix of opponents
   (`payc`, `hum` and `rlc` in half the environments, 2,160 iterations): does the size keep its lead there? A readout per decision alone lost a little at 2,880 (`nP` -0.031 / -0.020); `nLP` comes after `gqL`.
+
+  **It keeps its lead under the settled mix (December 28).** `so_gqL36` minus `so_gqC36`, both 2,160 iterations on, 10,800 in all; the opening's errors are over tables:
+
+  | Larger minus control | Opening | SR1 | Quarter 1 |
+  |---|---|---|---|
+  | Nine tables | +0.027 ± 0.025 | +0.047 ± 0.005 | +0.045 ± 0.005 |
+  | Stand-ins at temperature 1 | -0.008 ± 0.008 | +0.022 ± 0.007 | +0.017 ± 0.006 |
+  | 3 players | +0.089 ± 0.048 | +0.046 ± 0.007 | +0.038 ± 0.006 |
+  | 5 players | +0.162 ± 0.044 | +0.042 ± 0.005 | +0.038 ± 0.005 |
+
+  So at this length three times the size is worth about 0.045 at equal games, less among the human-leaning (+0.02), for about 1.9 times the time an iteration. The mix itself gave both networks more: +0.05 to +0.07 after the auction and about +0.1 from the opening over where they stood.
+  **How a run began counts as much as size.** `so_gqC36` is 0.055 behind `so_gq36` after the auction, with the same network, the same last stage and more iterations in all (10,800 against 8,640); only the training before differs. So `so_gqL36` is merely level with `so_gq36` after the auction (-0.006 / -0.012) and ahead from the opening over all 29 tables
+  at 3 to 5 players (+0.039 ± 0.017). Whether that is luck or the older line's recipe is not known, and it is worth knowing before a long run from random weights.
 
   **Split off from a trained network, a separate value network does no harm, and no established good.** `gqS` is `gq` (`payc`, `hum` and `rlc` in half the environments, 2,160 iterations from `go1mid`) with the start's weights copied into a network of its own for the values. `so_gqS36` minus `so_gq36`, opening / SR1 / quarter 1:
   +0.007 ± 0.027 / +0.011 / +0.006 at the nine tables, +0.006 ± 0.020 / +0.032 / +0.013 at 3 players and +0.021 ± 0.040 / +0.008 / +0.003 at 5. Nearly every difference is above zero and nearly every one is under 0.03, for twice the parameters. With 2.4's finding that the critic is near its floor, it is not worth its place in the recipe.
