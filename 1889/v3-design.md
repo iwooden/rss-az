@@ -480,6 +480,8 @@ main policy prefers.
 
   `so_gp36` was called level with `so_all` on scores from SR1 and quarter 1, which cannot show this. Most comparisons of 2.14 and section 4 since December 23 rest on those two starts alone, so **what they say holds for play after the auction.**
   The opening was left out because its scores swing: two networks play nearly the same auction every time, so a table's games are close to one sample. The answer is to take errors over tables, not over games. From now on opening, SR1 and quarter 1 are reported side by side, and a network that loses from the opening is not called the stronger.
+  **The bidding war is one among copies.** Alone among three `so_all`, `hum`, `payc` or `zac`, `so_gp36` bids 1 to 4 times a game, 16% or less of them on a private it already bid on, though it leaves with less cash than three `so_all` (¥245 against ¥324). From the opening it is not behind: against `so_all`
+  +0.027 ± 0.026 at the nine tables, +0.030 ± 0.015 among the stand-ins, +0.052 ± 0.063 at 3 players and +0.073 ± 0.025 at 5.
   `nA2` shows the rule's other side: nobody bids at all, and everyone passes until the first private is free. Whether that costs anything is being scored.
 
 ### 2.11 Training on a third of the decisions
@@ -1201,6 +1203,19 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   1.6 and 1.3, and it does not catch up. Three of three against none of three, with one seed. It is as if learning the values is what teaches the shared trunk what the policy then needs. This says nothing about a value network split off from a trained one.
   So on December 27 `nLSP` was stopped in stage 4, at iteration 461 of 2,880, and `nLS` dropped: both would mostly measure this again, and the mean of four paired differences below can't be had for size or for the separate network. `nSP` runs to its end and `nLP` follows. In their place `nL` and the control go on from 2,880 to 7,200 iterations of stage 4, 8,640 in all,
   to see whether the larger network pulls ahead with length: the means of the last 2,160 iterations of each, by the same measure, and again a difference below 0.03 says nothing.
+
+  **It does (December 28).** Three times the size against the control at equal games; the opening's errors are over tables (2.10), the others' over positions:
+
+  | Larger minus control | Opening | SR1 | Quarter 1 |
+  |---|---|---|---|
+  | After 2,880 iterations of stage 4, nine tables | | -0.017 ± 0.005 | -0.001 ± 0.005 |
+  | After 7,200, nine tables | +0.036 ± 0.019 | +0.052 ± 0.006 | +0.036 ± 0.005 |
+  | After 7,200, stand-ins at temperature 1 | -0.002 ± 0.010 | +0.019 ± 0.007 | +0.028 ± 0.007 |
+  | After 7,200, 3 players | -0.020 ± 0.050 | -0.011 ± 0.007 | +0.040 ± 0.006 |
+  | After 7,200, 5 players | +0.030 ± 0.019 | +0.014 ± 0.005 | +0.030 ± 0.004 |
+
+  One pair of runs, and the lead is smaller among the human-leaning networks (+0.02) than among payers and withholders (+0.05 to +0.09). Both are still well behind `so_all` (the larger one by 0.08), which practiced against more kinds of opponents. So the next pair, `gqL` and `gqC`, goes on from these two with the settled mix of opponents
+  (`payc`, `hum` and `rlc` in half the environments, 2,160 iterations): does the size keep its lead there? A readout per decision alone lost a little at 2,880 (`nP` -0.031 / -0.020); `nLP` comes after `gqL`.
 
   `nP` changes two things: its per-decision readout weights are 3-D tensors, which Muon leaves to AdamW (`train/optimizers.py`), where the control's single readout layer is trained by Muon.
 
