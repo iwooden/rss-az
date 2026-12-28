@@ -459,7 +459,7 @@ main policy prefers.
 
   Its value error on human positions is the same as `c1`'s (0.222 against 0.221).
 
-- **A second rule, `auction_minimum_bids` (the user's idea; built, off by default, not yet trained with):** no prices. A normal turn bids the minimum, on privates the player has no bid on; a closed auction offers the minimum raise or the drop.
+- **A second rule, `auction_minimum_bids` (the user's idea; built, off by default):** no prices. A normal turn bids the minimum, on privates the player has no bid on; a closed auction offers the minimum raise or the drop.
   Humans hardly use what it removes: 7 second bids and 5 bids over the minimum in all 100 games on disk. Each player bids at most once on a private before its closed auction, so other bids cannot put off the capped purchase for long: at most
   4 such bids a player in random play, against 12 to 26 without the rule. It makes `auction_no_self_raise` redundant. Of `auction_no_stalling`, the limit of twice face then acts only in closed auctions, which otherwise stop only at the players' cash.
   A game with human players must run with it off, as for the other policy options; a bot still sees the position under its own rule.
@@ -482,7 +482,9 @@ main policy prefers.
   The opening was left out because its scores swing: two networks play nearly the same auction every time, so a table's games are close to one sample. The answer is to take errors over tables, not over games. From now on opening, SR1 and quarter 1 are reported side by side, and a network that loses from the opening is not called the stronger.
   **The bidding war is one among copies.** Alone among three `so_all`, `hum`, `payc` or `zac`, `so_gp36` bids 1 to 4 times a game, 16% or less of them on a private it already bid on, though it leaves with less cash than three `so_all` (¥245 against ¥324). From the opening it is not behind: against `so_all`
   +0.027 ± 0.026 at the nine tables, +0.030 ± 0.015 among the stand-ins, +0.052 ± 0.063 at 3 players and +0.073 ± 0.025 at 5.
-  `nA2` shows the rule's other side: nobody bids at all, and everyone passes until the first private is free. Whether that costs anything is being scored.
+  `nA2` shows the rule's other side: nobody bids at all, and everyone passes until the first private is free.
+  **Trained from random weights the rule shows no benefit (December 28).** `nA2` minus `nC2`, one seat among seven kinds of opponents, errors over tables: -0.029 ± 0.023 from the opening and -0.022 ± 0.015 from SR1, where the rule cannot matter, so what is left for the auction is -0.007 ± 0.034. Both are weak
+  (960 iterations, about -0.6 at most tables), so this says little about a strong network. `gqA` tests that: the settled recipe from the same trained start as `gq`, with the rule on.
 
 ### 2.11 Training on a third of the decisions
 
