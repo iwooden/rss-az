@@ -16,7 +16,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
    Half the games start from varied positions; one early pair gained a little from it on human-like ones (2.8), a later one nothing (2.13).
 4. **Take four cheap input groups; leave the hex rows out** (2.5).
 5. **Shorten the game's decision list** by 15-20% with changes shown to lose nothing, or almost nothing (2.6).
-6. **Judge runs by cross-play between checkpoints,** not by a score against v2, which saturates (2.2).
+6. **Judge runs by cross-play between checkpoints,** not by a score against v2, which saturates (2.2), and always from the opening as well as from SR1 (2.10).
 7. **Do not reward a D-train economy** (2.7). Training against a separate network that plays one teaches how to beat it. It also makes value
    estimates on human games more accurate, mostly by making them less confident. At half the games it costs ordinary strength (2.9).
 8. **Change the auction rule used in training.** The current pass cap lets self-play collapse into a bidding war that ruins one player; a small change
@@ -193,6 +193,19 @@ in PPO.
 v2 pars nearly everything at ¥65, almost never withholds, and rarely reaches the 6s (1.5% of self-play games against 92% of human
 games). v0 and v1 drifted the same way ([`v2-design.md`](v2-design.md), 2.1).
 The question is whether that is a trap that better training escapes, or what good self-play prefers.
+
+**No 6-train at the end is no fault by itself** (the user, December 28). With all seven companies floated and two trains each, 14 slots, the 3s, 4s and 5s fill 12. If the presidents of the last two slots also run good 3s and 4s, they do well to leave the 6 unbought: nothing rusts. In 6 of the 53 finished human games where
+the last 5 was sold no 6 followed, 5 of them with seven companies and exactly two free slots. Our networks do it in the same places. A 6 follows the last 5 this often (384 games each at 4 players, T 0.5):
+
+| | `so_gp36` | `so_all` |
+|---|---|---|
+| One president holds all the free slots | 47% ± 6 | 35% ± 6 |
+| Two do | 96% ± 1 | 89% ± 2 |
+| Three or more | 100% | 99% ± 1 |
+| The slots' presidents run fewer than two 3s and 4s on average | 97% ± 2 | 100% |
+| More than three | 32% ± 9 | 54% ± 7 |
+
+So the counts of 6s and Ds below describe an economy. They do not measure its strength; scores do.
 
 - **High pars lose.** **Measured,** 384 games each, one side held to pars of ¥90 or more where legal: -0.181 ± 0.014 for a
   model trained under that rule (`f1`), -0.163 and -0.173 (± 0.015) for models that were not.
@@ -450,6 +463,24 @@ main policy prefers.
   Humans hardly use what it removes: 7 second bids and 5 bids over the minimum in all 100 games on disk. Each player bids at most once on a private before its closed auction, so other bids cannot put off the capped purchase for long: at most
   4 such bids a player in random play, against 12 to 26 without the rule. It makes `auction_no_self_raise` redundant. Of `auction_no_stalling`, the limit of twice face then acts only in closed auctions, which otherwise stop only at the players' cash.
   A game with human players must run with it off, as for the other policy options; a bot still sees the position under its own rule.
+
+- **Scores that start at SR1 hide a bad auction (December 28).** The user saw it in one game of `so_gp36`: 13 of its 29 bids before the closed auctions raise the bidder's own high bid, and one player of four can float a company alone in SR1.
+  `auction_no_self_raise` only bars raising a bid nobody else has bid against. **Measured,** each network's own auctions at 4 players, 96 to 192 each at T 0.5, beside 33 human ones:
+
+  | | Bids before the closed auctions | On a private the bidder has bid on | Nobody can float alone (¥325) |
+  |---|---|---|---|
+  | `so_gp36` | 24.9 | 54% | 40% |
+  | `so_L2` | 8.8 | 18% | 0% |
+  | `payc` | 7.0 | 0% | 0% |
+  | `so_all` | 5.1 | 0% | 0% |
+  | `so_t36`, `so_tm`, `hum` | 4.0 to 4.2 | 0% | 0% |
+  | `nC2`, 960 iterations, the rules above | 13.0 | 62% | 0% |
+  | `nA2`, the same with `auction_minimum_bids` | 0 | | 0% |
+  | Human games | 5.3 | 3% | 0% |
+
+  `so_gp36` was called level with `so_all` on scores from SR1 and quarter 1, which cannot show this. Most comparisons of 2.14 and section 4 since December 23 rest on those two starts alone, so **what they say holds for play after the auction.**
+  The opening was left out because its scores swing: two networks play nearly the same auction every time, so a table's games are close to one sample. The answer is to take errors over tables, not over games. From now on opening, SR1 and quarter 1 are reported side by side, and a network that loses from the opening is not called the stronger.
+  `nA2` shows the rule's other side: nobody bids at all, and everyone passes until the first private is free. Whether that costs anything is being scored.
 
 ### 2.11 Training on a third of the decisions
 
