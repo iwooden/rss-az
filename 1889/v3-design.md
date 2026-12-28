@@ -485,7 +485,10 @@ main policy prefers.
   `nA2` shows the rule's other side: nobody bids at all, and everyone passes until the first private is free.
   **Trained from random weights the rule shows no benefit (December 28).** `nA2` minus `nC2`, one seat among seven kinds of opponents, errors over tables: -0.029 ± 0.023 from the opening and -0.022 ± 0.015 from SR1, where the rule cannot matter, so what is left for the auction is -0.007 ± 0.034. Both are weak
   (960 iterations, about -0.6 at most tables), so this says little about a strong network. `gqA` tests that: the settled recipe from the same trained start as `gq`, with the rule on.
-  **Fixed before its result:** the user expects the rule to prove useful, so the long run trains with it unless `so_gqA36` is clearly worse than the mean of `so_gq36` and `so_gq2_36`: behind by more than twice the error over the 29 opening tables at 3 to 5 players, or by 0.02 or more after the auction on the nine tables.
+  **Fixed before its result:** the user expects the rule to prove useful, so the long run trains with it unless `so_gqA36` is clearly worse than the mean of `so_gq36` and `so_gq2_36`: behind by more than twice the error over the 29 opening tables at 3 to 5 players. The rule cannot act after the auction, so 0.02 or more behind there is a question, not a verdict (the user): first look for a reason.
+  Three to test: the luck of one run (a second seed; quarter 1 falling as much as SR1 points to it), its own auctions giving it fewer kinds of SR1 to practice from (the spread of cash and privates at SR1), and the test positions, which come from auctions under the old rule (score it from positions of its own).
+  What the rule takes from a bidder is small. Unable to size a raise, it may find another at its own price and have to go ¥5 over or let go. Our strong networks never use what it removes except repeat bids: of 6,375 open bids among copies (`so_all`, `so_gq36`, `so_gq2_36`, `so_gqL36`, `so_gp36`, 128 auctions each) none was over the minimum.
+  They hardly contest closed auctions either: 3 raises against 1,524 drops, so the highest standing bid nearly always wins, and all their competing is done in the open auction.
   A tie counts for the rule: it rules out raising one's own bids, which the recipe learns or not by the luck of the seed.
 
 ### 2.11 Training on a third of the decisions
