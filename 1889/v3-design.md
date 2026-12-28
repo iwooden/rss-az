@@ -459,7 +459,7 @@ main policy prefers.
 
   Its value error on human positions is the same as `c1`'s (0.222 against 0.221).
 
-- **A second rule, `auction_minimum_bids` (the user's idea; built, off by default):** no prices. A normal turn bids the minimum, on privates the player has no bid on; a closed auction offers the minimum raise or the drop.
+- **A second rule, `auction_minimum_bids` (the user's idea; an option, off by default, on for the long run):** no prices. A normal turn bids the minimum, on privates the player has no bid on; a closed auction offers the minimum raise or the drop.
   Humans hardly use what it removes: 7 second bids and 5 bids over the minimum in all 100 games on disk. Each player bids at most once on a private before its closed auction, so other bids cannot put off the capped purchase for long: at most
   4 such bids a player in random play, against 12 to 26 without the rule. It makes `auction_no_self_raise` redundant. Of `auction_no_stalling`, the limit of twice face then acts only in closed auctions, which otherwise stop only at the players' cash.
   A game with human players must run with it off, as for the other policy options; a bot still sees the position under its own rule.
@@ -487,6 +487,8 @@ main policy prefers.
   (960 iterations, about -0.6 at most tables), so this says little about a strong network. `gqA` tests that: the settled recipe from the same trained start as `gq`, with the rule on.
   **Fixed before its result:** the user expects the rule to prove useful, so the long run trains with it unless `so_gqA36` is clearly worse than the mean of `so_gq36` and `so_gq2_36`: behind by more than twice the error over the 29 opening tables at 3 to 5 players. The rule cannot act after the auction, so 0.02 or more behind there is a question, not a verdict (the user): first look for a reason.
   Three to test: the luck of one run (a second seed; quarter 1 falling as much as SR1 points to it), its own auctions giving it fewer kinds of SR1 to practice from (the spread of cash and privates at SR1), and the test positions, which come from auctions under the old rule (score it from positions of its own).
+  **Result: it stays in.** `so_gqA36` against the mean of the two runs under the old rule: +0.009 ± 0.015 from the opening over the 29 tables (the two differ by 0.002 ± 0.014 themselves), and after the auction, at 4, 3 and 5 players, +0.012, +0.020 and +0.002 from SR1 and +0.005, +0.014 and +0.005 from quarter 1. So no loss anywhere, and no established gain.
+  Among copies it bids 5.2 times a game, and two or more players can float a company alone in 95% of its auctions, against 61% and 1% for the other two. It did not stop bidding, as the weak `nA2` did, nor learn to contest closed auctions (4 raises, 158 drops). `go1mid`, its start, was trained without the rule, so it can be switched on in the middle of a line.
   What the rule takes from a bidder is small. Unable to size a raise, it may find another at its own price and have to go ¥5 over or let go. Our strong networks never use what it removes except repeat bids: of 6,375 open bids among copies (`so_all`, `so_gq36`, `so_gq2_36`, `so_gqL36`, `so_gp36`, 128 auctions each) none was over the minimum.
   They hardly contest closed auctions either: 3 raises against 1,524 drops, so the highest standing bid nearly always wins, and all their competing is done in the open auction.
   A tie counts for the rule: it rules out raising one's own bids, which the recipe learns or not by the luck of the seed.
@@ -1097,7 +1099,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 | D9 | At play time, the raw policy at a low temperature for now. Look-ahead only if its play-outs have opponents who play like those at the table | 2.14: it gains 0.7 a game against copies of the network, but its changes are worth -0.04 to +0.05 each against other networks; 64 simulations of the old search add +0.036 ± 0.034 (2.1) | medium: 32 games a test, against networks only; no live play until the network is strong, by choice |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
-| D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must | 2.10 | high |
+| D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must; every bid the minimum and one open bid a private (`auction_minimum_bids`) | 2.10 | high; the minimum bids medium: level in one pair of strong runs, on for what they rule out |
 | D13 | Train on a third of the decisions, drawn by the size of their policy gradient and reweighted | 2.11 | high that it loses nothing and halves the cost of a game; medium that it gains strength, a little in both of two runs |
 
 **Order of work.** Each step ends with something that runs.
