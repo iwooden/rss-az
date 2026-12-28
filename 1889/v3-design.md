@@ -1223,6 +1223,10 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   **Split off from a trained network, a separate value network does no harm, and no established good.** `gqS` is `gq` (`payc`, `hum` and `rlc` in half the environments, 2,160 iterations from `go1mid`) with the start's weights copied into a network of its own for the values. `so_gqS36` minus `so_gq36`, opening / SR1 / quarter 1:
   +0.007 ± 0.027 / +0.011 / +0.006 at the nine tables, +0.006 ± 0.020 / +0.032 / +0.013 at 3 players and +0.021 ± 0.040 / +0.008 / +0.003 at 5. Nearly every difference is above zero and nearly every one is under 0.03, for twice the parameters. With 2.4's finding that the critic is near its floor, it is not worth its place in the recipe.
 
+  **The recipe's last stage repeats (December 28).** `gq2` is `gq` with another seed, from the same start. `so_gq2_36` minus `so_gq36`, opening / SR1 / quarter 1: +0.002 ± 0.022 / +0.001 / -0.005 at the nine tables, +0.009 ± 0.037 / +0.004 / -0.009 at 3 players and -0.003 ± 0.026 / -0.006 / +0.003 at 5. So for averaged weights
+  from one start the luck of the run is under 0.01 after the auction, and differences of 0.02 between such runs mean something; the luck of the earlier stages is not in this. At one table the opening still differs by up to 0.1 at 4 players and 0.2 at 3, which is why its errors go over tables.
+  Auction habits do depend on the seed: among copies `so_gq36` never raises its own bids, and `so_gq2_36` does so in 23% of them.
+
   `nP` changes two things: its per-decision readout weights are 3-D tensors, which Muon leaves to AdamW (`train/optimizers.py`), where the control's single readout layer is trained by Muon.
 
   Fixed before any result: they are compared at equal iterations, so equal decisions played (131,072 an iteration, 566 million in all), **not at equal time**. The measure is a lone seat on the 512 fresh positions, the mean of the nine
