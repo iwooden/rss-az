@@ -485,6 +485,8 @@ main policy prefers.
   `nA2` shows the rule's other side: nobody bids at all, and everyone passes until the first private is free.
   **Trained from random weights the rule shows no benefit (December 28).** `nA2` minus `nC2`, one seat among seven kinds of opponents, errors over tables: -0.029 ± 0.023 from the opening and -0.022 ± 0.015 from SR1, where the rule cannot matter, so what is left for the auction is -0.007 ± 0.034. Both are weak
   (960 iterations, about -0.6 at most tables), so this says little about a strong network. `gqA` tests that: the settled recipe from the same trained start as `gq`, with the rule on.
+  **Fixed before its result:** the user expects the rule to prove useful, so the long run trains with it unless `so_gqA36` is clearly worse than the mean of `so_gq36` and `so_gq2_36`: behind by more than twice the error over the 29 opening tables at 3 to 5 players, or by 0.02 or more after the auction on the nine tables.
+  A tie counts for the rule: it rules out raising one's own bids, which the recipe learns or not by the luck of the seed.
 
 ### 2.11 Training on a third of the decisions
 
