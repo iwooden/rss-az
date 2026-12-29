@@ -111,6 +111,20 @@ def test_only_the_learner_s_decisions_train_the_policy(config):
         [True, False], [False, True]]
 
 
+@pytest.mark.parametrize("value_targets, share", [("gae", 0.4), ("final", 0.25)])
+def test_opponents_decisions_take_no_room_from_the_learner_s(config, value_targets, share):
+    """On GAE targets the critic trains on them too: a quarter of the decisions, the
+    learner's, and a fifth of the others. On final results it has rows of its own, and
+    these are the learner's alone."""
+    learner = Learner(config, tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=32, keep_fraction=0.5,
+                                       value_targets=value_targets, final_share=0.25), CPU)
+    rollout, _ = _fake_rollout(8, learner)
+    rollout.own = torch.arange(64).repeat(8, 1) % 4 == 0
+    metrics = learner.update(rollout)
+    assert metrics["ppo/trained_share"] == pytest.approx(share, abs=0.1 if value_targets == "gae" else 0)
+    assert metrics["ppo/skipped_steps"] == 0 and (metrics["ppo/final_rows"] > 0) == (value_targets == "final")
+
+
 def test_an_opponent_that_does_not_fit_is_refused(config, tmp_path):
     for i, (changes, run, message) in enumerate((
         (dict(max_players=4), {}, "different inputs"),
