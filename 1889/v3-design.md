@@ -1291,6 +1291,20 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   **`nLP` never took off, so it says nothing about its design (December 29).** Its mean is 0.55 behind `so_La` at every kind of table. After stage 1 its entropy was 0.10 and it bought one 5-train a game; the control (0.145 and 0.8) looks no better there, but reached late trains in stage 2,
   and `nLP` ended stage 2 with 2.2 5-trains and no Ds, and all 2,880 iterations of stage 4 with no Ds and 380 decisions a game for the usual 620. One seed. A run from random weights can get stuck like this, so look at the end of stage 2 before going on: near 3 5-trains a game and some Ds.
 
+  **From random weights, start with ten times the entropy bonus and let it fall (December 29).** `eC` is the control's whole recipe (`nC`, the same seed) with an entropy bonus of 0.05, 0.02, 0.01 and 0.005 in its four stages, for 0.005 throughout. After 960 iterations it leads by +0.151 / +0.136 / +0.145
+  (opening / SR1 / quarter 1, mean of five tables); a start at 0.15 and 0.05 (`eD`) by +0.111 / +0.036 / +0.032. At the end, 4,320 iterations, `so_eCa` against both controls:
+
+  | `so_eCa` minus | Tables | Opening | SR1 | Quarter 1 |
+  |---|---|---|---|---|
+  | `so_nCa` | nine | +0.016 ± 0.038 | +0.035 ± 0.006 | +0.020 ± 0.005 |
+  | | 3 players | +0.007 ± 0.047 | +0.035 ± 0.008 | +0.041 ± 0.006 |
+  | | 5 players | +0.015 ± 0.032 | +0.018 ± 0.005 | +0.031 ± 0.005 |
+  | `so_Ca` | nine | +0.032 ± 0.022 | +0.032 ± 0.006 | +0.028 ± 0.005 |
+  | | 3 players | -0.049 ± 0.049 | +0.041 ± 0.007 | +0.043 ± 0.006 |
+  | | 5 players | +0.015 ± 0.020 | +0.021 ± 0.005 | +0.021 ± 0.005 |
+
+  About +0.03 after the auction, where the two controls differ by 0.01 or less, and nothing established from the opening. One run. At +0.12 for each doubling of the iterations it is worth a fifth more training at this length, and the lead shrinks as both go on. It bears on runs from random weights alone.
+
   Fixed before any result: they are compared at equal iterations, so equal decisions played (131,072 an iteration, 566 million in all), **not at equal time**. The measure is a lone seat on the 512 fresh positions, the mean of the nine
   tables from SR1 and quarter 1, for the mean weights of stage 4's last 2,160 iterations; the human-like tables beside it. A change's effect is the mean of its four paired differences (with and without it, all else equal), which halves
   the luck of single runs; one pair below 0.03 says nothing. The same lone seat is also scored at 3 and at 5 players, on 512 fresh games each, since the network has to serve all three counts. The means over stage 4's two halves show whether a design is still rising at the end.
