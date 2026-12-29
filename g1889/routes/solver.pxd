@@ -31,7 +31,7 @@ corp's trains and, if asked, for one more train too. Extraction's candidate
 and token rows use it.
 """
 
-from libc.stdint cimport int8_t
+from libc.stdint cimport int8_t, uint8_t, uint64_t
 
 from g1889.state cimport GameState
 
@@ -52,6 +52,52 @@ cdef int solve_routes(GameState state, int corp, RouteSet* out) noexcept nogil
 # After a lay or the corp's own token at ``hex``, from the route max before it.
 cdef int solve_routes_via(GameState state, int corp, int hex, int floor, int extra_type, int extra_floor,
                           int* with_extra) noexcept nogil
+
+cdef enum:
+    LAY_SEGMENTS = 64
+
+
+cdef struct LayMap:                 # a map's segments, for any corp
+    int count                       # LAY_SEGMENTS + 1 for more than that
+    uint8_t ends[64]                # each one's two centers, xored
+    uint64_t edges[64][5]           # its track
+    uint64_t clash[64]              # the segments that share track with it, itself included
+    uint64_t at[25]                 # NUM_RCS: the segments at each center
+
+
+cdef struct LayRun:                 # a corp's trains, and the phase they run in
+    int counts[6]                   # NUM_TRAIN_TYPES
+    int phase
+    int revenue                     # their maximum before the lay
+
+
+cdef enum:
+    MAX_LAYS = 675                  # NUM_TRACK_HEXES * MAX_LAY_CANDIDATES
+    WORSE = -1                      # a Lay's gain[0] with a rule: a lay that is not the best,
+    ILLEGAL = -2                    # and one that breaks the rule
+
+
+cdef struct Lay:
+    int hex
+    int tile
+    int rotation
+    int gain[2]                     # what it adds to each LayRun
+    bint reaches                    # GRAPH may reach a new center
+    bint legal                      # known to pass the rule
+
+
+ctypedef bint (*LayRule)(GameState state, int corp, int hex, int tile, int rotation) noexcept nogil
+
+
+# What each of ``count`` lays, those on a hex in a row, adds to a corp's one or
+# two ``runs``, tried on ``laid``. The second run's trains are among the first's,
+# unless their phases differ. ``lay_map`` loads the state's map. With a
+# ``rule`` (else NULL), only the best lay that passes it is wanted, by the
+# first gain and then the second: other lays may be WORSE or ILLEGAL, and lays
+# without any gain are not checked.
+cdef void lay_map(GameState state, LayMap* m) noexcept nogil
+cdef void solve_lays(GameState state, GameState laid, const LayMap* m, int corp, const LayRun* runs, int num_runs,
+                     Lay* lays, int count, LayRule rule) noexcept nogil
 cdef int route_max(GameState state, int corp) noexcept nogil
 cdef bint route_hex(GameState state, int corp, int hex) noexcept nogil
 cdef bint trim_trains_to_limit(GameState state, int corp) noexcept nogil

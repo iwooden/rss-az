@@ -58,19 +58,20 @@ from libc.string cimport memcpy, memset
 
 from g1889.data.tables cimport (
     CORP_TOKENS, D_TRAIN, GAME_PHASE_5, HEX_EXIT_MASK, HEX_NEIGHBOR, HEX_RC, MAX_ROUTE_HEXES, NODE, NUM_CORPS,
-    NUM_GAME_PHASES, NUM_HEXES, NUM_RCS, NUM_SIDES, NUM_TRAIN_TYPES, PAIR_A, PAIR_B, PHASE_ON_TRAIN,
-    PHASE_TRAIN_LIMIT, RC_HEX, RC_OFFBOARD, RC_REVENUE, TILE_PATH_COUNT, TILE_PATHS, TILE_RC, TRAIN_DISTANCE,
-    TRAIN_RUSTS_ON,
+    NUM_GAME_PHASES, NUM_HEXES, NUM_RCS, NUM_SIDES, NUM_SUPPLY_TILES, NUM_TRAIN_TYPES, PAIR_A, PAIR_B, PHASE_ON_TRAIN,
+    PHASE_TRAIN_LIMIT, RC_D_REVENUE, RC_HEX, RC_OFFBOARD, RC_REVENUE, TILE_MASK, TILE_PATH_COUNT, TILE_PATHS, TILE_RC,
+    TILE_REVENUE, TILE_SLOTS, TRAIN_DISTANCE, TRAIN_RUSTS_ON,
 )
 from g1889.entities.corp cimport corp_tokens_left
-from g1889.entities.hexmap cimport hex_rotation, hex_tile, hex_tokens, map_blocked_for, map_revenue
+from g1889.entities.graph cimport graph_node
+from g1889.entities.hexmap cimport hex_paths, hex_rotation, hex_tile, hex_tokens, map_blocked_for, map_revenue
 from g1889.entities.phase cimport game_phase, next_rust_phase, phase_advance, phase_on_train_bought
 from g1889.entities.trains cimport (
     corp_train_count, corp_train_total, pool_count, trains_cheapest_type, trains_limit, trains_set_count,
     trains_set_pool,
 )
 from g1889.entities.turn cimport turn_num_players
-from g1889.state cimport CORP_FIELDS, GLOBALS, LAYOUT, ROUTE_HEX_WORDS, GameState, copy_row
+from g1889.state cimport CORP_FIELDS, GLOBALS, HEX_FIELDS, LAYOUT, ROUTE_HEX_WORDS, GameState, copy_row
 
 
 cdef enum:
@@ -182,6 +183,11 @@ cdef void* _reserve(void* buffer, int* capacity, int count, size_t item) noexcep
 
 cdef inline bint _has(const uint64_t* bits, int i) noexcept nogil:
     return (bits[i >> 6] >> (i & 63)) & 1
+
+
+cdef inline void _set_tile(GameState state, int hex, int tile, int rotation) noexcept nogil:
+    state._data[LAYOUT.hexes_offset + hex * HEX_FIELDS.size + HEX_FIELDS.tile] = <int16_t>tile
+    state._data[LAYOUT.hexes_offset + hex * HEX_FIELDS.size + HEX_FIELDS.rotation] = <int16_t>rotation
 
 
 cdef inline void _toggle(uint64_t* bits, int i) noexcept nogil:
@@ -916,6 +922,472 @@ cdef int solve_routes_via(GameState state, int corp, int hex, int floor, int ext
 
 
 # =============================================================================
+# LAYS
+# =============================================================================
+#
+# What each of many lays on one map adds to a corp's run (``solve_lays``). A
+# route the lay makes possible or better takes a segment over a path it adds,
+# or stops at its center. So the map's segments are found once, for every corp
+# (``lay_map``), and a lay adds its own. With at most 64 of them, a route is a
+# word, and so is what it leaves the other trains: every segment that shares
+# no track with it. A first walk of the corp's routes finds the best one for
+# each train, through the lay and not, which settles most lays. For the rest,
+# a second keeps those that could be part of a better set, usually few.
+
+cdef extern from *:
+    int __builtin_ctzll(unsigned long long) noexcept nogil
+
+# From how many on _solve_lay solves instead; see set_lay_limits.
+cdef int _MAX_SEGMENTS = LAY_SEGMENTS
+cdef int _MAX_ROUTES = SET_ROUTES
+
+cdef enum:
+    SET_ROUTES = 1000               # the routes _best_set chooses from
+    REVENUE_STEP = 10               # every center pays a multiple of it
+    REVENUE_STEPS = 256
+
+
+cdef struct _Set:                   # the choice of one route for each train
+    const _Search* q
+    int most[4]                     # MAX_ROUTES: each train's best route,
+    int rest[5]                     # and the sum of them from train k on
+    int bar[2][4]                   # what a route off and through the lay must earn a train to be worth trying
+    int count                       # the routes worth trying, past SET_ROUTES too many
+    uint64_t segments[1000]
+    uint64_t clash[1000]            # the segments that share track with it
+    int16_t revenue[2][1000]        # to other trains, to D trains
+    int8_t stops[1000]
+    int8_t via[1000]
+    uint16_t order[4][1000]         # each train type's, best first, by its first train
+    int length[4]
+    int best
+
+
+cdef struct _Lay:                   # the map with a lay on it, for one corp
+    LayMap map
+    uint32_t live                   # the paths it adds that have segments
+    uint64_t via                    # the segments that make a route new
+    uint32_t blocks                 # as _Solver's
+    int value[2][25]
+    int max_stops
+    int anchor
+    uint64_t later                  # the segments above the right ray's first
+    int top[2][2][26]               # the best route off and through the lay, for other trains and D's, by its stops
+    _Set* set                       # keep the routes worth trying here, or NULL to find the best ones
+
+
+cdef struct _Network:               # a corp's, before any lay
+    int corp
+    const LayRun* runs
+    _Search q[2]                    # their trains
+    bint shared                     # one walk serves both: the second's routes are among the first's
+    int value[2][2][25]             # each run's _Lay.value
+    uint32_t tokens
+    uint32_t blocks
+    uint32_t reached                # the centers its routes can stop at
+
+
+cdef void _join_arms(_Solver* s, int first, int second, int hex, int a, int b) noexcept nogil:
+    """The segments over path (``a``, ``b``) of a hex without a center, from
+    the walks out of side a (``first`` to ``second``) and out of b (the rest),
+    each of which counts both sides as crossed."""
+    cdef uint64_t own[5]
+    cdef uint64_t edges[5]
+    cdef int end = s.num_segments
+    cdef int i, j, k
+    memset(own, 0, sizeof(own))
+    _toggle(own, hex * <int>NUM_SIDES + a)
+    _toggle(own, hex * <int>NUM_SIDES + b)
+    for i in range(first, second):
+        for j in range(second, end):
+            for k in range(<int>EDGE_WORDS):
+                edges[k] = s.segments[i].edges[k] & ~own[k]
+            if not _overlaps(edges, s.segments[j].edges):
+                _union(edges, edges, s.segments[j].edges)
+                _add_segment(s, s.segments[i].b, s.segments[j].b, edges, NULL, 0)
+
+
+cdef uint32_t _lay_segments(GameState laid, _Solver* s, int hex, uint32_t added) noexcept nogil:
+    """The segments over the paths ``added`` to the hex, laid on ``laid``, among
+    walks that end at no center (``a`` is NO_NODE). One that takes two of the
+    paths comes twice. Returns the paths that have any, which decide them."""
+    cdef uint64_t used[5]
+    cdef int8_t trail[104]          # MAX_ROUTE_HEXES
+    cdef int tile = hex_tile(laid, hex)
+    cdef int rotation = hex_rotation(laid, hex)
+    cdef uint32_t live = 0
+    cdef int k, pair, a, b, first, second, k_end
+    trail[0] = <int8_t>hex
+    memset(used, 0, sizeof(used))
+    s.num_segments = s.num_hexes = 0
+    for k in range(TILE_PATH_COUNT[tile]):
+        pair = TILE_PATHS[tile][rotation][k]
+        if not (added >> pair & 1):
+            continue
+        a, b = PAIR_A[pair], PAIR_B[pair]
+        first = s.num_segments
+        _toggle(used, hex * <int>NUM_SIDES + a)
+        if b == <int>NODE:
+            _follow(laid, s, NO_NODE, hex, a, used, trail, 1)
+            for second in range(first, s.num_segments):
+                s.segments[second].a = HEX_RC[hex]
+            live |= ((<uint32_t>1) << pair) if s.num_segments > first else 0
+        else:
+            _toggle(used, hex * <int>NUM_SIDES + b)
+            _follow(laid, s, NO_NODE, hex, a, used, trail, 1)
+            second = s.num_segments
+            if second > first:
+                _follow(laid, s, NO_NODE, hex, b, used, trail, 1)
+                k_end = s.num_segments
+                _join_arms(s, first, second, hex, a, b)
+                live |= ((<uint32_t>1) << pair) if s.num_segments > k_end else 0
+            _toggle(used, hex * <int>NUM_SIDES + b)
+        _toggle(used, hex * <int>NUM_SIDES + a)
+    return live
+
+
+cdef void _add_to_map(LayMap* m, const _Solver* s) noexcept nogil:
+    """Add ``s``'s segments; ``m.count`` stops past LAY_SEGMENTS when they are too many."""
+    cdef const _Segment* segment
+    cdef uint64_t bit
+    cdef int i, j
+    for i in range(s.num_segments):
+        segment = &s.segments[i]
+        if segment.a == NO_NODE or segment.a == segment.b:
+            continue
+        if m.count >= _MAX_SEGMENTS:
+            m.count = <int>LAY_SEGMENTS + 1
+            return
+        bit = (<uint64_t>1) << m.count
+        m.ends[m.count] = <uint8_t>(segment.a ^ segment.b)
+        memcpy(m.edges[m.count], segment.edges, sizeof(segment.edges))
+        m.clash[m.count] = bit
+        for j in range(m.count):
+            if _overlaps(m.edges[j], segment.edges):
+                m.clash[j] |= bit
+                m.clash[m.count] |= (<uint64_t>1) << j
+        m.at[segment.a] |= bit
+        m.at[segment.b] |= bit
+        m.count += 1
+
+
+cdef void lay_map(GameState state, LayMap* m) noexcept nogil:
+    """Load the map's segments."""
+    cdef _Solver s
+    memset(&s, 0, sizeof(_Solver))
+    s.via = -1
+    _attach_buf(&s)
+    _find_segments(state, &s)
+    memset(m, 0, sizeof(LayMap))
+    _add_to_map(m, &s)
+    _release(&s)
+
+
+cdef uint32_t _reached(const LayMap* m, uint32_t tokens, uint32_t blocks) noexcept nogil:
+    """The centers the corp's routes can stop at."""
+    cdef uint32_t reached = tokens
+    cdef uint32_t onward = tokens
+    cdef uint64_t options
+    cdef int v, end
+    while onward:
+        v = __builtin_ctzll(onward)
+        onward &= onward - 1
+        options = m.at[v]
+        while options:
+            end = m.ends[__builtin_ctzll(options)] ^ v
+            options &= options - 1
+            if not (reached >> end & 1):
+                reached |= (<uint32_t>1) << end
+                onward |= ((<uint32_t>1) << end) & ~blocks
+    return reached
+
+
+cdef inline void _meet(_Lay* w, uint64_t segments, uint64_t clash, int stops, const int* revenue) noexcept nogil:
+    """One route: note its revenue among the best, or keep it if it is worth trying."""
+    cdef _Set* c = w.set
+    cdef bint via = (segments & w.via) != 0
+    cdef int k, n
+    if c == NULL:
+        w.top[via][0][stops] = max(w.top[via][0][stops], revenue[0])
+        w.top[via][1][stops] = max(w.top[via][1][stops], revenue[1])
+        return
+    for k in range(c.q.num_trains):
+        if stops <= c.q.distance[k] and revenue[c.q.kind[k]] > c.bar[via][k]:
+            n = min(c.count, <int>SET_ROUTES - 1)
+            c.segments[n], c.clash[n] = segments, clash
+            c.revenue[0][n], c.revenue[1][n] = <int16_t>revenue[0], <int16_t>revenue[1]
+            c.stops[n], c.via[n] = <int8_t>stops, via
+            c.count += 1
+            return
+
+
+cdef void _sort_routes(_Set* c, int k) noexcept nogil:
+    """The routes worth trying for train ``k``, best first (a counting sort)."""
+    cdef int16_t start[256]         # REVENUE_STEPS: by revenue, downward
+    cdef const int16_t* revenue = c.revenue[c.q.kind[k]]
+    cdef int i, step, at = 0
+    memset(start, 0, sizeof(start))
+    for i in range(c.count):
+        if c.stops[i] <= c.q.distance[k] and revenue[i] > c.bar[c.via[i]][k]:
+            start[revenue[i] // <int>REVENUE_STEP] += 1
+    for step in range(<int>REVENUE_STEPS - 1, -1, -1):
+        at += start[step]
+        start[step] = <int16_t>(at - start[step])
+    c.length[k] = at
+    for i in range(c.count):
+        if c.stops[i] <= c.q.distance[k] and revenue[i] > c.bar[c.via[i]][k]:
+            step = revenue[i] // <int>REVENUE_STEP
+            c.order[k][start[step]] = <uint16_t>i
+            start[step] += 1
+
+
+cdef void _ray(_Lay* w, int center, bint right, uint64_t options, uint64_t segments, uint64_t clash,
+               uint32_t visited, int stops, const int* revenue) noexcept nogil:
+    """Meet each extension of the route by one of the segments ``options`` at
+    the end ``center`` of its right or left ray, and extend it further (Routes,
+    above)."""
+    cdef int next_[2]
+    cdef int i, end
+    cdef uint64_t with_, clash_with
+    cdef uint32_t seen
+    options &= ~clash
+    while options:
+        i = __builtin_ctzll(options)
+        options &= options - 1
+        end = w.map.ends[i] ^ center
+        if visited >> end & 1:
+            continue
+        with_, clash_with = segments | (<uint64_t>1) << i, clash | w.map.clash[i]
+        next_[0], next_[1] = revenue[0] + w.value[0][end], revenue[1] + w.value[1][end]
+        _meet(w, with_, clash_with, stops + 1, next_)
+        if stops + 1 >= w.max_stops:
+            continue
+        seen = visited | (<uint32_t>1) << end
+        if right:
+            if center == w.anchor:
+                w.later = ~(((<uint64_t>2) << i) - 1)
+            _ray(w, w.anchor, False, w.map.at[w.anchor] & w.later, with_, clash_with, seen, stops + 1, next_)
+        if not (w.blocks >> end & 1):
+            _ray(w, end, right, w.map.at[end], with_, clash_with, seen, stops + 1, next_)
+
+
+cdef void _walk_routes(_Lay* w, uint32_t tokens) noexcept nogil:
+    cdef int revenue[2]
+    cdef uint32_t left = tokens
+    while left:
+        w.anchor = __builtin_ctzll(left)
+        left &= left - 1
+        revenue[0], revenue[1] = w.value[0][w.anchor], w.value[1][w.anchor]
+        _ray(w, w.anchor, True, w.map.at[w.anchor], 0, 0,
+             (tokens & (((<uint32_t>1) << w.anchor) - 1)) | (<uint32_t>1) << w.anchor, 1, revenue)
+
+
+cdef void _choose(_Set* c, int k, int first, int after, uint64_t taken, int total, bint via) noexcept nogil:
+    """Give trains ``k`` on their routes. Train k - 1, of the type whose first
+    train is ``first``, took the route at ``after`` in its order: one of the
+    same type starts past it."""
+    cdef int start = 0
+    cdef int j, i, revenue
+    if k == c.q.num_trains:
+        if via and total > c.best:
+            c.best = total
+        return
+    if c.q.repeats[k]:
+        start = after + 1
+    else:
+        first = k
+    for j in range(start, c.length[first]):
+        i = c.order[first][j]
+        revenue = total + c.revenue[c.q.kind[k]][i]
+        if revenue + c.rest[k + 1] <= c.best:
+            break
+        if not (c.clash[i] & taken) and (via or c.via[i] or k + 1 < c.q.num_trains):
+            _choose(c, k + 1, first, j, taken | c.segments[i], revenue, via or c.via[i])
+    if total + c.rest[k + 1] > c.best:
+        _choose(c, k + 1, first, c.length[first], taken, total, via)
+
+
+cdef int _best_set(_Lay* w, const _Search* q, uint32_t tokens, int floor) noexcept nogil:
+    """The most the trains earn with one of them through the lay when that is
+    above ``floor``, else ``floor``; -1 if there are too many routes to try.
+    ``w.top`` holds the best single routes."""
+    cdef _Set c
+    cdef int on[4]                  # MAX_ROUTES: each train's best route through the lay
+    cdef int least = 1 << 30        # what putting one train through it costs
+    cdef int k, j, n, off
+    c.rest[q.num_trains] = 0
+    for k in range(q.num_trains - 1, -1, -1):
+        on[k] = off = 0
+        for n in range(2, q.distance[k] + 1):
+            off, on[k] = max(off, w.top[0][q.kind[k]][n]), max(on[k], w.top[1][q.kind[k]][n])
+        c.most[k] = max(on[k], off)
+        c.rest[k] = c.rest[k + 1] + c.most[k]
+        if on[k]:
+            least = min(least, c.most[k] - on[k])
+    if c.rest[0] - least <= floor:
+        return floor
+    if q.num_trains == 1:
+        return on[0]
+    # A route is worth trying if it beats the floor with every other train on its best one.
+    c.q, c.best, c.count = q, floor, 0
+    for k in range(q.num_trains):
+        c.bar[1][k] = floor - c.rest[0] + c.most[k]
+        c.bar[0][k] = 1 << 30
+        for j in range(q.num_trains):
+            if j != k and on[j]:
+                c.bar[0][k] = min(c.bar[0][k], c.bar[1][k] + c.most[j] - on[j])
+    w.set = &c
+    _walk_routes(w, tokens)
+    w.set = NULL
+    if c.count > _MAX_ROUTES:
+        return -1
+    for k in range(q.num_trains):
+        if not q.repeats[k]:
+            _sort_routes(&c, k)
+    _choose(&c, 0, 0, 0, 0, 0, False)
+    return c.best
+
+
+cdef int _solve_lay(GameState laid, int corp, const LayRun* run, int hex, int floor) noexcept nogil:
+    """The same by ``solve_routes_via``, for a map or a corp with too many routes."""
+    cdef int phase_slot = LAYOUT.global_offset + GLOBALS.game_phase
+    cdef int trains = _corp_slot(corp, CORP_FIELDS.trains)
+    cdef int16_t kept[7]            # NUM_TRAIN_TYPES + 1
+    cdef int t, revenue
+    memcpy(kept, &laid._data[trains], <int>NUM_TRAIN_TYPES * sizeof(int16_t))
+    kept[<int>NUM_TRAIN_TYPES] = laid._data[phase_slot]
+    for t in range(<int>NUM_TRAIN_TYPES):
+        laid._data[trains + t] = <int16_t>run.counts[t]
+    laid._data[phase_slot] = <int16_t>run.phase
+    revenue = solve_routes_via(laid, corp, hex, floor, -1, 0, NULL)
+    memcpy(&laid._data[trains], kept, <int>NUM_TRAIN_TYPES * sizeof(int16_t))
+    laid._data[phase_slot] = kept[<int>NUM_TRAIN_TYPES]
+    return revenue
+
+
+cdef bint _load_lay(GameState state, GameState laid, const LayMap* m, const _Network* net, _Solver* s, Lay* lay,
+                    _Lay* w) noexcept nogil:
+    """Put the lay on ``laid`` and in ``w``. Returns whether it could change the
+    corp's routes: only if they stop at its center, or at an end of one of
+    its segments."""
+    cdef int center = HEX_RC[lay.hex]
+    cdef uint32_t onward
+    cdef bint changes = center >= 0 and net.reached >> center & 1
+    cdef int i, a, b
+    _set_tile(laid, lay.hex, lay.tile, lay.rotation)
+    w.live = _lay_segments(laid, s, lay.hex, TILE_MASK[lay.tile][lay.rotation] & ~hex_paths(state, lay.hex))
+    w.blocks = net.blocks
+    if center >= 0 and not map_blocked_for(laid, lay.hex, net.corp):
+        w.blocks &= ~((<uint32_t>1) << center)
+    lay.reaches = w.blocks != net.blocks
+    onward = (net.reached & ~w.blocks) | net.tokens
+    for i in range(s.num_segments):
+        a, b = s.segments[i].a, s.segments[i].b
+        if a != NO_NODE and (onward >> a | onward >> b) & 1:
+            changes = True
+            lay.reaches = lay.reaches or not (net.reached >> a & net.reached >> b & 1)
+    if changes:
+        memcpy(&w.map, m, sizeof(LayMap))
+        _add_to_map(&w.map, s)
+        w.via = w.map.at[center] if center >= 0 else ~(((<uint64_t>1) << m.count) - 1)
+        w.max_stops = 0             # no walk yet
+    return changes
+
+
+cdef int _solve_run(GameState laid, const _Network* net, _Solver* s, const Lay* lay, _Lay* w, int r,
+                    int floor) noexcept nogil:
+    """The most run ``r`` earns with one of its trains through the lay when that
+    is above ``floor``, else ``floor``."""
+    cdef int center = HEX_RC[lay.hex]
+    cdef int k, revenue = -1
+    if net.q[r].num_trains == 0:
+        return floor
+    if w.map.count <= <int>LAY_SEGMENTS:
+        if w.max_stops == 0 or not net.shared:
+            memcpy(w.value, net.value[r], sizeof(w.value))
+            if center >= 0:
+                for k in range(2):
+                    w.value[k][center] = map_revenue(laid, lay.hex, net.runs[r].phase, k)
+            w.max_stops = _longest(&net.q[r])
+            memset(w.top, 0, sizeof(w.top))
+            _walk_routes(w, net.tokens)
+        revenue = _best_set(w, &net.q[r], net.tokens, floor)
+    if revenue < 0:                 # too many segments or routes: the other solver, which needs the buffers
+        _release(s)
+        revenue = _solve_lay(laid, net.corp, &net.runs[r], lay.hex, floor)
+        _attach_buf(s)
+    return revenue
+
+
+cdef void solve_lays(GameState state, GameState laid, const LayMap* m, int corp, const LayRun* runs, int num_runs,
+                     Lay* lays, int count, LayRule rule) noexcept nogil:
+    """See solver.pxd."""
+    cdef _Network net
+    cdef _Solver s
+    cdef _Lay w
+    cdef int train[4]               # MAX_ROUTES
+    cdef int best[2]                # with a rule, the best lay's gains so far
+    cdef uint32_t live[675]         # MAX_LAYS
+    cdef int i, j, k, r, v, hex, floor
+    cdef bint changes
+    cdef bint astray                # GRAPH, whose walks can miss a path, reaches other centers than the routes
+    cdef bint level                 # with ``best`` so far
+    best[0] = best[1] = 0
+    net.corp, net.runs, net.tokens, net.blocks = corp, runs, 0, 0
+    for v in range(<int>NUM_RCS):
+        hex = RC_HEX[v]
+        if hex_tokens(state, hex) >> corp & 1:
+            net.tokens |= (<uint32_t>1) << v
+        if TILE_RC[hex_tile(state, hex)] == <int>RC_OFFBOARD or map_blocked_for(state, hex, corp):
+            net.blocks |= (<uint32_t>1) << v
+        for r in range(num_runs):
+            for k in range(2):
+                net.value[r][k][v] = map_revenue(state, hex, runs[r].phase, k)
+    for r in range(num_runs):
+        _list_trains(runs[r].counts, &net.q[r], train)
+    net.shared = num_runs == 2 and runs[0].phase == runs[1].phase
+    # Without the whole map, a route could stop anywhere.
+    net.reached = _reached(m, net.tokens, net.blocks) if m.count <= <int>LAY_SEGMENTS else ~(<uint32_t>0)
+    astray = False
+    for v in range(<int>NUM_RCS):
+        astray = astray or graph_node(state, corp, RC_HEX[v]) != <int>(net.reached >> v & 1)
+    memset(&s, 0, sizeof(_Solver))
+    s.via = -1
+    _attach_buf(&s)
+    w.set = NULL
+    copy_row(laid, state)
+    for i in range(count):
+        lays[i].gain[0] = lays[i].gain[1] = 0
+        lays[i].legal = False
+        changes = _load_lay(state, laid, m, &net, &s, &lays[i], &w)
+        lays[i].reaches = lays[i].reaches or astray
+        live[i] = w.live
+        j = i - 1                   # a lay on the same hex that does the same
+        while changes and j >= 0 and lays[j].hex == lays[i].hex:
+            if (live[j] == live[i] and TILE_REVENUE[lays[j].tile] == TILE_REVENUE[lays[i].tile]
+                    and TILE_SLOTS[lays[j].tile] == TILE_SLOTS[lays[i].tile] and lays[j].gain[0] != ILLEGAL):
+                lays[i].gain = lays[j].gain
+                changes = False
+            j -= 1
+        level = rule != NULL
+        for r in range(num_runs if changes else 0):
+            floor = runs[r].revenue + (max(best[r] - <int>REVENUE_STEP, 0) if level else 0)
+            lays[i].gain[r] = _solve_run(laid, &net, &s, &lays[i], &w, r, floor) - runs[r].revenue
+            if level and lays[i].gain[r] < best[r]:
+                lays[i].gain[0] = WORSE
+                break
+            level = level and lays[i].gain[r] == best[r]
+        if rule != NULL and changes and lays[i].gain[0] >= 0 and lays[i].gain[0] + lays[i].gain[1]:
+            lays[i].legal = rule(state, corp, lays[i].hex, lays[i].tile, lays[i].rotation)
+            if lays[i].legal:
+                best = lays[i].gain
+            else:
+                lays[i].gain[0] = ILLEGAL
+        _set_tile(laid, lays[i].hex, hex_tile(state, lays[i].hex), hex_rotation(state, lays[i].hex))
+    _release(&s)
+
+
+# =============================================================================
 # CACHE AND PYTHON ENTRY POINTS
 # =============================================================================
 
@@ -1079,6 +1551,14 @@ cpdef list route_hexes_py(GameState state, int corp):
     return [h for h in range(<int>NUM_HEXES) if route_hex(state, corp, h)]
 
 
+def set_lay_limits(int segments=<int>LAY_SEGMENTS, int routes=<int>SET_ROUTES):
+    """``solve_lays``'s limits on a map's segments and a set's routes, which games
+    hardly reach, for tests: past them it solves with ``solve_routes_via``."""
+    global _MAX_SEGMENTS, _MAX_ROUTES
+    assert 0 <= segments <= <int>LAY_SEGMENTS and 0 <= routes <= <int>SET_ROUTES
+    _MAX_SEGMENTS, _MAX_ROUTES = segments, routes
+
+
 cpdef tuple route_hypotheticals_py(GameState state, int corp):
     """The corp's (route max after the next rust, route max with the next
     train), from the cache (``routes_refresh_hypotheticals``)."""
@@ -1094,6 +1574,12 @@ cpdef tuple route_hypotheticals_py(GameState state, int corp):
 assert <int>NUM_RCS == 25 and <int>MAX_ROUTE_HEXES == 104
 assert 64 * <int>EDGE_WORDS >= <int>NUM_HEXES * <int>NUM_SIDES
 assert <int>ROUTE_HEX_WORDS == 4  # route_max's buffer
+assert <int>LAY_SEGMENTS == 64 and <int>MAX_LAYS == 675 and <int>SET_ROUTES == 1000
+# _sort_routes counts routes by REVENUE_STEP: every center pays a multiple, and all of them together fit.
+_paid = [{TILE_REVENUE[t] for t in range(<int>NUM_SUPPLY_TILES + <int>NUM_HEXES) if TILE_RC[t] != <int>RC_OFFBOARD}
+         | {RC_D_REVENUE[v], *(RC_REVENUE[v][p] for p in range(<int>NUM_GAME_PHASES))} for v in range(<int>NUM_RCS)]
+assert all(pays % <int>REVENUE_STEP == 0 for center in _paid for pays in center)
+assert sum(max(center) for center in _paid) < <int>REVENUE_STEP * <int>REVENUE_STEPS
 # routes_refresh_hypotheticals relies on offboard revenues changing only on entering phase 5 (and never dropping).
 assert all(
     RC_REVENUE[v][p] == RC_REVENUE[v][0] for v in range(<int>NUM_RCS) for p in range(<int>GAME_PHASE_5)
@@ -1105,4 +1591,4 @@ assert all(
 # Python mirrors: a bare assignment would be shadowed by the cdef names.
 for _name, _member in RouteLimits.__members__.items():
     globals()[_name] = int(_member)
-del _name, _member
+del _name, _member, _paid

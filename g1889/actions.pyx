@@ -714,14 +714,15 @@ cdef bint _semi_restrictive(GameState state, int corp, int hex, int old, uint32_
     return graph_walks_new_track(state, corp, hex, tile, rotation)
 
 
-cdef int _lay_scan(GameState state, int corp, int hex, LayCandidate* buf, bint first_only) noexcept nogil:
+cdef int _lay_scan(GameState state, int corp, int hex, LayCandidate* buf, bint first_only,
+                   bint loose) noexcept nogil:
     """The corp's lay candidates at the hex, or with ``first_only`` whether
     there is one (0 or 1). Ruby's Track step offers a hex the corp reaches
     that no private blocks (``tracker_available_hex``), and the tiles in
     supply of the phase's colors that upgrade it (``upgradeable_tiles``) at
     rotations whose exits stay on open sides and meet a reached side
     (``legal_tile_rotation?``). The lay cost must be affordable, and the lay
-    pass the semi-restrictive rule."""
+    pass the semi-restrictive rule: ``loose`` leaves these two out."""
     cdef int old = hex_tile(state, hex)
     cdef int k = old * <int>NUM_SIDES + hex_rotation(state, hex)
     cdef int count = 0
@@ -730,18 +731,18 @@ cdef int _lay_scan(GameState state, int corp, int hex, LayCandidate* buf, bint f
     if UPG_START[k] == UPG_START[k + 1] or private_blocks_hex(state, hex):
         return 0
     sides = graph_sides(state, corp, hex)
-    if sides == 0 or map_lay_cost(state, hex, corp) > corp_cash(state, corp):
+    if sides == 0 or not loose and map_lay_cost(state, hex, corp) > corp_cash(state, corp):
         return 0
     colors = PHASE_TILE_COLORS[game_phase(state)]
     old_paths = hex_paths(state, hex)
-    enterable = _enterable_paths(state, hex) if old_paths else 0
+    enterable = _enterable_paths(state, hex) if old_paths and not loose else 0
     for i in range(UPG_START[k], UPG_START[k + 1]):
         tile = UPG_TILE[i]
         rotation = UPG_ROT[i]
         exits = TILE_EXITS[tile][rotation]
         if (TILE_BLOCKS_LAY[tile] or not (colors >> TILE_COLOR[tile] & 1) or supply_count(state, tile) <= 0
-                or exits & ~HEX_EXIT_MASK[hex] or not (exits & sides)
-                or not _semi_restrictive(state, corp, hex, old, old_paths, tile, rotation, enterable)):
+                or exits & ~HEX_EXIT_MASK[hex] or not (exits & sides) or not loose
+                and not _semi_restrictive(state, corp, hex, old, old_paths, tile, rotation, enterable)):
             continue
         if first_only:
             return 1
@@ -758,16 +759,28 @@ cdef int _lay_scan(GameState state, int corp, int hex, LayCandidate* buf, bint f
 cdef int lay_candidates(GameState state, int corp, int hex, LayCandidate* buf) noexcept nogil:
     """Write the corp's lay candidates at the hex to ``buf`` (MAX_LAY_CANDIDATES
     slots), sorted by (tile, rotation), and return the count."""
-    return _lay_scan(state, corp, hex, buf, False)
+    return _lay_scan(state, corp, hex, buf, False, False)
+
+
+cdef int loose_lay_candidates(GameState state, int corp, int hex, LayCandidate* buf) noexcept nogil:
+    """The same, whatever the corp's cash and without the semi-restrictive rule."""
+    return _lay_scan(state, corp, hex, buf, False, True)
+
+
+cdef bint lay_follows_rule(GameState state, int corp, int hex, int tile, int rotation) noexcept nogil:
+    """Whether a loose candidate passes the semi-restrictive rule."""
+    cdef uint32_t old_paths = hex_paths(state, hex)
+    return _semi_restrictive(state, corp, hex, hex_tile(state, hex), old_paths, tile, rotation,
+                             _enterable_paths(state, hex) if old_paths else 0)
 
 
 cdef int enumerate_lay_candidates(GameState state, int hex, LayCandidate* buf) noexcept nogil:
     """The operating corp's lay candidates at the hex: TILE's ids index them."""
-    return _lay_scan(state, turn_operating_corp(state), hex, buf, False)
+    return _lay_scan(state, turn_operating_corp(state), hex, buf, False, False)
 
 
 cdef bint can_lay(GameState state, int corp, int hex) noexcept nogil:
-    return _lay_scan(state, corp, hex, NULL, True) != 0
+    return _lay_scan(state, corp, hex, NULL, True, False) != 0
 
 
 cdef bint can_token(GameState state, int corp, int hex) noexcept nogil:

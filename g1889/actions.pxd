@@ -85,6 +85,8 @@ cdef int sale_limit(GameState state, int player, int corp) noexcept nogil
 
 # Track and token legality (§5.4): lay candidates sorted by (tile, rotation).
 cdef int lay_candidates(GameState state, int corp, int hex, LayCandidate* buf) noexcept nogil
+cdef int loose_lay_candidates(GameState state, int corp, int hex, LayCandidate* buf) noexcept nogil
+cdef bint lay_follows_rule(GameState state, int corp, int hex, int tile, int rotation) noexcept nogil
 cdef int enumerate_lay_candidates(GameState state, int hex, LayCandidate* buf) noexcept nogil
 cdef bint can_lay(GameState state, int corp, int hex) noexcept nogil
 cdef bint can_token(GameState state, int corp, int hex) noexcept nogil
