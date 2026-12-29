@@ -492,6 +492,18 @@ main policy prefers.
   What the rule takes from a bidder is small. Unable to size a raise, it may find another at its own price and have to go ¥5 over or let go. Our strong networks never use what it removes except repeat bids: of 6,375 open bids among copies (`so_all`, `so_gq36`, `so_gq2_36`, `so_gqL36`, `so_gp36`, 128 auctions each) none was over the minimum.
   They hardly contest closed auctions either: 3 raises against 1,524 drops, so the highest standing bid nearly always wins, and all their competing is done in the open auction.
   A tie counts for the rule: it rules out raising one's own bids, which the recipe learns or not by the luck of the seed.
+  **Networks trained under it cope with bids it never shows them (December 29).** One seat from the opening among three of `hum`, `payc`, `zhum` or `rlc` whose bidding is changed: every open bid 2 to 6 steps (¥10 to ¥30) over the minimum, or a raise in 3 of 4 closed auctions. Mean of the four tables:
+
+  | | As they are | Overbidding | Contesting |
+  |---|---|---|---|
+  | `so_gqA36`, minimum bids | +0.391 | +0.459 | +0.435 |
+  | `so_gq36`, `so_gq2_36`, without | +0.397, +0.368 | +0.446, +0.448 | +0.416, +0.368 |
+  | `so_dayS33`, minimum bids for its last 1,980 iterations | +0.423 | +0.462 | +0.450 |
+  | `so_gp63`, its start, without | +0.411 | +0.469 | +0.423 |
+  | `so_dayL33`, as `so_dayS33` but the larger network | +0.446 | +0.443 | +0.412 |
+
+  Under the rule the change is no worse than without it: +0.004 ± 0.021 and -0.019 ± 0.046 among overbidders, +0.035 ± 0.026 and +0.014 ± 0.014 among contesters. The lowest of the 48 scores among changed bidders is +0.23. Only `payc` gains by overbidding, about 0.13 on average against all six networks, with the rule or without; it still loses to each by a wide margin.
+  So no big bidder joins the training opponents. Not tested: one that picks its private with a purpose, or a single one among ordinary bidders.
 
 - **The auction habit wanders during a run** (found by the December 28 review, extended since). Players who can float a company alone, in 48 to 64 auctions among copies:
 
