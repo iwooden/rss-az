@@ -523,6 +523,9 @@ main policy prefers.
 - **Knowing the table for certain is worth nothing after the auction against the human-leaning, and about 0.05 against payers.** `so_gqA36` trained 720 iterations more with nearly every game among three `hum`, or among three `payc`. At home, opening / SR1 / quarter 1: +0.08 / -0.02 / 0.00 and +0.11 / +0.06 / +0.04.
   Everywhere but among relatives of its own table each loses, up to 0.29. So failing to recognize human-leaning opponents is not what limits our networks among them after the auction, as far as 720 iterations can show.
 
+- **A whole run from random weights repeats within about 0.01 after the auction.** `so_nCa` is the control (`so_Ca`, 4,320 iterations) again with another seed. Opening / SR1 / quarter 1: nine tables +0.02 ± 0.02 / -0.003 / +0.009, 3 players -0.06 ± 0.05 / +0.006 / +0.002, 5 players 0.00 ± 0.03 / +0.003 / -0.010;
+  no group's mean differs by more than 0.02 after the auction. From the opening, groups differ by up to 0.06, within their errors. So the differences of 0.05 and more between our designs are not luck.
+
 ### 2.11 Training on a third of the decisions
 
 Most decisions teach the policy nothing. **Measured** on 48,000 self-play decisions of `g1`: 65% have an entropy below 0.01, and the 5% with the largest
@@ -1379,7 +1382,8 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   The critic doesn't see what lays a company has on offer: the president's value rises by 0.021 ± 0.004 for each ¥100 on offer by its next track turn. It stays with controls for all the company's row shows (+0.023 ± 0.005), but it is 0.2% of the variance of those changes, so mending it can gain little by itself.
 - **The lays on offer as inputs: the critic reads them, and its error hardly changes.** `track_offers` (branch `v3-track-inputs`) gives each company's best lay (its gain now and with the next train, its cost), each hex's best single lay beside the old mixed row, and what a lay does to the runs of rivals and of the president's other companies.
   The critic of `so_gqA36` refitted with and without them on the same self-play, on 4,000 held-out games: the slope above falls from 0.0122 to 0.0086 per ¥100, a free lay earns 0.0057 ± 0.0010 for each ¥100 it adds to the next offer instead of 0.0004, and the squared error to the results goes from 0.15319 to 0.15315.
-  Training with them costs no time, since the environments wait for the GPU. Whether they make play stronger is being measured (`gqT` against `gqA`).
+  Training with them costs no time, since the environments wait for the GPU. **In play they gain about 0.01, no more than the luck between runs:** `gqT` against `gqA`, one run each, opening / SR1 / quarter 1:
+  nine tables +0.01 ± 0.02 / +0.016 / +0.015, 3 players +0.04 ± 0.03 / +0.002 / +0.003, 5 players +0.01 ± 0.02 / +0.006 / +0.004 (after the auction ± 0.005); over all 29 opening tables +0.021 ± 0.013. They go into the long run, since they cost nothing.
   **Inferred:** the network needs to see what a city will be worth once upgraded, and what a token takes from rivals (D6 has the rivals' route gains).
   **Placing more tokens is not the cure:** one seat of `go1` or `so_all` made to place a token whenever it could scored 0.03 lower on average over three tables and three stages (± about 0.01),
   though `so_all`, with every seat made to, leaves as few as humans (0.41);
