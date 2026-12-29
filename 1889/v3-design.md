@@ -1303,7 +1303,9 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   | | 3 players | -0.049 ± 0.049 | +0.041 ± 0.007 | +0.043 ± 0.006 |
   | | 5 players | +0.015 ± 0.020 | +0.021 ± 0.005 | +0.021 ± 0.005 |
 
-  About +0.03 after the auction, where the two controls differ by 0.01 or less, and nothing established from the opening. One run. At +0.12 for each doubling of the iterations it is worth a fifth more training at this length, and the lead shrinks as both go on. It bears on runs from random weights alone.
+  The head start repeats with another seed (`eF` against `nF`, seed 97, 960 iterations): +0.114 / +0.129 / +0.086 on the same five tables, ahead at each of them after the auction. Two runs of one recipe differ by 0.01 to 0.07 at that length.
+
+  At the end it is about +0.03 after the auction, where the two controls differ by 0.01 or less, and nothing established from the opening. One full run. At +0.12 for each doubling of the iterations it is worth a fifth more training at this length, and the lead shrinks as both go on. It bears on runs from random weights alone.
 
   Fixed before any result: they are compared at equal iterations, so equal decisions played (131,072 an iteration, 566 million in all), **not at equal time**. The measure is a lone seat on the 512 fresh positions, the mean of the nine
   tables from SR1 and quarter 1, for the mean weights of stage 4's last 2,160 iterations; the human-like tables beside it. A change's effect is the mean of its four paired differences (with and without it, all else equal), which halves
