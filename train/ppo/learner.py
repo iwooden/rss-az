@@ -50,9 +50,9 @@ def compiles(ppo: PPOConfig, device: torch.device) -> bool:
 
 
 def make_forward(ppo: PPOConfig, device: torch.device) -> Forward:
-    """``forward``, compiled if the run ``compiles``: once for each network and batch
-    size it meets, so give it few. The networks stay plain modules, so checkpoints
-    are the same either way."""
+    """``forward``, compiled if the run ``compiles``: once for each architecture and
+    batch size it meets, so give it few. The networks stay plain modules, so
+    checkpoints are the same either way."""
     return torch.compile(forward, dynamic=False) if compiles(ppo, device) else forward
 
 

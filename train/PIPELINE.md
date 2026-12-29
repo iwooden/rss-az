@@ -484,8 +484,9 @@ Notes below name RSS's implementations where they matter
   each at one batch size: an opponent's rows are filled up to a fixed number, and
   any beyond it make another batch. Muon's steps are batched by matrix shape. Both
   give the plain code's results up to rounding, and checkpoints are the same. ROCm
-  runs the plain code. A run with more than about 12 opponents would pass
-  `recompile_limit` (`train/gpu/nvidia.py`), beyond which networks run uncompiled.
+  runs the plain code. Networks of one architecture and batch size share their
+  compiled code; past `recompile_limit` such pairs (`train/gpu/nvidia.py`), the
+  rest run uncompiled.
 - **Watchdog.** Startup, an iteration, an evaluation, or an exit longer than
   `stall_minutes` prints every thread's traceback and exits with status 1.
 - **Checkpoints** are numbered by epoch. A run refuses to start, or to resume an

@@ -18,10 +18,10 @@ follow the contract's tables, as v1's raw slots follow layout 2's.
   the choice table's tiles share. Identity and type embeddings are v1's.
 - **Attention bias:** per layer, zero but for each pair block's rectangles,
   filled both ways by the block's channels times that layer's per-head
-  weights, a weight set per direction, in one product for all blocks and layers. CENTER x CENTER is symmetric
-  and its two directions are one rectangle, so it has one set. Build
-  distance's channels enter the bias as a one-hot of the distance their
-  closeness gives (0, 1, 2, 3, 4-5), all zero for no closeness.
+  weights, a weight set per direction; one product does every block and layer.
+  CENTER x CENTER is symmetric and its two directions are one rectangle, so it
+  has one set. Build distance's channels enter the bias as a one-hot of the
+  distance their closeness gives (0, 1, 2, 3, 4-5), all zero for no closeness.
 - **The choice head** (v2-design §5.4) scores choice row k of the decision
   from ``h_k = slot_embed[u_k] + W[phase] f_k + named_proj(row[ptr_k]) +
   tile_proj(tile_k) + hex_embed[hex_k]`` and the final rows of GLOBAL, the

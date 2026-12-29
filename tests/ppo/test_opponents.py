@@ -41,8 +41,9 @@ def _checkpoint(directory: Path, config: TrainingConfig, seed: int = 0) -> str:
 def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
     """Each table's finished games, by the rollout's record of them: one seat is the
     learner's, and every other one's moves are one opponent's favorites. One
-    opponent plays batches of a fixed size, one reads the dividend record and the lays on offer, which the run
-    does not but its inputs hold for it, and one has no weight."""
+    opponent plays batches of a fixed size, one reads the dividend record and the
+    lays on offer, which the run does not but its inputs hold for it, and one has
+    no weight."""
     configs = [dataclasses.replace(config, dividend_record=read, track_offers=read) for read in (False, True, False)]
     ppo = tiny_ppo(
         num_envs=48, rollout_steps=400, opening_weight=0.1, starts=[("g1889/data/human_starts_v3_train.npz", 0.9)],
