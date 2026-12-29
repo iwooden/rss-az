@@ -558,6 +558,9 @@ time training on all of them alike.
   | v2@57 | +0.431 | +0.395 | +0.290 / +0.110 |
 
   Two seeds and two implementations end level. Over the four cells the gain on `g1` averages +0.045 for `s1` and +0.027 for `p75`, ± 0.008 each.
+- **Minibatches four times as large change nothing (December 29).** `gqB4` is `gqA` with minibatches of 4,096 at twice the learning rate, so 10 steps an iteration instead of 42, and without the decisions that train nothing.
+  `so_gqB4` minus `so_gqA36`, opening / SR1 / quarter 1: -0.024 ± 0.017 / -0.012 / -0.004 at the nine tables, +0.044 ± 0.027 / -0.015 / -0.010 at 3 players and -0.014 ± 0.015 / -0.008 / -0.004 at 5. One pair, and all of it
+  within the luck of a run. Minibatches stay at 1,024.
 
 ### 2.12 Starting from human play
 
@@ -1285,6 +1288,9 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
   `nP` changes two things: its per-decision readout weights are 3-D tensors, which Muon leaves to AdamW (`train/optimizers.py`), where the control's single readout layer is trained by Muon.
 
+  **`nLP` never took off, so it says nothing about its design (December 29).** Its mean is 0.55 behind `so_La` at every kind of table. After stage 1 its entropy was 0.10 and it bought one 5-train a game; the control (0.145 and 0.8) looks no better there, but reached late trains in stage 2,
+  and `nLP` ended stage 2 with 2.2 5-trains and no Ds, and all 2,880 iterations of stage 4 with no Ds and 380 decisions a game for the usual 620. One seed. A run from random weights can get stuck like this, so look at the end of stage 2 before going on: near 3 5-trains a game and some Ds.
+
   Fixed before any result: they are compared at equal iterations, so equal decisions played (131,072 an iteration, 566 million in all), **not at equal time**. The measure is a lone seat on the 512 fresh positions, the mean of the nine
   tables from SR1 and quarter 1, for the mean weights of stage 4's last 2,160 iterations; the human-like tables beside it. A change's effect is the mean of its four paired differences (with and without it, all else equal), which halves
   the luck of single runs; one pair below 0.03 says nothing. The same lone seat is also scored at 3 and at 5 players, on 512 fresh games each, since the network has to serve all three counts. The means over stage 4's two halves show whether a design is still rising at the end.
@@ -1303,6 +1309,9 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   close together to rank the designs by slope, so the best designs have to be carried on, with the control, before one is dropped or chosen.
   **A fresh payer does not break it.** `gr` is the second half with `pagc`, a payer made from the pilot's own middle, in `payc`'s place: +0.008 / +0.001 on the middle at the nine tables, and two against two level with `go1`'s end. `pagc` is no stronger than `payc` (-0.014 / +0.011).
 - In the trainer: the whole schedule in the config, no option that exists only in scratch code, and milestones kept.
+- **Speed (December 29, branch `v3-speed`).** On a 5090, `torch.compile`, Muon's steps batched by matrix shape, the attention bias as one product, and copies to the GPU made before the networks run take an iteration with opponents from 4.95 to 2.7 seconds for the
+  small network and from 9.5 to 5.6-5.7 for the larger one: about 32,000 and 15,000 iterations a day, one run to a card. It computes the same up to rounding. Two large runs of 240 iterations on the new code beat two on the old from the opening, two against two (+0.04 to +0.10 in all four pairings,
+  level after the auction), but alone among eight kinds of table they are level: +0.012 ± 0.013 from the opening.
 
 **While it runs:** a day first, the week only if the day still gains. Measure every 2,000 iterations or so (4 hours): the run itself if it takes small steps throughout (2.14), else a branch of 240 small-step iterations.
 
