@@ -17,8 +17,8 @@ follow the contract's tables, as v1's raw slots follow layout 2's.
   tile code and rotation look its tile block up, through the tile projection
   the choice table's tiles share. Identity and type embeddings are v1's.
 - **Attention bias:** per layer, zero but for each pair block's rectangles,
-  filled both ways by an einsum of the block's channels with that layer's
-  per-head weights, a weight set per direction. CENTER x CENTER is symmetric
+  filled both ways by the block's channels times that layer's per-head
+  weights, a weight set per direction, in one product for all blocks and layers. CENTER x CENTER is symmetric
   and its two directions are one rectangle, so it has one set. Build
   distance's channels enter the bias as a one-hot of the distance their
   closeness gives (0, 1, 2, 3, 4-5), all zero for no closeness.
@@ -344,6 +344,7 @@ class G1889TransformerNet(nn.Module):
     """Transformer with one choice head over the choice table and per-player values."""
 
     _type_ids: torch.Tensor
+    _bias_cells: torch.Tensor
     _tile_table: torch.Tensor
     _choice_slot_index: torch.Tensor
     _choice_slot_valid: torch.Tensor
@@ -451,6 +452,17 @@ class G1889TransformerNet(nn.Module):
             for c in range(cols.stop - len(_DISTANCE_BUCKETS), cols.stop)
         ]
         self.relation_bias_mult = nn.Parameter(torch.zeros(cfg.num_layers, cfg.num_heads, column))
+        # Per weight column and (query, key) cell: the input it multiplies there,
+        # an index into the blocks' channels laid end to end, or the 0 after them.
+        num_rows, first = layout.num_trunk_rows, 0
+        cells = torch.full((column, num_rows, num_rows), -1)
+        for block, (a0, an), (b0, bn), forward, reverse in specs:
+            inputs = first + torch.arange(an * bn * (forward.stop - forward.start)).view(an, bn, -1)
+            first += inputs.numel()
+            cells[forward, a0:a0 + an, b0:b0 + bn] = inputs.permute(2, 0, 1)
+            if reverse is not None:
+                cells[reverse, b0:b0 + bn, a0:a0 + an] = inputs.permute(2, 1, 0)
+        self.register_buffer("_bias_cells", cells.where(cells >= 0, first).flatten(), persistent=False)
 
         # --- Transformer trunk ---
         d_ff = _round_up_to_multiple(math.ceil(cfg.ff_mult * d), 64)
@@ -666,27 +678,17 @@ class G1889TransformerNet(nn.Module):
         ref: torch.Tensor,
     ) -> torch.Tensor:
         """All layers' finished SDPA masks, ``(B, L, H, T, T)``: zero but each
-        pair block's rectangles, both ways, and the hidden keys. Each block's
-        projection covers every layer at once, to save a launch per layer.
-        Batch dim ``B`` stays outermost so ``mark_unbacked`` symbolic shapes
-        never appear in inner strides."""
-        L, H = self.cfg.num_layers, self.cfg.num_heads
+        pair block's rectangles, both ways, and the hidden keys. One product:
+        every layer's and head's weights times each weight's channel laid out
+        over the cells it applies to, 0 elsewhere."""
+        L, H, columns = self.relation_bias_mult.shape
         B, T = ref.shape[0], self._layout.num_trunk_rows
-        mult = _match(self.relation_bias_mult, ref)  # (L, H, columns)
-        biases = ref.new_zeros(B, L, H, T, T)
-        for block, (a0, an), (b0, bn), forward, reverse in self._bias_specs:
-            values = _match(channels[block], ref)
-            if reverse is not None:
-                # Stack forward and reverse weights across all layers: (L * 2 * H, C).
-                weight = torch.stack([mult[:, :, forward], mult[:, :, reverse]], dim=1).reshape(L * 2 * H, -1)
-                proj = F.linear(values, weight).unflatten(-1, (L, 2, H))  # (B, I, J, L, 2, H)
-                biases[:, :, :, a0:a0 + an, b0:b0 + bn] = proj[..., 0, :].permute(0, 3, 4, 1, 2)
-                biases[:, :, :, b0:b0 + bn, a0:a0 + an] = proj[..., 1, :].permute(0, 3, 4, 2, 1)
-            else:
-                weight = mult[:, :, forward].reshape(L * H, -1)
-                proj = F.linear(values, weight).unflatten(-1, (L, H))  # (B, I, J, L, H)
-                biases[:, :, :, a0:a0 + an, b0:b0 + bn] = proj.permute(0, 3, 4, 1, 2)
-        return biases.masked_fill_(hidden_keys.unsqueeze(1), torch.finfo(biases.dtype).min)
+        flat = torch.cat([_match(channels[block], ref).flatten(1) for block in self._layout.pairs]
+                         + [ref.new_zeros(B, 1)], dim=1)
+        cells = flat.index_select(1, self._bias_cells).view(B, columns, T * T)
+        weights = _match(self.relation_bias_mult, ref).flatten(0, 1).expand(B, -1, -1)
+        biases = torch.bmm(weights, cells).view(B, L, H, T, T)
+        return biases.masked_fill(hidden_keys.unsqueeze(1), torch.finfo(biases.dtype).min)
 
     def _encode(
         self,
