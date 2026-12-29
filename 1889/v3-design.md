@@ -515,7 +515,8 @@ main policy prefers.
   | `so_q4` | +0.12 / +0.21 / +0.21 | +0.12 / +0.11 / +0.17 | +0.23 / +0.19 / +0.18 |
 
   So the bot has no weakness that `humX` found in 720 iterations, and half its lead over `hum` was `hum`'s lack of practice. Refreshing a human-leaning opponent takes only more self-play under the pull. The larger network leads the practiced ones by the least:
-  0.08 to 0.10 behind `so_gqA36` at SR1 and 0.04 at quarter 1, against 0.06 and 0.02 among `hum`. It trained without the minimum-bid rule, which could explain a gap at the opening but not one after the auction. One run each.
+  0.08 to 0.10 behind `so_gqA36` at SR1 and 0.04 at quarter 1, against 0.06 and 0.02 among `hum`. It trained without the minimum-bid rule, which could explain a gap at the opening but not one after the auction.
+  Both copies still play like people: they pick the human move at 64.8% (`humS`) and 63.5% (`humX`) of the human games' decisions, against 66.8% for `hum` and 54 to 56% for our networks. One run each.
 
 ### 2.11 Training on a third of the decisions
 
