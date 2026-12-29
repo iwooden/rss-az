@@ -112,9 +112,10 @@ from g1889.entities.turn cimport (
     turn_pending_hex, turn_pending_private, turn_pending_train_source, turn_pending_train_type, turn_return_step,
     turn_round, turn_route_revenue, turn_sr_bought_corp, turn_sr_sold_mask, turn_turn,
 )
+from g1889.offers cimport NEXT, NOW, Offer, corp_offers, lay_gains, others_lay_gains
 from g1889.routes.solver cimport (
-    MAX_ROUTES, route_hex, route_max, route_max_after_purchase, routes_refresh_hypotheticals, solve_routes_via,
-    trim_trains_to_limit,
+    MAX_ROUTES, Lay, LayMap, lay_map, route_hex, route_max, route_max_after_purchase, routes_refresh_hypotheticals,
+    solve_routes_via, trim_trains_to_limit,
 )
 from g1889.state cimport CORP_FIELDS, GLOBALS, LAYOUT, PLAYER_FIELDS, GameState, copy_row, view_row
 from g1889.driver cimport apply_alone
@@ -1023,8 +1024,9 @@ cdef void _lay_base(GameState state, const _Context* x, int hex, int corp, bint 
 
 
 cdef void _lay_outcome(GameState state, GameState scratch, const _LayBase* b, int tile, int rotation, bint others,
-                       _LayOutcome* o) noexcept nogil:
+                       const Lay* solved, _LayOutcome* o) noexcept nogil:
     """One lay tried on the scratch state (§7.1), which it leaves changed.
+    ``solved`` holds what it adds to the corp's run, or is NULL to find out.
     Another corp is refreshed only if ``others``, if its walks reach a side
     of the hex, since a lay on a hex they never enter cannot change its
     reach, and only if the lay may have gained it a center
@@ -1102,9 +1104,9 @@ cdef void _lay_outcome(GameState state, GameState scratch, const _LayBase* b, in
                 if after.centers > b.before[c].centers:
                     o.grown += 1
                     o.gained += after.centers - b.before[c].centers
-    if dead_end:
-        o.route_after = b.route
-        o.next_after = b.with_next
+    if dead_end or solved != NULL:
+        o.route_after = b.route + (0 if dead_end else solved.gain[NOW])
+        o.next_after = b.with_next + (0 if dead_end else solved.gain[NEXT])
         return
     # A lay only adds routes, and those pass its hex: search them alone.
     if b.room and not b.starts:
@@ -1142,7 +1144,7 @@ cdef void _fill_candidates(GameState state, GameState scratch, float[:, ::1] buf
         tile = candidates[k].tile
         rotation = candidates[k].rotation
         row = &buffer[<int>ROW_CANDIDATE + k, 0]
-        _lay_outcome(state, scratch, &base, tile, rotation, True, &o)
+        _lay_outcome(state, scratch, &base, tile, rotation, True, NULL, &o)
         row[0] = 1
         row[CA_ER] = x.phase == DPHASE_ER_BONUS
         _fill_tile_block(row + <int>TILE_BLOCK, tile, rotation, o.revenue)
@@ -1631,6 +1633,10 @@ cdef enum:
     C3_KEPT = 70
     C3_WITHHELD = 76                # / COUNT_DIV, as the three below
     C3_PAID = 77
+    C3_OFFER_NOW = 78               # its best lay (offers.pxd), only with track_offers
+    C3_OFFER_NEXT = 79
+    C3_OFFER_COST = 80
+    C3_OFFER = 81
 
     # PLAYER: 0-19 are layout 2's (PLAYER3_FROM2)
     PL3_KEPT = 20
@@ -1707,31 +1713,33 @@ def _set_profile3(int skip):
     scripts; 0, the default, fills everything. Bits: 1 the whole table, 2
     TRACK's best over candidates (17-25 stay but 18-25), 4 TOKEN's other
     corps' solves (0-3), 8 BUY_TRAIN's source previews, 16 TRACK 24-25 (other
-    corps' reach), 32 TRACK 19 (the next train)."""
+    corps' reach), 32 TRACK 19 (the next train), and with track_offers 64
+    CORP 78-81, 128 slots 37-40 (the other corps' runs)."""
     global _PROFILE3
     _PROFILE3 = skip
 
 
 cdef int _fill_inputs3(GameState state, GameState a, GameState b, float* out, int num_players,
-                       int max_players) except -1:
+                       int max_players, bint offers) except -1:
     """Layout 3's packed vector: the parts and nogil choices in one nogil block,
     falling back to the GIL only for phases that still call ``apply_alone``."""
     cdef _Context x
     cdef _Reach reaches[7]          # NUM_CORPS
     cdef int handled
     with nogil:
-        _fill_parts3(state, a, out, num_players, max_players, &x, reaches)
-        handled = _fill_choices3_nogil(state, a, b, out + <int>IN3_CHOICES, &x, reaches, _PROFILE3)
+        _fill_parts3(state, a, out, num_players, max_players, offers, &x, reaches)
+        handled = _fill_choices3_nogil(state, a, b, out + <int>IN3_CHOICES, &x, reaches, offers, _PROFILE3)
     if not handled:
         return _fill_choices3_gil(state, a, b, out + <int>IN3_CHOICES, &x, _PROFILE3)
     return 0
 
 
 cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_players, int max_players,
-                       _Context* x, _Reach* reaches) noexcept nogil:
+                       bint offers, _Context* x, _Reach* reaches) noexcept nogil:
     """Layout 3's prologue (layout 2's), the context ``x``, each corp's reach
     in ``reaches``, and every part but the choice table, which is left zero."""
     cdef float source[109]          # TOKEN_DIM_2: one layout 2 row
+    cdef Offer offer[7]             # NUM_CORPS
     cdef float* row
     cdef int c, p, r, i
     _prologue2(state, scratch)
@@ -1751,6 +1759,14 @@ cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_p
         _copy_slots(row, source, CORP3_FROM2, <int>C3_KEPT)
         row[C3_WITHHELD] = corp_withheld(state, c) / COUNT_DIV
         row[C3_PAID] = corp_paid(state, c) / COUNT_DIV
+    if offers and not (_PROFILE3 & P3_NO_OFFERS):
+        corp_offers(state, scratch, offer)
+        for c in range(<int>NUM_CORPS):
+            row = out + <int>IN3_CORP + c * <int>TW3_CORP
+            row[C3_OFFER_NOW] = offer[c].now / PRICE_DIV
+            row[C3_OFFER_NEXT] = offer[c].next / PRICE_DIV
+            row[C3_OFFER_COST] = offer[c].cost / PRICE_DIV
+            row[C3_OFFER] = offer[c].legal
     for p in range(<int>NUM_PRIVATES):
         if private_owner(state, p) == <int>OWNER_CLOSED:
             continue                # hidden, as a private out of play is (_fill_private)
@@ -1934,6 +1950,15 @@ cdef enum:
     TL_AVAILABLE = 25
     TL_OTHERS = 26
     TL_OTHER_CENTERS = 27
+    # TRACK, TILE, and ER_BONUS, only with track_offers: past every slot a network without it reads
+    LY_RIVALS = 37                  # the rivals' runs, now and with the next train,
+    LY_OWN = 39                     # and the president's other corps'
+    # TRACK, only with track_offers: the hex's best lay
+    TK_BEST_ROUTE = 41
+    TK_BEST_NEXT = 42
+    TK_BEST_HEXES = 43
+    TK_BEST_CENTERS = 44
+    TK_BEST_REVENUE = 45
     # TOKEN
     TO_LOST = 0
     TO_LARGEST = 1
@@ -1965,6 +1990,8 @@ cdef enum:
     P3_NO_BUY_PREVIEWS = 8
     P3_TRACK_NO_OTHERS = 16
     P3_TRACK_NO_NEXT = 32
+    P3_NO_OFFERS = 64
+    P3_NO_OTHERS_RUNS = 128
 
     GAIN_UNSET = -32768             # a SELECT_TRAIN choice's gain not yet solved
 
@@ -2166,7 +2193,7 @@ cdef int _fill_buy_preview3_nogil(GameState state, GameState a, GameState b, flo
 
 
 cdef int _fill_choices3_nogil(GameState state, GameState a, GameState b, float* table, const _Context* x,
-                              const _Reach* reaches, int skip) except -1 nogil:
+                              const _Reach* reaches, bint offers, int skip) except -1 nogil:
     """Fill every nogil-capable decision phase's choice table; return 1 if
     handled, or 0 if the caller should run ``_fill_choices3_gil``.
 
@@ -2190,10 +2217,10 @@ cdef int _fill_choices3_nogil(GameState state, GameState a, GameState b, float* 
     if phase < 0 or skip & P3_NO_CHOICES:
         return 1
     if phase == DPHASE_TRACK:
-        _fill_track3(state, a, table, x, reaches, skip)
+        _fill_track3(state, a, table, x, reaches, offers, skip)
         return 1
     if phase == DPHASE_TILE or phase == DPHASE_ER_BONUS:
-        _fill_lays3(state, a, table, x, reaches)
+        _fill_lays3(state, a, table, x, reaches, offers, skip)
         return 1
     if phase == DPHASE_TOKEN:
         _fill_tokens3(state, a, b, table, x, skip)
@@ -2480,23 +2507,55 @@ cdef void _fill_dividend3(GameState state, float* block, const _Context* x, bint
                                   0) / MONEY_DIV
 
 
+cdef inline bint _better_lay(const _LayOutcome* o, const _LayOutcome* best) noexcept nogil:
+    """Whether lay ``o`` is better than ``best``, an earlier one on the hex
+    and so at the same cost, by the order of offers.pxd."""
+    if o.next_after != best.next_after:
+        return o.next_after > best.next_after
+    if o.route_after != best.route_after:
+        return o.route_after > best.route_after
+    return o.centers > best.centers
+
+
+cdef void _fill_others_runs(GameState state, GameState scratch, const LayMap* m, const _Context* x, const Lay* lays,
+                            int count, float** blocks) noexcept nogil:
+    """Slots 37-40 of each lay's phase block."""
+    cdef int16_t gains[45][4]       # NUM_TRACK_HEXES
+    cdef int i
+    others_lay_gains(state, scratch, m, x.corp, x.actor, lays, count, gains)
+    for i in range(count):
+        blocks[i][LY_RIVALS] = gains[i][NOW] / PRICE_DIV
+        blocks[i][LY_RIVALS + 1] = gains[i][NEXT] / PRICE_DIV
+        blocks[i][LY_OWN] = gains[i][2 + NOW] / PRICE_DIV
+        blocks[i][LY_OWN + 1] = gains[i][2 + NEXT] / PRICE_DIV
+
+
 cdef void _fill_track3(GameState state, GameState scratch, float* table, const _Context* x,
-                       const _Reach* reaches, int skip) noexcept nogil:
+                       const _Reach* reaches, bint offers, int skip) noexcept nogil:
     """TRACK's hex rows: the hex's HEX 86-101 slots, its candidates' count
     and lay cost, and each of 18-25 the best of its own over the candidates'
-    TILE outcomes. TRACK_PASS leaves its row zero."""
+    TILE outcomes. With ``offers``, also the best lay's own outcome, and the
+    other corps' runs after it. TRACK_PASS leaves its row zero."""
     cdef LayCandidate candidates[15]  # MAX_LAY_CANDIDATES
     cdef uint8_t touched[52]        # NUM_HEXES
     cdef bint have_touched = False
     cdef _LayBase base
-    cdef _LayOutcome o
+    cdef _LayOutcome o, top
+    cdef LayMap m
+    cdef Lay lays[15]
+    cdef Lay best[45]               # NUM_TRACK_HEXES: each hex's best lay, and its phase block
+    cdef float* blocks[45]
     cdef float* row
     cdef float* block
+    cdef int num_best = 0
     cdef int j, k, h, n, tile, rotation, entry, s
     cdef int route = 0, next_ = 0, hexes = 0, centers = 0, revenue = 0, grown = 0, gained = 0
     cdef bint available = False
     if x.corp < 0:
         return
+    memset(&top, 0, sizeof(top))
+    if offers:
+        lay_map(state, &m)
     for h in range(<int>NUM_HEXES):
         entry = graph_entry(state, x.corp, h)
         if not (entry & <int>GRAPH_SIDES):
@@ -2525,9 +2584,12 @@ cdef void _fill_track3(GameState state, GameState scratch, float* table, const _
             map_touch_masks(state, touched)
             have_touched = True
         _lay_base(state, x, h, x.corp, not (skip & P3_TRACK_NO_NEXT), reaches, touched[h], &base)
+        if offers:
+            _load_lays(lays, h, candidates, n)
+            lay_gains(state, scratch, &m, x.corp, lays, n)
         for j in range(n):
             _lay_outcome(state, scratch, &base, candidates[j].tile, candidates[j].rotation,
-                         not (skip & P3_TRACK_NO_OTHERS), &o)
+                         not (skip & P3_TRACK_NO_OTHERS), &lays[j] if offers else NULL, &o)
             if j == 0:
                 route, next_, hexes, centers = o.route_after, o.next_after, o.hexes, o.centers
                 revenue, available, grown, gained = o.reach_revenue, o.route_available, o.grown, o.gained
@@ -2536,6 +2598,9 @@ cdef void _fill_track3(GameState state, GameState scratch, float* table, const _
                 hexes, centers, revenue = max(hexes, o.hexes), max(centers, o.centers), max(revenue, o.reach_revenue)
                 available = available or o.route_available
                 grown, gained = min(grown, o.grown), min(gained, o.gained)
+            if offers and (j == 0 or _better_lay(&o, &top)):
+                top = o
+                best[num_best] = lays[j]
         block[TK_ROUTE] = (route - base.route) / PRICE_DIV
         block[TK_NEXT] = (next_ - base.with_next) / PRICE_DIV
         block[TK_HEXES] = hexes / <float>NUM_HEXES
@@ -2544,17 +2609,36 @@ cdef void _fill_track3(GameState state, GameState scratch, float* table, const _
         block[TK_AVAILABLE] = available
         block[TK_OTHERS] = grown / <float>(NUM_CORPS - 1)
         block[TK_OTHER_CENTERS] = gained / 50.0
+        if offers:
+            block[TK_BEST_ROUTE] = (top.route_after - base.route) / PRICE_DIV
+            block[TK_BEST_NEXT] = (top.next_after - base.with_next) / PRICE_DIV
+            block[TK_BEST_HEXES] = top.hexes / <float>NUM_HEXES
+            block[TK_BEST_CENTERS] = top.centers / <float>NUM_RCS
+            block[TK_BEST_REVENUE] = top.reach_revenue / PRICE_DIV
+            blocks[num_best] = block
+            num_best += 1
+    if num_best and not (skip & P3_NO_OTHERS_RUNS):
+        _fill_others_runs(state, scratch, &m, x, best, num_best, blocks)
+
+
+cdef void _load_lays(Lay* lays, int hex, const LayCandidate* candidates, int count) noexcept nogil:
+    cdef int i
+    for i in range(count):
+        lays[i].hex, lays[i].tile, lays[i].rotation = hex, candidates[i].tile, candidates[i].rotation
 
 
 cdef void _fill_lays3(GameState state, GameState scratch, float* table, const _Context* x,
-                      const _Reach* reaches) noexcept nogil:
+                      const _Reach* reaches, bint offers, int skip) noexcept nogil:
     """TILE's rows and ER_BONUS's candidate rows, each lay tried on the
-    scratch state (``_lay_outcome``), as layout 2's CANDIDATE rows. The corp
-    pays the lay cost at TILE; ER's seller pays nothing. ER_BONUS_PASS leaves
-    its row zero."""
+    scratch state (``_lay_outcome``), as layout 2's CANDIDATE rows; with
+    ``offers``, also the other corps' runs after it. The corp pays the lay
+    cost at TILE; ER's seller pays nothing. ER_BONUS_PASS leaves its row zero."""
     cdef LayCandidate candidates[15]  # MAX_LAY_CANDIDATES
     cdef _LayBase base
     cdef _LayOutcome o
+    cdef LayMap m
+    cdef Lay lays[15]
+    cdef float* blocks[15]
     cdef int hex, k, i, tile, rotation, cost
     cdef int count = tile_candidates(state, x.phase, &hex, candidates)
     cdef int first = <int>ER_BONUS_CANDIDATE if x.phase == DPHASE_ER_BONUS else 0
@@ -2564,15 +2648,20 @@ cdef void _fill_lays3(GameState state, GameState scratch, float* table, const _C
     cdef float* block
     if count == 0:
         return
+    if offers:
+        lay_map(state, &m)
+        _load_lays(lays, hex, candidates, count)
+        lay_gains(state, scratch, &m, x.corp, lays, count)
     _lay_base(state, x, hex, x.corp, True, reaches, -1, &base)
     cost = 0 if x.phase == DPHASE_ER_BONUS else map_lay_cost(state, hex, x.corp)
     for k in range(count):
         tile = candidates[k].tile
         rotation = candidates[k].rotation
-        _lay_outcome(state, scratch, &base, tile, rotation, True, &o)
+        _lay_outcome(state, scratch, &base, tile, rotation, True, &lays[k] if offers else NULL, &o)
         row = table + (first + k) * <int>CHOICE3_WIDTH
         shared = row + <int>CHOICE3_SHARED
         block = row + <int>CHOICE3_PHASE
+        blocks[k] = block
         row[<int>CHOICE3_HEX] = hex + 1
         row[<int>CHOICE3_TILE] = tile + 1
         row[<int>CHOICE3_ROTATION] = rotation
@@ -2590,6 +2679,8 @@ cdef void _fill_lays3(GameState state, GameState scratch, float* table, const _C
         block[TL_AVAILABLE] = o.route_available
         block[TL_OTHERS] = o.grown / <float>(NUM_CORPS - 1)
         block[TL_OTHER_CENTERS] = o.gained / 50.0
+    if offers and not (skip & P3_NO_OTHERS_RUNS):
+        _fill_others_runs(state, scratch, &m, x, lays, count, blocks)
 
 
 cdef void _fill_tokens3(GameState state, GameState a, GameState b, float* table, const _Context* x,
@@ -2838,9 +2929,12 @@ def get_input_parts(int max_players, *, int layout_version):
     )
 
 
-def fill_inputs(GameState state, float[::1] buffer, int max_players=0, *, int layout_version):
+def fill_inputs(GameState state, float[::1] buffer, int max_players=0, *, int layout_version,
+                bint track_offers=False):
     """Fill ``buffer``, exactly ``get_input_size(max_players)`` long, with
     ``state``'s packed vector; ``max_players`` 0 is the state's player count.
+    ``track_offers`` fills the slots that only networks with it read, which
+    are otherwise zero.
     The refreshed caches are written into the state's row, as the token
     fills write them."""
     cdef int num_players = turn_num_players(state)
@@ -2850,10 +2944,11 @@ def fill_inputs(GameState state, float[::1] buffer, int max_players=0, *, int la
     assert buffer.shape[0] == input_size3(max_players), \
         f"fill_inputs: buffer of {buffer.shape[0]} for {input_size3(max_players)} values"
     pair = _scratch3_pair(state)
-    _fill_inputs3(state, <GameState>pair[0], <GameState>pair[1], &buffer[0], num_players, max_players)
+    _fill_inputs3(state, <GameState>pair[0], <GameState>pair[1], &buffer[0], num_players, max_players, track_offers)
 
 
-def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0, *, int layout_version):
+def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0, *, int layout_version,
+                      bint track_offers=False):
     """Fill ``buffer[i]`` from ``state_arrays[i]``: writable raw rows, which
     may mix player counts. ``max_players`` 0 takes the capacity the buffer's
     width gives. One view is rebound across the rows and a per-batch scratch
@@ -2901,9 +2996,10 @@ def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0
                 while i < n and caps[i] == cur_cap:
                     view._data = ptrs[i]
                     view.max_players = cur_cap
-                    _fill_parts3(view, a, &buffer[i, 0], turn_num_players(view), max_players, &x, reaches)
+                    _fill_parts3(view, a, &buffer[i, 0], turn_num_players(view), max_players, track_offers, &x,
+                                 reaches)
                     handled = _fill_choices3_nogil(
-                        view, a, b, &buffer[i, <int>IN3_CHOICES], &x, reaches, _PROFILE3
+                        view, a, b, &buffer[i, <int>IN3_CHOICES], &x, reaches, track_offers, _PROFILE3
                     )
                     if not handled:
                         break
@@ -3033,9 +3129,11 @@ assert T3_STARTS_PHASE + 1 == G3_TRAIN_SLOTS and G3_REVENUE + 1 == TW3_GLOBAL
 assert len(_CORP3_FROM2) == C3_KEPT and C3_KEPT + 6 == C3_WITHHELD and max(_CORP3_FROM2) + 1 == TW2_CORP
 assert len(_PRIVATE3_FROM2) == TW3_PRIVATE and max(_PRIVATE3_FROM2) == P_PORT_USED
 assert len(_PLAYER3_FROM2) == PL3_KEPT and max(_PLAYER3_FROM2) + 1 == TW2_PLAYER
-assert C3_PAID + 1 == TW3_CORP and PL3_PAID + 1 == TW3_PLAYER
+assert C3_PAID + 1 == C3_OFFER_NOW and C3_OFFER + 1 == TW3_CORP and PL3_PAID + 1 == TW3_PLAYER
 assert CE3_HEX + H_UPGRADES_ANY_PHASE + 1 - H_D_REVENUE == TW3_CENTER
+assert LY_OWN + 2 == TK_BEST_ROUTE and TK_BEST_REVENUE + 1 == CHOICE3_PHASE_WIDTH
 # The fills' buffers are sized with literals.
+assert NUM_TRACK_HEXES == 45
 assert MAX_LAY_CANDIDATES == 15 and NUM_CORPS == 7 and MAX_ACTION_SIZE == 46
 assert <int>TOKEN_DIM_2 == 109 and max(<int>TW_PRICE, <int>TW2_TRAIN) <= 24
 # _lay_outcome's same_conn shortcut relies on upgrades with the same path mask

@@ -9,6 +9,8 @@ import numpy as np
 import pytest
 import torch
 
+import g1889.data.tables as D
+from g1889.token_data import InputOffset3, TokenWidth3
 from nn import create_model
 from train.checkpoint import save_checkpoint
 from train.config import TrainingConfig
@@ -20,6 +22,7 @@ from tests.ppo.conftest import tiny_config, tiny_ppo
 from tests.ppo.test_learner import _fake_rollout
 
 CPU = torch.device("cpu")
+IN3_CORP, IN3_PRIVATE, TW3_CORP = int(InputOffset3.IN3_CORP), int(InputOffset3.IN3_PRIVATE), int(TokenWidth3.TW3_CORP)
 
 
 def _checkpoint(directory: Path, config: TrainingConfig, seed: int = 0) -> str:
@@ -38,8 +41,9 @@ def _checkpoint(directory: Path, config: TrainingConfig, seed: int = 0) -> str:
 def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
     """Each table's finished games, by the rollout's record of them: one seat is the
     learner's, and every other one's moves are one opponent's favorites. One
-    opponent reads the dividend record, and one has no weight."""
-    configs = [dataclasses.replace(config, dividend_record=record) for record in (False, True, False)]
+    opponent reads the dividend record and the lays on offer, which the run
+    does not but its inputs hold for it, and one has no weight."""
+    configs = [dataclasses.replace(config, dividend_record=read, track_offers=read) for read in (False, True, False)]
     ppo = tiny_ppo(
         num_envs=48, rollout_steps=400, opening_weight=0.1, starts=[("g1889/data/human_starts_v3_train.npz", 0.9)],
         opponents=[(_checkpoint(tmp_path, c, i), weight) for i, (c, weight) in enumerate(zip(configs, (1, 1, 0)))],
@@ -51,6 +55,8 @@ def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
     finally:
         rollout.close()
     assert rollout.opponents is not None
+    corps = rollout.inputs[..., IN3_CORP:IN3_PRIVATE].unflatten(-1, (D.NUM_CORPS, TW3_CORP))
+    assert (corps[..., 78:82] > 0).any((0, 1, 2)).all()
     tables = torch.from_numpy(rollout.opponents.tables)
     assert tables.reshape(2, 24).sum(1).tolist() == [12, 12] and rollout.own[:, ~tables].all()
     results, favorite, seats, played = [], [], set(), set()
@@ -133,16 +139,16 @@ def test_an_opponent_that_does_not_fit_is_refused(config, tmp_path):
 
 
 def test_a_run_with_opponents(tmp_path, capsys):
-    """End to end, reading the dividend record, from a network that does not and against it."""
-    config = tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1, dividend_record=True,
+    """End to end, reading the dividend record and the lays on offer, from a network that does not and against it."""
+    config = tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1, dividend_record=True, track_offers=True,
                          checkpoint_dir=str(tmp_path / "run"), tensorboard_dir=str(tmp_path / "runs"))
-    path = _checkpoint(tmp_path, dataclasses.replace(config, dividend_record=False))
+    path = _checkpoint(tmp_path, dataclasses.replace(config, dividend_record=False, track_offers=False))
     ppo = tiny_ppo(num_envs=16, rollout_steps=50, minibatch_size=64, iterations_per_epoch=4, value_targets="final",
                    opening_weight=0, starts=[("g1889/data/human_starts_v3_train.npz", 1)],
                    opponents=[(path, 1)], opponent_share=0.5)
     learner = train(config, ppo, CPU, init=path)
     assert learner.iteration == 4 and learner.games > 0
     assert " against opponents" in capsys.readouterr().out
-    # It has begun to read the record: CORP 76-77, the last of its own slots, from 1.
-    record = learner.model.get_parameter("row_proj.CORP.weight")[:, 75:77].detach()
-    assert 0 < float(record.abs().max()) < 0.1
+    # It has begun to read them: CORP 76-81, the last of its own slots, from 1.
+    read = learner.model.get_parameter("row_proj.CORP.weight")[:, 75:81].detach().abs().amax(0)
+    assert 0 < float(read.min()) and float(read.max()) < 0.1

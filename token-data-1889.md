@@ -679,25 +679,25 @@ section keeps each with the options it was chosen from.
 | Part | Name | Shape | Offset | Values at capacity 5 |
 |---|---|---|---|---|
 | GLOBAL | `GLOBAL` | 1 × 135 | 0 | 135 |
-| CORP | `CORP` | 7 × 78 | 135 | 546 |
-| PRIVATE | `PRIVATE` | 7 × 15 | 681 | 105 |
-| CENTER | `CENTER` | 25 × 21 | 786 | 525 |
-| CORP × PRIVATE | `CORP_PRIVATE` | 7 × 7 × 1 | 1,311 | 49 |
-| CORP × CENTER | `CORP_CENTER` | 7 × 25 × 4 | 1,360 | 700 |
-| CENTER × CENTER | `CENTER_CENTER` | 25 × 25 × 1 | 2,060 | 625 |
-| Choices | `CHOICES` | 46 × 47 | 2,685 | 2,162 |
-| PLAYER | `PLAYER` | P × 22 | 4,847 | 110 |
-| PLAYER × CORP | `PLAYER_CORP` | P × 7 × 3 | 4,847 + 22P | 105 |
-| PLAYER × PRIVATE | `PLAYER_PRIVATE` | P × 7 × 2 | 4,847 + 43P | 70 |
-| Total | | 4,847 + 57P | | 5,132 |
+| CORP | `CORP` | 7 × 82 | 135 | 574 |
+| PRIVATE | `PRIVATE` | 7 × 15 | 709 | 105 |
+| CENTER | `CENTER` | 25 × 21 | 814 | 525 |
+| CORP × PRIVATE | `CORP_PRIVATE` | 7 × 7 × 1 | 1,339 | 49 |
+| CORP × CENTER | `CORP_CENTER` | 7 × 25 × 4 | 1,388 | 700 |
+| CENTER × CENTER | `CENTER_CENTER` | 25 × 25 × 1 | 2,088 | 625 |
+| Choices | `CHOICES` | 46 × 56 | 2,713 | 2,576 |
+| PLAYER | `PLAYER` | P × 22 | 5,289 | 110 |
+| PLAYER × CORP | `PLAYER_CORP` | P × 7 × 3 | 5,289 + 22P | 105 |
+| PLAYER × PRIVATE | `PLAYER_PRIVATE` | P × 7 × 2 | 5,289 + 43P | 70 |
+| Total | | 5,289 + 57P | | 5,574 |
 
-- **P is max_players,** the capacity: 5,018, 5,075, and 5,132 values at
+- **P is max_players,** the capacity: 5,460, 5,517, and 5,574 values at
   3-5. The three parts that grow with P come last, so every other offset is
   the same at every capacity, as in the raw row (**Point 23**).
 - **Each part is row-major** with its last axis fastest: a row's slots; a
   pair block's [first type][second type][channel].
 - **dtype.** The fill writes float32. Through the transport (v2-design
-  §10, step 4), workers send float16 to the eval server, 10,264 bytes a
+  §10, step 4), workers send float16 to the eval server, 11,148 bytes a
   state against layout 2's 37 KB of tokens and records, and the trainer
   re-extracts float32 from the raw int16 rows the replay buffer stores, as
   for tokens today. The legal mask stays its own `(228,)`
@@ -714,9 +714,9 @@ From `g1889.token_data`; `layout_version` is keyword-only and must be 3
 
 | Export | What it gives |
 |---|---|
-| `fill_inputs(state, buffer, max_players=0, *, layout_version)` | fills a float32 `buffer` of exactly `get_input_size(max_players)` values; `max_players` 0 is the state's player count; writes the refreshed caches back into the state's row, as the token fills do, and changes nothing else in it; releases the GIL but for the choices of a few decisions (below) |
-| `fill_inputs_batch(state_arrays, buffer, max_players=0, *, layout_version)` | fills `buffer[i]`, a float32 `(n, size)` array, from raw row `state_arrays[i]`; rows may mix player counts; `max_players` 0 takes the capacity from the buffer's width |
-| `get_input_size(max_players, *, layout_version)` | the vector's length, 4,847 + 57 × max_players |
+| `fill_inputs(state, buffer, max_players=0, *, layout_version, track_offers=False)` | fills a float32 `buffer` of exactly `get_input_size(max_players)` values; `max_players` 0 is the state's player count; writes the refreshed caches back into the state's row, as the token fills do, and changes nothing else in it; releases the GIL but for the choices of a few decisions (below); `track_offers` fills the slots of "The lays on offer", else zero |
+| `fill_inputs_batch(state_arrays, buffer, max_players=0, *, layout_version, track_offers=False)` | fills `buffer[i]`, a float32 `(n, size)` array, from raw row `state_arrays[i]`; rows may mix player counts; `max_players` 0 takes the capacity from the buffer's width |
+| `get_input_size(max_players, *, layout_version)` | the vector's length, 5,289 + 57 × max_players |
 | `get_input_parts(max_players, *, layout_version)` | the parts in order, each an `InputPart(name, offset, shape, rows)`: `rows` gives each leading axis's trunk rows as `(first, count)`, one for a row part, two for a pair block, none for `CHOICES` |
 | `get_num_trunk_rows(max_players, *, layout_version)` | 40 + max_players |
 | `get_tile_table()` | the tile table, `(93, 6, 76)` float32 (Model buffers, below) |
@@ -733,7 +733,7 @@ table's fills do (**Point 22**).
 | Trunk row | Type | Count | Width | Visible (slot 0 = 1) |
 |---|---|---|---|---|
 | 0 | GLOBAL | 1 | 135 | always |
-| 1 | CORP | 7 | 78 | always |
+| 1 | CORP | 7 | 82 | always |
 | 8 | PRIVATE | 7 | 15 | in play and not closed (**Point 4**) |
 | 15 | CENTER | 25 | 21 | always |
 | 40 | PLAYER | max_players | 22 | real players |
@@ -766,7 +766,7 @@ every type: D's depot copies (D is unlimited), 2s' and Ds' pool copies (only
 discards, of 3s to 5s, and trade-ins, of 4s to 6s, put a train in the pool),
 the two rust slots of 5s, 6s, and Ds, which never rust, and 2s' phase start.
 
-### CORP, layout 3 (78)
+### CORP, layout 3 (82)
 
 | Slots | Feature | Layout 2 |
 |---|---|---|
@@ -812,6 +812,9 @@ the two rust slots of 5s, 6s, and Ds, which never rust, and 2s' phase start.
 | 73, 74 | bd: revenue now of the centers at distance 1, and at 2, each /300 | 80, 81 |
 | 75 | bd: the nearest unreached center's distance /6, 1 if none within 5 | 82 |
 | 76, 77 | dividends it has withheld and paid /10 (`Corporation.withheld`, `paid`) | new |
+| 78, 79 | the best lay it has on offer: Δ its route max /100, and with the next train /100 (The lays on offer, below) | new |
+| 80 | what that lay costs it /100, after SMR's discount | new |
+| 81 | it has a legal lay | new |
 
 Slots 7-14, 51-53, and 67 are 0 while the corp is unparred, and 70-75 while
 it has no token on the map. Layout 2's per-choice slots leave the row
@@ -823,7 +826,8 @@ STOCK 7; the emergency sale limit 55 to BUY_TRAIN 13.
 so a run without revenue counts for neither, and a player keeps the counts of
 a corp it no longer runs. The engine always fills them; a network reads them
 only with `dividend_record` (`train/config.py`), and `python -m train.ppo --init`
-can start such a network from one without it.
+can start such a network from one without it. 78-81 are optional in the same
+way, by `track_offers`, but zero unless the fill is asked for them.
 
 ### PRIVATE, layout 3 (15)
 
@@ -924,10 +928,12 @@ PLAYER × CORP 2, and 25-30 (bids) to PLAYER × PRIVATE 1.
 | 0 | hex code (**Point 3**) |
 | 1, 2 | tile code, rotation |
 | 3-9 | the shared block, S0-S6 |
-| 10-46 | the phase block: slot i of the decision's block at column 10 + i, zero past its width |
+| 10-55 | the phase block: slot i of the decision's block at column 10 + i, zero past its width |
 
-- **F = 47** (**Point 1**): 3 integer columns, the shared block's 7, and the
-  widest phase block, TILE's 37.
+- **F = 56** (**Point 1**): 3 integer columns, the shared block's 7, and the
+  widest phase block, TRACK's 46. The last 9 columns, phase slots 37-45, are
+  the lays on offer (below): a network without `track_offers` reads the 47
+  columns before them, F as Point 1 settled it.
 - **Row k** is the decision's phase-local action k. A row past the phase's
   size, or whose action is not engine-legal, is zero, its integers
   included. Engine-legal rows that the policy filters out are filled, and
@@ -1093,7 +1099,7 @@ The cash raised is S0 (**Point 11**).
 PRIVATE_PRICE's rows are applied: slot 0 is S6 there. Done, DR, and MF are
 zero; DR's exchange shows in the shared block, for IR.
 
-#### TRACK (30)
+#### TRACK (46)
 
 | Slots | Feature | Layout 2 or engine |
 |---|---|---|
@@ -1112,6 +1118,10 @@ zero; DR's exchange shows in the shared block, for IR.
 | 26, 27 | bd: the most TILE 28, 29: centers brought to distance 1, to 2, /5 | bd §4.4's 106, 107 |
 | 28 | bd: the fewest TILE 32: centers put farther /10 | bd §4.4's 108 |
 | 29 | bd: the most TILE 34: other corps' centers put farther /20 | bd §4.4's 109 |
+| 30-36 | unused, since every network reads them | |
+| 37-40 | TILE 37-40 of the best lay here | new |
+| 41, 42 | the best lay here: its S4 and S5, Δ route max now and with the next train /100 | new |
+| 43, 44, 45 | the same lay's TILE 22, 23, 24: Δ hexes reached /52, Δ centers reached /25, Δ reached revenue /100 | new |
 
 The pass row is zero. Every slot is the decision corp's, on the row's hex,
 over `lay_candidates`' list there. 0-16 are `_fill_hex`'s values; 14 and 15
@@ -1119,9 +1129,10 @@ are 0 at a plain hex. Each of 18-29 is the best of its own over the
 candidates, which may come from different ones (**Point 2**); with one
 candidate, which the driver lays with no TILE decision, they are its values.
 26-29 are zero until step 6 and optional then (bd §4.4). Layout 2's 78-85,
-103, and 104 are not on the row (**Point 12**).
+103, and 104 are not on the row (**Point 12**). 37-45 are the numbers of one
+lay (The lays on offer, below), with `track_offers` only; its cost is 17.
 
-#### TILE and ER_BONUS (37)
+#### TILE and ER_BONUS (41)
 
 | Slots | Feature | Layout 2 or engine |
 |---|---|---|
@@ -1137,6 +1148,8 @@ candidate, which the driver lays with no TILE decision, they are its values.
 | 32 | bd: centers within 5 that the lay puts farther or cuts off /10 | 113 |
 | 33, 34 | bd: other corps' centers brought closer to within 3, and within 3 put farther, summed over the corps, each /20 | 114, 115 |
 | 35, 36 | bd: center pairs of the map brought closer, and put farther, each /50 | 116, 117 |
+| 37, 38 | Δ route max now, and with the next train, of the other corps whose president is not the actor, summed /100 (The lays on offer, below) | new |
+| 39, 40 | the same of the other corps whose president is the actor /100 | new |
 
 Outcomes are the row's corp's (the decision corp; ER's buyer at ER_BONUS)
 against the current state, as `_fill_candidates` gives layout 2's CANDIDATE
@@ -1209,6 +1222,44 @@ change with the next train. PORT's row is its integer columns and its
 shared block: S4 and S5 are the operating corp's at an OR's PORT, and none
 at an SR's.
 
+### The lays on offer, layout 3
+
+CORP 78-81, TRACK 37-45, and TILE 37-40 say what track is there to be laid,
+in runs. A network reads them only with `track_offers` (`train/config.py`),
+and the fill leaves them zero unless asked (`track_offers=True`), which costs
+time: with no such network at the table nothing asks. `python -m train.ppo
+--init` can start such a network from one without it.
+
+- **The best lay** of several is one lay, the first by: Δ route max with the
+  next train, Δ route max now, Δ centers reached, the lower cost, the action
+  order (`TRACK_HEXES`, then the candidates'). "With the next train" is S5's
+  and CORP 59's: one more of the cheapest type on sale while the corp has room
+  under the limit, with the phase that it starts; otherwise the same as now.
+- **CORP 78-81** are for every floated corp at every decision, whoever's turn
+  it is: its best lay of the whole map, as if it were to lay now
+  (`g1889/offers.pyx`). It has the treasury, trains, and tokens it has now, in
+  this game phase, with this supply of tiles. What can still change before its
+  next track turn is left out:
+  - A private that blocks a hex does so while a player owns it, though a corp
+    may buy it first. SMR's discount is for the corp that owns SMR now.
+  - The operating order plays no part: neither do the lays, tokens, and
+    trains of the corps before it, nor its own income.
+  - Later in its own turn, they are about its next one, on the map as it is.
+  - 78-80 are zero for a corp with no legal lay, as for one whose best lay
+    adds nothing for free: 81 tells them apart. A corp yet to float, or whose
+    home token isn't placed, has none.
+- **TRACK 37-45** are the best lay of the row's hex, where TRACK 18-25 take
+  each number's best over the hex's lays, which no single lay may have. The
+  cost can't differ between them (TRACK 17).
+- **TRACK 37-40 and TILE 37-40** are the sums over the other floated corps,
+  each with its own room for the next train. The actor is the corp's
+  president, or ER's seller at ER_BONUS, where the buyer's gain is S4 and S5.
+- **Scale.** Runs only grow with a lay, so all of this is 0 or more. In 58
+  games of strong play at 3 to 5 players, CORP 78 and 79 reach 3.3 and 4.0
+  (99% are below 0.9 and 1.3), TRACK and TILE 37-40 4.9, 11.7, 2.5, and 3.1
+  (99% below 1.5, 3.2, 0.5, and 1.2), and TRACK 41, 42, and 45 2.5, 3.5, and
+  5.0. The rest stay within 1.
+
 ### Model buffers, layout 3
 
 What is static per action slot never crosses the wire (v2-design §5.1):
@@ -1270,6 +1321,13 @@ blocks** come from the reads `relations._emit` makes, written densely.
   from the depot or the pool, and BUY_TRAIN when bankruptcy is legal.
 - **Scratch states:** `fill_inputs` keeps a pair per capacity for each
   thread, made on first use; `fill_inputs_batch` makes its own.
+- **The lays on offer** solve many lays on one map (`solve_lays`,
+  `g1889/routes/solver.pyx`): the map's track between revenue centers is found
+  once, and a lay adds its own. The offers are cached by thread under all
+  that they depend on (`g1889/offers.pxd`), so a corp's is found again only
+  after the map, its trains, the next train, the phase, a private that blocks
+  a hex or gives it the discount, or whether it can pay has changed: 0.65
+  times a decision in strong play, where 4.9 corps have floated.
 - `_set_profile3(skip)` is a timing hook for the profile scripts: its bits
   skip parts of the table. Its default, 0, fills everything.
 
@@ -1305,6 +1363,12 @@ TRACK's best over its candidates (18-25) is 139.8 µs of TRACK's 148.1, 18.0
 µs a leaf weighted: other corps' reach (24-25) 48.4 of it, the next train
 (19) a further 30.5. TOKEN's other corps' solves (0-3) are 12.7 µs a TOKEN
 state, and BUY_TRAIN's source previews 9.5 a BUY_TRAIN state (**Point 2**).
+
+**With `track_offers`,** a decision of strong play at 3 to 5 players takes the
+PPO environments about 29 µs in place of 20 (release build, one core of the
+same machine): CORP 78-81 take some 7 µs of it, slots 37-40 some 2 µs, and
+TRACK 41-45 nothing, as `solve_lays` replaces the solves of TRACK's and TILE's
+own rows.
 
 ### Known unbounded slots, layout 3
 

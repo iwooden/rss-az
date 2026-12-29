@@ -198,7 +198,10 @@ def get_model_input_spec(config: object) -> ModelInputSpec:
     module, path = _model_module(config)
     layout_version = int(_require_symbol(module, "INPUT_LAYOUT_VERSION", path))
     game = get_game(config)  # type: ignore[arg-type]
-    spec = input_spec_for(game, max_players, layout_version, model_kind.value)
+    spec = input_spec_for(
+        game, max_players, layout_version, model_kind.value,
+        track_offers=bool(_config_value(config, "track_offers", False)),
+    )
     # A packed module's vector is its game's layout: the game fills it.
     packed_input_size = getattr(module, "packed_input_size", None)
     module_size = 0 if packed_input_size is None else int(packed_input_size(max_players))

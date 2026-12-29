@@ -379,6 +379,7 @@ class SharedEvalBuffers:
         self.token_dim = int(input_spec.token_dim)
         self.input_size = int(input_spec.input_size)
         self.layout_version = input_spec.layout_version
+        self.fill_options = input_spec.fill_options
         # A state's input: (num_tokens, token_dim), or a packed (input_size,).
         self.input_shape = input_spec.input_shape
 
@@ -1706,6 +1707,7 @@ class RemoteEvaluator(BaseEvaluator):
         self._worker_idx = worker_idx
         normalize_model_type(shared_bufs.model_type)
         self.layout_version = shared_bufs.layout_version
+        self._fill_options = shared_bufs.fill_options
         self.token_dim = shared_bufs.token_dim
         self._packed = shared_bufs.relation_format == "none"
         # The fills: a packed layout's vectors, or tokens and records.
@@ -1826,7 +1828,7 @@ class RemoteEvaluator(BaseEvaluator):
         self._fill_one(
             state, self._states_scratch_fp32[0],
             max_players=self.num_players,
-            layout_version=self.layout_version,
+            **self._fill_options,
         )
         self._in_states_np[0] = self._states_scratch_fp32[0].astype(np.float16)
         if self._in_relation_coords_np is not None:
@@ -1895,7 +1897,7 @@ class RemoteEvaluator(BaseEvaluator):
         self._fill_batch(
             state_arrays, self._states_scratch_fp32[:n],
             max_players=self.num_players,
-            layout_version=self.layout_version,
+            **self._fill_options,
         )
         self._in_states_np[:n] = self._states_scratch_fp32[:n].astype(
             np.float16

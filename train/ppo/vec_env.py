@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).resolve().parents[2]
 TIMING_NAMES = ("apply", "reset", "enumerate", "fill", "idle")
 _PR_SET_PDEATHSIG = 1  # prctl's, <linux/prctl.h>
-_FILL_CHUNK = 32  # rows filled per float16 conversion: 640 KB, within a core's L2
+_FILL_CHUNK = 32  # rows filled per float16 conversion: 700 KB, within a core's L2
 
 
 def packed_layout(config: TrainingConfig) -> int:
@@ -112,6 +112,7 @@ class VecEnv:
         self.game = game = get_game(config)
 
         from games.g1889_ppo import STAT_NAMES
+        from nn import get_model_input_spec
 
         self.stat_names = STAT_NAMES
         self.max_players = max_players = config.effective_max_players
@@ -177,8 +178,8 @@ class VecEnv:
             offsets.append(offsets[-1] + len(rows))
         shared = dict(
             config=config.to_json(), spec=spec, size=size, fd=fd, groups=groups, group_size=self.group_size,
-            seed=seed, layout_version=self.layout_version, player_counts=list(counts), player_count_weights=weights,
-            source_weights=sources, start_offsets=offsets, side_options=list(side_options),
+            seed=seed, fill_options=get_model_input_spec(config).fill_options, player_counts=list(counts),
+            player_count_weights=weights, source_weights=sources, start_offsets=offsets, side_options=list(side_options),
             envs_per_start=envs_per_start,
         )
         environ = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
@@ -413,14 +414,14 @@ class _Worker:
         legal[env, self.phase_offsets[phases[env]] + self.ids[env, k]] = 1
         arrays["phase"][block] = phases
         enumerated = time.perf_counter()
-        fill, version = self.game.fill_inputs_batch, self.shared["layout_version"]
+        fill, options = self.game.fill_inputs_batch, self.shared["fill_options"]
         assert fill is not None
         if self.scratch is None:
-            fill(rows, arrays["inputs"][block], self.max_players, layout_version=version)
+            fill(rows, arrays["inputs"][block], self.max_players, **options)
         else:
             for i in range(0, self.n, _FILL_CHUNK):
                 chunk = rows[i:i + _FILL_CHUNK]
-                fill(chunk, self.scratch, self.max_players, layout_version=version)
+                fill(chunk, self.scratch, self.max_players, **options)
                 at = block.start + i
                 self.torch_inputs[at:at + len(chunk)].copy_(self.torch_scratch[:len(chunk)])
         self.timing[2] += enumerated - start

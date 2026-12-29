@@ -73,7 +73,7 @@ GLOBALS = get_global_fields()
 GLOBAL_OFFSET = get_layout(0).global_offset
 DIRTY = [GLOBAL_OFFSET + getattr(GLOBALS, name) for name in GLOBALS._fields if name.endswith('_dirty')]
 STRIDE = 4  # the states of the fixture's games and the purity playouts that the tests read
-WIDTHS = {'GLOBAL': 135, 'CORP': 78, 'PRIVATE': 15, 'CENTER': 21, 'PLAYER': 22}
+WIDTHS = {'GLOBAL': 135, 'CORP': 82, 'PRIVATE': 15, 'CENTER': 21, 'PLAYER': 22}
 # (num_players, max_players, seed): one playout for each count at each capacity.
 CAPACITY_PLAYOUTS = ((3, 3, 301), (3, 4, 302), (3, 5, 303), (4, 4, 304), (4, 5, 305), (5, 5, 306))
 SUPPLY_DIV = max(D.TILE_COUNT[t] for t in range(D.NUM_SUPPLY_TILES))
@@ -529,7 +529,8 @@ def _constant_by_the_tables():
     D, the pool copies of a type no discard or trade-in puts there (2s and
     Ds), the rust slots of types that never rust, and the phase-start slot of
     a type that starts no phase; CENTER's terrain, which no revenue center
-    has; and CORP's build distance, until it lands."""
+    has; and CORP's build distance, until it lands, and its lays on offer,
+    which these fills aren't asked for (``test_track_offers.py``)."""
     constant = {name: set() for name in WIDTHS}
     for t in range(D.NUM_TRAIN_TYPES):
         block = 90 + 7 * t
@@ -544,14 +545,14 @@ def _constant_by_the_tables():
     for slot, bit in ((6, D.TERRAIN_MOUNTAIN), (7, D.TERRAIN_WATER)):
         if not any(D.TILE_TERRAIN[D.NUM_SUPPLY_TILES + D.RC_HEX[r]] & bit for r in range(D.NUM_RCS)):
             constant['CENTER'].add(slot)
-    constant['CORP'] = set(range(70, 76))
+    constant['CORP'] = {*range(70, 76), *range(78, 82)}
     return constant
 
 
 def test_every_value_is_finite_and_every_slot_is_exercised(samples):
-    """Every slot of every row type and every pair-block channel but build
-    distance's is nonzero somewhere, but those the tables keep at 0, and
-    every value is finite."""
+    """Every slot of every row type and every pair-block channel is nonzero
+    somewhere, but those that ``_constant_by_the_tables`` lists and build
+    distance's, and every value is finite."""
     nonzero = {}
     for s in samples:
         assert np.isfinite(s.vector).all()
@@ -679,7 +680,7 @@ def test_the_parts_chain_to_the_size():
             assert part.offset == offset, part.name
             offset += math.prod(part.shape)
             assert [count for _, count in part.rows] == list(part.shape[:len(part.rows)]), part.name
-        assert offset == get_input_size(capacity, layout_version=LAYOUT) == 4847 + 57 * capacity
+        assert offset == get_input_size(capacity, layout_version=LAYOUT) == 5289 + 57 * capacity
         assert get_num_trunk_rows(capacity, layout_version=LAYOUT) == 40 + capacity
         by_name = {p.name: p for p in parts}
         rows = {name: by_name[name].rows[0] for name in WIDTHS}
@@ -691,16 +692,16 @@ def test_the_parts_chain_to_the_size():
     choices = next(p for p in get_input_parts(5, layout_version=LAYOUT) if p.name == 'CHOICES')
     assert {w.name: int(w) for w in TokenWidth3} == {f'TW3_{name}': width for name, width in WIDTHS.items()}
     assert [int(TrunkRow3[f'TRUNK3_{name}']) for name in WIDTHS] == [0, 1, 8, 15, 40]
-    assert int(InputOffset3.IN3_CHOICES) == choices.offset and int(InputOffset3.IN3_PLAYERS) == 4847
+    assert int(InputOffset3.IN3_CHOICES) == choices.offset and int(InputOffset3.IN3_PLAYERS) == 5289
     assert (int(PairChannels3.CH3_PLAYER_CORP), int(PairChannels3.CH3_CORP_CENTER)) == (3, 4)
-    assert choices.shape == (K.MAX_ACTION_SIZE, 47)
+    assert choices.shape == (K.MAX_ACTION_SIZE, 56)
 
 
 @pytest.mark.parametrize('call', [
     lambda: get_input_size(5, layout_version=2),
     lambda: get_input_parts(5, layout_version=1),
     lambda: fill_inputs(new_state({'num_players': 3, 'max_players': 3, 'seed': 1, 'priority_player': -1,
-                                   'flags': [False, False, 0]}), np.zeros(5018, np.float32), layout_version=2),
+                                   'flags': [False, False, 0]}), np.zeros(5460, np.float32), layout_version=2),
     lambda: get_token_dim(3),
 ])
 def test_other_layout_ids_raise(call):
@@ -713,7 +714,7 @@ def test_a_buffer_of_another_capacity_is_refused():
     with pytest.raises(AssertionError, match='buffer'):
         fill_inputs(state, np.zeros(get_input_size(4, layout_version=LAYOUT), np.float32), layout_version=LAYOUT)
     with pytest.raises(AssertionError, match='buffer'):
-        fill_inputs_batch([state._array.copy()], np.zeros((1, 5020), np.float32), layout_version=LAYOUT)
+        fill_inputs_batch([state._array.copy()], np.zeros((1, 5462), np.float32), layout_version=LAYOUT)
 
 
 def test_choice_slots_are_the_policy_layouts():
@@ -855,7 +856,8 @@ def test_layout3_select_train_crowded_phase_transition_trims_to_limit():
         assert shared[4] < np.float32(illegal_rev - now) / np.float32(100)
 
 
-def test_layout3_concurrent_threads_match_single_thread(samples):
+@pytest.mark.parametrize('track_offers', [False, True])  # each thread has a cache of its own for them
+def test_layout3_concurrent_threads_match_single_thread(samples, track_offers):
     """Concurrent 4-thread ``fill_inputs_batch`` and ``fill_inputs`` calls
     (with GIL released) produce bit-for-bit identical output to single-thread
     extraction across mixed capacities and decision phases."""
@@ -866,7 +868,7 @@ def test_layout3_concurrent_threads_match_single_thread(samples):
     assert n >= 40
 
     expected = np.full((n, size), np.nan, np.float32)
-    fill_inputs_batch([r.copy() for r in rows], expected, max_players, layout_version=LAYOUT)
+    fill_inputs_batch([r.copy() for r in rows], expected, max_players, layout_version=LAYOUT, track_offers=track_offers)
     assert np.isfinite(expected).all()
 
     # 4-thread concurrent fill_inputs_batch over strided shards
@@ -876,7 +878,7 @@ def test_layout3_concurrent_threads_match_single_thread(samples):
     shard_outs = [np.full((len(sh), size), np.nan, np.float32) for sh in shards]
 
     def run_batch(idx):
-        fill_inputs_batch(shard_rows[idx], shard_outs[idx], max_players, layout_version=LAYOUT)
+        fill_inputs_batch(shard_rows[idx], shard_outs[idx], max_players, layout_version=LAYOUT, track_offers=track_offers)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=n_threads) as pool:
         list(pool.map(run_batch, range(n_threads)))
@@ -889,7 +891,8 @@ def test_layout3_concurrent_threads_match_single_thread(samples):
 
     def run_single(idx):
         for j, state_idx in enumerate(shards[idx]):
-            fill_inputs(state_of(rows[state_idx].copy()), single_outs[idx][j], max_players, layout_version=LAYOUT)
+            fill_inputs(state_of(rows[state_idx].copy()), single_outs[idx][j], max_players, layout_version=LAYOUT,
+                        track_offers=track_offers)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=n_threads) as pool:
         list(pool.map(run_single, range(n_threads)))

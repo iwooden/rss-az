@@ -71,6 +71,8 @@ def match_config(a: Player, b: Player, players: int = PLAYERS) -> TrainingConfig
     if packed_layout(a.config) != packed_layout(b.config) or len({c.effective_max_players for c in configs}) > 1:
         raise ValueError(f"{a.name} and {b.name} read different inputs; play them with train.tournament")
     config = resolve_game_rules([a.name, b.name], configs).game_config(a.config)
+    # The inputs serve both networks.
+    config = dataclasses.replace(config, track_offers=any(c.track_offers for c in configs))
     if players not in config.iter_player_counts():
         raise ValueError(f"the match is at {players} players, which {a.name} was not trained for")
     return config

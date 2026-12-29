@@ -16,6 +16,7 @@ from games import get_game
 from games.g1889_ppo import STAT_NAMES
 from games.g1889_starts import load_start_positions
 from mcts.evaluator import compute_terminal_values
+from nn import get_model_input_spec
 from train.ppo.vec_env import VecEnv
 
 from tests.ppo.conftest import DATA, random_actions, tiny_config
@@ -31,10 +32,11 @@ def _policy_slots(game, state) -> np.ndarray:
     return game.policy.offsets[game.decision_phase(state)] + ids[:count].astype(int)
 
 
-@pytest.mark.parametrize("minimum_bids", [False, pytest.param(True, marks=pytest.mark.slow)])
-def test_whole_games_equal_the_engine_and_do_not_depend_on_the_workers(config, minimum_bids):
+@pytest.mark.parametrize("changes", [{}, {"track_offers": True},
+                                     pytest.param({"auction_minimum_bids": True}, marks=pytest.mark.slow)])
+def test_whole_games_equal_the_engine_and_do_not_depend_on_the_workers(config, changes):
     """Random games from the opening and from files, beside the engine stepped directly."""
-    config = dataclasses.replace(config, auction_minimum_bids=minimum_bids)
+    config = dataclasses.replace(config, **changes)
     rng, game, finished, kinds = np.random.default_rng(5), get_game(config), 0, set()
     options: dict[str, Any] = dict(num_envs=12, seed=6, starts=STARTS, opening_weight=2.0, inputs_dtype="float32")
     with VecEnv(config, num_workers=2, **options) as env, VecEnv(config, num_workers=5, **options) as other:
@@ -69,7 +71,7 @@ def test_whole_games_equal_the_engine_and_do_not_depend_on_the_workers(config, m
                     assert game.fill_inputs is not None
                     want = np.zeros(env.input_size, np.float32)
                     game.fill_inputs(game.scratch_state(state, state._array.copy()), want, MAX_PLAYERS,
-                                     layout_version=env.layout_version)
+                                     **get_model_input_spec(config).fill_options)
                     np.testing.assert_array_equal(env.inputs[i], want)
                     np.testing.assert_array_equal(np.flatnonzero(env.legal[i]), np.sort(_policy_slots(game, state)))
                     assert env.actor[i] == game.active_player(state) and env.phase[i] == game.decision_phase(state)

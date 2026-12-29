@@ -228,6 +228,10 @@ class TrainingConfig:
     # nn/transformer-1889-v2.py reads the counts of dividends withheld and paid
     # (token-data-1889.md, CORP 76-77 and PLAYER 20-21). Off, it never sees them.
     dividend_record: bool = False
+    # nn/transformer-1889-v2.py reads the best track lay that each corp has on
+    # offer, and what each lay does to every corp's run (token-data-1889.md,
+    # "The lays on offer"). Off, the inputs' slots for it stay zero.
+    track_offers: bool = False
     # Transformer model hyperparameters. These are checkpointed so runs can
     # reload multiple model sizes from the same implementation module.
     d_model: int = 256
@@ -525,6 +529,10 @@ class TrainingConfig:
         if not isinstance(self.dividend_record, bool) or self.dividend_record and self.game != "1889":
             raise ValueError(
                 f"dividend_record must be bool, and off but for game '1889', got {self.dividend_record!r}"
+            )
+        if not isinstance(self.track_offers, bool) or self.track_offers and self.game != "1889":
+            raise ValueError(
+                f"track_offers must be bool, and off but for game '1889', got {self.track_offers!r}"
             )
         if self.d_model < 1:
             raise ValueError(f"d_model must be >= 1, got {self.d_model}")

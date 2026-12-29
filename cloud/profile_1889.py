@@ -238,7 +238,7 @@ def make_pool(game: Game, config: TrainingConfig, count: int, seed: int = 91023)
                     inputs = np.empty(spec.input_shape, np.float32)
                     if spec.packed:
                         assert game.fill_inputs is not None
-                        game.fill_inputs(state, inputs, max_players=capacity, layout_version=spec.layout_version)
+                        game.fill_inputs(state, inputs, max_players=capacity, **spec.fill_options)
                         records, record_count = np.zeros((0, 4), np.uint8), 0
                     else:
                         game.fill_tokens(state, inputs, max_players=capacity, layout_version=spec.layout_version)

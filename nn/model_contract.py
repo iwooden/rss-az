@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, overload
+from typing import TYPE_CHECKING, Any, overload
 
 import numpy as np
 import torch
@@ -59,6 +59,15 @@ class ModelInputSpec:
     layout_version: int
     game: str = "rss"
     input_size: int = 0
+    # 1889's layout 3: the model reads the lays on offer (``track_offers``),
+    # which the fills leave zero unless asked for them.
+    track_offers: bool = False
+
+    @property
+    def fill_options(self) -> dict[str, Any]:
+        """What the game's input fills must be told."""
+        options: dict[str, Any] = {"layout_version": self.layout_version}
+        return options | {"track_offers": True} if self.track_offers else options
 
     @property
     def packed(self) -> bool:
@@ -73,7 +82,7 @@ class ModelInputSpec:
 
 def input_spec_for(
     game: Game, num_players: int, layout_version: int,
-    model_type: str = "transformer",
+    model_type: str = "transformer", *, track_offers: bool = False,
 ) -> ModelInputSpec:
     """``game``'s input contract for layout ``layout_version`` at capacity
     ``num_players``: a packed layout's vector length, or a token layout's
@@ -83,6 +92,8 @@ def input_spec_for(
         assert game.input_size is not None, f"game {game.name!r} packs layout {layout_version} without input_size"
         input_size = int(game.input_size(num_players, layout_version=layout_version))
     packed = input_size > 0
+    if track_offers and not packed:
+        raise ValueError(f"track_offers needs a packed layout, not layout {layout_version} of game {game.name!r}")
     return ModelInputSpec(
         model_type=model_type,
         num_players=num_players,
@@ -93,6 +104,7 @@ def input_spec_for(
         layout_version=layout_version,
         game=game.name,
         input_size=input_size,
+        track_offers=track_offers,
     )
 
 

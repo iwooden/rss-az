@@ -50,8 +50,8 @@ def test_the_shapes_table_is_the_parts():
                 assert int(values.replace(',', '')) == math.prod(part.shape), part.name
         total = rows[-1]
         assert total[0] == 'Total' and _count(total[2], capacity) == get_input_size(capacity, layout_version=LAYOUT)
-    assert int(rows[-1][4].replace(',', '')) == get_input_size(5, layout_version=LAYOUT) == 5132
-    assert '5,018, 5,075, and 5,132 values' in DOC
+    assert int(rows[-1][4].replace(',', '')) == get_input_size(5, layout_version=LAYOUT) == 5574
+    assert '5,460, 5,517, and 5,574 values' in DOC
 
 
 def test_the_rows_table_is_the_trunk():
@@ -88,11 +88,11 @@ def test_the_pair_blocks_table_has_each_blocks_channels():
 
 def test_the_choice_tables_columns_and_phase_blocks():
     columns = {cell: content for cell, content in _table('#### Columns')}
-    assert list(columns) == ['0', '1, 2', '3-9', '10-46']
+    assert list(columns) == ['0', '1, 2', '3-9', '10-55']
     assert _slots('0') == [ChoiceTable3.CHOICE3_HEX]
     assert _slots('1, 2') == [ChoiceTable3.CHOICE3_TILE, ChoiceTable3.CHOICE3_ROTATION]
     assert _slots('3-9') == list(range(ChoiceTable3.CHOICE3_SHARED, ChoiceTable3.CHOICE3_PHASE))
-    assert _slots('10-46') == list(range(ChoiceTable3.CHOICE3_PHASE, ChoiceTable3.CHOICE3_WIDTH))
+    assert _slots('10-55') == list(range(ChoiceTable3.CHOICE3_PHASE, ChoiceTable3.CHOICE3_WIDTH))
     shared = _table('#### The shared block')
     assert [(int(column), slot) for column, slot, *_ in shared] == [(3 + i, f'S{i}') for i in range(7)]
     widths = {}
@@ -101,7 +101,7 @@ def test_the_choice_tables_columns_and_phase_blocks():
         if int(width):
             slots = [s for cell, *_ in _table(f'#### {heading} ({width})') for s in _slots(cell)]
             assert sorted(slots) == list(range(int(width))), heading
-    assert max(widths.values()) == ChoiceTable3.CHOICE3_PHASE_WIDTH == widths['TILE and ER_BONUS'] == 37
+    assert max(widths.values()) == ChoiceTable3.CHOICE3_PHASE_WIDTH == widths['TRACK'] == 46
     assert len(widths) == 11 and widths['DISCARD and PORT'] == 0
     assert int(InputOffset3.IN3_CHOICES) + ChoiceTable3.CHOICE3_ROWS * ChoiceTable3.CHOICE3_WIDTH \
         == int(InputOffset3.IN3_PLAYERS)

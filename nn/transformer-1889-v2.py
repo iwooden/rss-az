@@ -35,6 +35,8 @@ follow the contract's tables, as v1's raw slots follow layout 2's.
   ``dividend_record``: without it the row projections have no columns for the
   record. A run with it can start from a network without it
   (``add_dividend_record``, ``python -m train.ppo --init``).
+- **The lays on offer** (CORP 78-81, and the track phases' slots 37-45) are
+  read only with ``track_offers``, in the same way (``add_track_offers``).
 
 The trunk's block, the value head, zero-sum values, initialization, and the
 optimizer routing are v1's. The file stands alone, as v1's does beside v0's.
@@ -98,6 +100,9 @@ _BUILD_DISTANCE_PHASE_SLOTS = {
 }
 # The dividend record's slots: dividends withheld and paid, by the corp and as president.
 _DIVIDEND_RECORD = {"CORP": range(76, 78), "PLAYER": range(20, 22)}
+# The slots of the lays on offer: each corp's, and the track phases' last ones.
+_TRACK_OFFERS = {"CORP": range(78, 82)}
+_TRACK_OFFER_PHASE_SLOTS = range(37, 46)
 _CLOSENESS_LAYS = 6  # closeness is (6 - d)/6 for a distance of d <= 5 lays
 _DISTANCE_BUCKETS = ((0, 0), (1, 1), (2, 2), (3, 3), (4, 5))  # (nearest, farthest) lays
 
@@ -145,6 +150,9 @@ class TransformerConfig:
     # Read the dividend record. Off by default so existing checkpoints load
     # with strict=True.
     dividend_record: bool = False
+    # Read the lays on offer, which the inputs hold only if asked for
+    # (ModelInputSpec.track_offers).
+    track_offers: bool = False
     # Training-only auxiliary head predicting normalized zero-sum net-worth
     # margins from player tokens. Off by default so existing checkpoints load
     # with strict=True.
@@ -160,6 +168,9 @@ class TransformerConfig:
         )
         assert isinstance(self.dividend_record, bool), (
             f"dividend_record must be bool, got {self.dividend_record!r}"
+        )
+        assert isinstance(self.track_offers, bool), (
+            f"track_offers must be bool, got {self.track_offers!r}"
         )
         assert isinstance(self.aux_nw_head, bool), (
             f"aux_nw_head must be bool, got {self.aux_nw_head!r}"
@@ -275,7 +286,9 @@ def _layout(max_players: int) -> _Layout:
     for row_type, slots in _BUILD_DISTANCE_SLOTS.items():
         assert slots.stop == _DIVIDEND_RECORD[row_type].start, f"build distance's slots end {row_type}'s older ones"
     for row_type, slots in _DIVIDEND_RECORD.items():
-        assert slots.stop == parts[row_type].shape[-1], f"the dividend record's slots end {row_type}'s row"
+        end = slots.stop + len(_TRACK_OFFERS.get(row_type, ()))
+        assert end == parts[row_type].shape[-1], f"the optional slots end {row_type}'s row"
+    assert _TRACK_OFFER_PHASE_SLOTS.stop == int(ChoiceTable3.CHOICE3_PHASE_WIDTH), "the lays on offer end the phase block"
     assert rows[_PLAYER][0] + rows[_PLAYER][1] == num_trunk_rows, "players come last"
     assert _PLAYER_SEATS.stop - _PLAYER_SEATS.start >= 5, "a seat slot for every player at capacity 5"
     return _Layout(parts, row_types, rows, pairs, num_trunk_rows)
@@ -351,11 +364,13 @@ class G1889TransformerNet(nn.Module):
 
         # --- Each row type's features: its own slots, then its pair slices ---
         # Slot 0 is the key mask; CENTER's tile slots are looked up instead, and
-        # the dividend record is optional.
+        # the dividend record and the lays on offer are optional.
+        unread = [slots for slots, read in ((_DIVIDEND_RECORD, cfg.dividend_record), (_TRACK_OFFERS, cfg.track_offers))
+                  if not read]
         self._own_slots = {
             name: [s for s in range(1, parts[name].shape[1])
                    if not (name == "CENTER" and s in (_CENTER_TILE, _CENTER_ROTATION))
-                   and (cfg.dividend_record or s not in _DIVIDEND_RECORD.get(name, ()))]
+                   and not any(s in slots.get(name, ()) for slots in unread)]
             for name in layout.row_types
         }
         # Contiguous slice views matching _own_slots without fancy-indexing copies.
@@ -446,7 +461,11 @@ class G1889TransformerNet(nn.Module):
         choice_slots = torch.from_numpy(get_choice_slots()).long()  # (phases, rows)
         named_rows = torch.from_numpy(get_named_rows()).long()  # (unified slots,)
         self._num_phases, num_rows = choice_slots.shape
-        self._num_features = int(ChoiceTable3.CHOICE3_WIDTH) - int(ChoiceTable3.CHOICE3_SHARED)
+        self._features = slice(
+            int(ChoiceTable3.CHOICE3_SHARED),
+            int(ChoiceTable3.CHOICE3_WIDTH) - (0 if cfg.track_offers else len(_TRACK_OFFER_PHASE_SLOTS)),
+        )
+        self._num_features = self._features.stop - self._features.start
         self._validate_policy_layout(choice_slots, named_rows, num_rows)
         valid = choice_slots >= 0
         self.register_buffer("_choice_slot_index", choice_slots.clamp_min(0), persistent=False)
@@ -747,7 +766,7 @@ class G1889TransformerNet(nn.Module):
         weight = F.embedding(
             phase_idx, _match(self.choice_phase_weight.flatten(1), tokens),
         ).unflatten(1, (self._num_features, -1))
-        feat_term = torch.bmm(_match(choices[..., int(ChoiceTable3.CHOICE3_SHARED):], tokens), weight)
+        feat_term = torch.bmm(_match(choices[..., self._features], tokens), weight)
 
         named_tokens = self.named_proj(tokens)
         named_idx = self._named_static_index[phase_idx]  # (B, rows)
@@ -964,10 +983,23 @@ class G1889TransformerNet(nn.Module):
         has it: zero columns for the record, after its row's other slots and
         before its pair slices, so that it plays the same until it trains."""
         assert self.cfg.dividend_record, "this network does not read the dividend record"
+        return self._add_slots(weights, _DIVIDEND_RECORD)
+
+    def add_track_offers(self, weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        """The same for a network without ``track_offers``, after
+        ``add_dividend_record`` if it lacks that too."""
+        assert self.cfg.track_offers, "this network does not read the lays on offer"
+        weights = self._add_slots(weights, _TRACK_OFFERS)
+        old = weights["choice_phase_weight"]
+        new = old.new_zeros(len(old), len(_TRACK_OFFER_PHASE_SLOTS), old.shape[2])
+        weights["choice_phase_weight"] = torch.cat([old, new], 1)
+        return weights
+
+    def _add_slots(self, weights: dict[str, torch.Tensor], added: dict[str, range]) -> dict[str, torch.Tensor]:
         weights = dict(weights)
-        for name, slots in _DIVIDEND_RECORD.items():
-            own, pairs = weights[f"row_proj.{name}.weight"].tensor_split([self._own_slots[name].index(slots.start)], 1)
-            weights[f"row_proj.{name}.weight"] = torch.cat([own, own.new_zeros(len(own), len(slots)), pairs], 1)
+        for name, slots in added.items():
+            own, rest = weights[f"row_proj.{name}.weight"].tensor_split([self._own_slots[name].index(slots.start)], 1)
+            weights[f"row_proj.{name}.weight"] = torch.cat([own, own.new_zeros(len(own), len(slots)), rest], 1)
         return weights
 
 
@@ -991,5 +1023,6 @@ def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889Transforme
         ff_mult=config.ff_mult,
         zero_sum_values=config.zero_sum_values,
         dividend_record=config.dividend_record,
+        track_offers=config.track_offers,
         aux_nw_head=bool(getattr(config, "aux_nw_loss_weight", 0.0) > 0.0),
     ))

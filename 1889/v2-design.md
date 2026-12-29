@@ -512,11 +512,12 @@ own learned weight per layer and head, as `relation_bias_mult` does today.
 
 ### 5.1 Shape
 
-`choices`: `(46, 47)` per state. Row k is the current decision's phase-local
+`choices`: `(46, 56)` per state. Row k is the current decision's phase-local
 action k; 46 is TRACK's size, the largest. A row whose action is illegal is
-zero, and the legal mask excludes it as now. The 47 columns are three
+zero, and the legal mask excludes it as now. The 56 columns are three
 integers (a hex code, a tile code, a rotation), the shared block's 7, and
-the widest phase block, TILE's 37; narrower phase blocks are zero-padded.
+the widest phase block, TRACK's 46 (37, TILE's, before v3 added the lays on
+offer); narrower phase blocks are zero-padded.
 
 **Not compacted to the legal actions.** A table of 32 rows would hold every
 decision seen (2.6), but TRACK's bound is its 46 slots, so a smaller table
@@ -696,10 +697,10 @@ entity facts on fixture states.
 
 | Part | Values at capacity 5 |
 |---|---|
-| Rows (GLOBAL 135, 7 CORP × 78, 7 PRIVATE × 15, 25 CENTER × 21, 5 PLAYER × 22) | 1,421 |
+| Rows (GLOBAL 135, 7 CORP × 82, 7 PRIVATE × 15, 25 CENTER × 21, 5 PLAYER × 22) | 1,449 |
 | Pair blocks (4.3) | 1,549 |
-| Choice table (46 × 47) | 2,162 |
-| Total | 5,132, or 10.3 KB as fp16 |
+| Choice table (46 × 56) | 2,576 |
+| Total | 5,574, or 11.1 KB as fp16 |
 
 Against about 37 KB today. The parts that grow with the player count come
 last, so every other offset is the same at every capacity. Types are packed at their own widths; nothing is

@@ -170,7 +170,7 @@ class Trainer:
         self._policy = game.policy
 
         spec = get_model_input_spec(config)
-        self._layout_version = spec.layout_version
+        self._fill_options = spec.fill_options
         self._input_shape = spec.input_shape  # tokens, or a packed layout's vector
         self._num_players = config.effective_max_players
         self._num_tokens = game.num_tokens(self._num_players)
@@ -386,7 +386,7 @@ class Trainer:
             [self._states_np[i] for i in range(n)],
             self._tok_h_np[:n],
             max_players=self._num_players,
-            layout_version=self._layout_version,
+            **self._fill_options,
         )
 
     def _ship_inputs(self, n: int) -> int:

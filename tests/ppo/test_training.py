@@ -201,19 +201,23 @@ def test_init_takes_only_the_weights(tmp_path):
         torch.testing.assert_close(a, b, atol=1e-6, rtol=0)
 
 
-def test_init_can_add_the_dividend_record_but_not_drop_it(tmp_path):
+@pytest.mark.parametrize("option, name, first, count, refusal", [  # its slots' columns
+    ("dividend_record", "PLAYER", 19, 2, "read the dividend record"), ("track_offers", "CORP", 75, 4, "read the lays on offer"),
+])
+def test_init_can_add_optional_inputs_but_not_drop_them(tmp_path, option, name, first, count, refusal):
     configs = [tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1, learning_rate=1e-12, weight_decay=0.0,
-                           dividend_record=record, checkpoint_dir=str(tmp_path / str(record)),
-                           tensorboard_dir=str(tmp_path / "runs")) for record in (False, True)]
+                           checkpoint_dir=str(tmp_path / str(read)), tensorboard_dir=str(tmp_path / "runs"),
+                           **{option: read}) for read in (False, True)]
     ppo = tiny_ppo(iterations_per_epoch=1)
     before = train(configs[0], ppo, CPU).average
     after = train(configs[1], ppo, CPU, init=str(tmp_path / "False" / "checkpoint_epoch_0000.pt")).average
-    weights = [model.get_parameter("row_proj.PLAYER.weight") for model in (before, after)]
-    # PLAYER's own slots are 1-19, then 20-21, the record.
-    assert weights[1].shape[1] == weights[0].shape[1] + 2 and weights[1][:, 19:21].abs().max() < 1e-6
-    torch.testing.assert_close(torch.cat([weights[1][:, :19], weights[1][:, 21:]], 1), weights[0], atol=1e-6, rtol=0)
+    weights = [model.get_parameter(f"row_proj.{name}.weight") for model in (before, after)]
+    assert weights[1].shape[1] == weights[0].shape[1] + count
+    assert weights[1][:, first:first + count].abs().max() < 1e-6
+    kept = torch.cat([weights[1][:, :first], weights[1][:, first + count:]], 1)
+    torch.testing.assert_close(kept, weights[0], atol=1e-6, rtol=0)
     refused = dataclasses.replace(configs[0], checkpoint_dir=str(tmp_path / "other"))
-    with pytest.raises(ValueError, match="read the dividend record"):
+    with pytest.raises(ValueError, match=refusal):
         train(refused, ppo, CPU, init=str(tmp_path / "True" / "checkpoint_epoch_0000.pt"))
 
 
@@ -287,17 +291,24 @@ def test_a_match_cancels_the_lead_its_positions_give(config, players, a_seats):
     assert result.value == pytest.approx(0, abs=1e-6) and result.standard_error == pytest.approx(0, abs=1e-6)
 
 
-def test_networks_with_and_without_the_dividend_record_play_a_match(config):
-    """Each reads the same vectors, and takes from them what its config says."""
-    seen = []
+@pytest.mark.parametrize("option, count", [("dividend_record", 2), ("track_offers", 4)])
+def test_networks_with_and_without_optional_inputs_play_a_match(config, option, count):
+    """Each reads the same vectors, which hold what either needs, and takes from them what its config says."""
+    seen: dict[int, bool] = {}
     players = []
-    for record in (False, True):
-        own = dataclasses.replace(config, dividend_record=record)
+
+    def look(_: torch.nn.Module, inputs: tuple[torch.Tensor]) -> None:
+        width = inputs[0].shape[2]  # of a CORP row, whose own slots end with the optional ones, from 76
+        seen[width] = seen.get(width, False) or bool(inputs[0][..., 75:75 + count].any())
+
+    for read in (False, True):
+        own = dataclasses.replace(config, **{option: read})
         model = create_model(own).eval()
-        model.get_submodule("row_proj.CORP").register_forward_pre_hook(lambda _, inputs: seen.append(inputs[0].shape[2]))
-        players.append(Player(str(record), model, own))
+        model.get_submodule("row_proj.CORP").register_forward_pre_hook(look)
+        players.append(Player(str(read), model, own))
     result = play_match(players[0], players[1], games=6, positions=("q4",), num_workers=2)["q4"]
-    assert result.games == 6 and np.isfinite(result.value) and set(seen) == {197, 199}
+    assert result.games == 6 and np.isfinite(result.value) and set(seen) == {197, 197 + count}
+    assert seen[197 + count]
 
 
 def test_a_match_counts_every_game_and_seats_both_models(config):

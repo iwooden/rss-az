@@ -180,7 +180,7 @@ def main() -> None:
     parser.add_argument("--config", required=True, help='a JSON config with a "ppo" section')
     parser.add_argument("--resume", default="", help='a checkpoint of this run, or "latest"')
     parser.add_argument("--init", default="", help="a checkpoint of the same architecture to take starting weights from; "
-                        "it may lack dividend_record")
+                        "it may lack dividend_record and track_offers")
     parser.add_argument("--num-epochs", type=int)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()

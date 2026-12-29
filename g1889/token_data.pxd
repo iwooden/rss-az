@@ -79,7 +79,7 @@ cpdef enum TileBlock:
 # its parts at the offsets below. Each row type's width:
 cpdef enum TokenWidth3:
     TW3_GLOBAL = 135
-    TW3_CORP = 78
+    TW3_CORP = 82
     TW3_PRIVATE = 15
     TW3_CENTER = 21
     TW3_PLAYER = 22
@@ -104,13 +104,13 @@ cpdef enum PairChannels3:
 # the shared block, then the decision's phase block.
 cpdef enum ChoiceTable3:
     CHOICE3_ROWS = 46               # MAX_ACTION_SIZE
-    CHOICE3_WIDTH = 47
+    CHOICE3_WIDTH = 56
     CHOICE3_HEX = 0                 # hex code
     CHOICE3_TILE = 1                # tile code
     CHOICE3_ROTATION = 2
     CHOICE3_SHARED = 3              # S0-S6
     CHOICE3_PHASE = 10              # the phase block's slot 0
-    CHOICE3_PHASE_WIDTH = 37        # the widest phase block, TILE's
+    CHOICE3_PHASE_WIDTH = 46        # the widest phase block, TRACK's
 
 # The parts' offsets. The players' three parts come last, each max_players
 # long: PLAYER rows at IN3_PLAYERS, PLAYER x CORP after them, then PLAYER x
@@ -118,13 +118,13 @@ cpdef enum ChoiceTable3:
 cpdef enum InputOffset3:
     IN3_GLOBAL = 0
     IN3_CORP = 135
-    IN3_PRIVATE = 681
-    IN3_CENTER = 786
-    IN3_CORP_PRIVATE = 1311
-    IN3_CORP_CENTER = 1360
-    IN3_CENTER_CENTER = 2060
-    IN3_CHOICES = 2685
-    IN3_PLAYERS = 4847
+    IN3_PRIVATE = 709
+    IN3_CENTER = 814
+    IN3_CORP_PRIVATE = 1339
+    IN3_CORP_CENTER = 1388
+    IN3_CENTER_CENTER = 2088
+    IN3_CHOICES = 2713
+    IN3_PLAYERS = 5289
     IN3_PER_PLAYER = 57             # TW3_PLAYER + NUM_CORPS * 3 + NUM_PRIVATES * 2
 
 # ``get_named_rows``' entries besides a trunk row.

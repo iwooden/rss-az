@@ -34,9 +34,11 @@ def _unwrap_compiled_model(model: torch.nn.Module) -> torch.nn.Module:
 
 
 def _transformer_input_spec(
-    game: Game, num_players: int, layout_version: int,
+    game: Game, num_players: int, layout_version: int, track_offers: bool = False,
 ) -> ModelInputSpec:
-    return input_spec_for(game, num_players, layout_version, ModelKind.TRANSFORMER.value)
+    return input_spec_for(
+        game, num_players, layout_version, ModelKind.TRANSFORMER.value, track_offers=track_offers,
+    )
 
 
 def _infer_model_input_spec(
@@ -62,7 +64,7 @@ def _infer_model_input_spec(
             f"evaluator num_players ({num_players})"
         )
 
-    return _transformer_input_spec(game, num_players, int(layout_version))
+    return _transformer_input_spec(game, num_players, int(layout_version), getattr(cfg, "track_offers", False))
 
 
 def _validate_model_input_spec(
@@ -419,7 +421,7 @@ class NNEvaluator(BaseEvaluator):
             game.fill_inputs_batch(
                 state_arrays, self._tok_h_np[:n],
                 max_players=self.num_players,
-                layout_version=self.layout_version,
+                **self.input_spec.fill_options,
             )
             return
         game.fill_tokens_batch(
@@ -503,7 +505,7 @@ class NNEvaluator(BaseEvaluator):
             assert game.fill_inputs is not None
             game.fill_inputs(
                 state, self._tok_h_np[0], max_players=self.num_players,
-                layout_version=self.layout_version,
+                **self.input_spec.fill_options,
             )
         else:
             game.fill_tokens(

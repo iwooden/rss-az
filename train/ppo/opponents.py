@@ -8,6 +8,7 @@ other seat, where it plays its own move probabilities.
 from __future__ import annotations
 
 import random
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -42,6 +43,7 @@ class Opponents:
     def __init__(self, config: TrainingConfig, ppo: PPOConfig, device: torch.device, seed: int | str) -> None:
         self.models = [load_opponent(path, config, device) for path, _ in ppo.opponents]
         self.weights = [weight for _, weight in ppo.opponents]
+        self.track_offers = any(cast(Any, model).cfg.track_offers for model in self.models)
         self.rng = random.Random(f"{seed}/opponents")
         group = ppo.num_envs // 2
         # Which environments are such tables: as many of each half, which play in turn.

@@ -8,6 +8,7 @@ make ``rollout_steps`` decisions, then trains on them once and throws them away.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 import time
 from typing import Any, cast
@@ -93,6 +94,8 @@ class Rollout:
         if ppo.opponents:
             from train.ppo.opponents import Opponents
             self.opponents = Opponents(config, ppo, device, seed)
+            if self.opponents.track_offers:  # the games' inputs serve every network
+                config = dataclasses.replace(config, track_offers=True)
         counts = list(config.iter_player_counts())
         starts = []
         for path, weight in ppo.starts:
@@ -426,6 +429,10 @@ class Learner:
             raise ValueError("the starting weights read the dividend record: this run needs dividend_record too")
         if self.config.dividend_record and not config.dividend_record:
             weights = cast(Any, self.model).add_dividend_record(weights)
+        if config.track_offers and not self.config.track_offers:
+            raise ValueError("the starting weights read the lays on offer: this run needs track_offers too")
+        if self.config.track_offers and not config.track_offers:
+            weights = cast(Any, self.model).add_track_offers(weights)
         self.model.load_state_dict(weights)
         self.average.load_state_dict(weights)
 
