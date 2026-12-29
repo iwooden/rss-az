@@ -503,7 +503,10 @@ main policy prefers.
   | `so_dayL33`, as `so_dayS33` but the larger network | +0.446 | +0.443 | +0.412 |
 
   Under the rule the change is no worse than without it: +0.004 ± 0.021 and -0.019 ± 0.046 among overbidders, +0.035 ± 0.026 and +0.014 ± 0.014 among contesters. The lowest of the 48 scores among changed bidders is +0.23. Only `payc` gains by overbidding, about 0.13 on average against all six networks, with the rule or without; it still loses to each by a wide margin.
+  Nor does size matter for it: the matched pair `so_gqL36` and `so_gqC36` (10,800 iterations each) change by +0.083 and -0.002 among overbidders, -0.017 and -0.034 among contesters, the larger one's gain ahead by +0.085 ± 0.034 and +0.017 ± 0.028.
   So no big bidder joins the training opponents. Not tested: one that picks its private with a purpose, or a single one among ordinary bidders.
+- **The larger network does not play another style (December 29).** At the same decisions of 128 games among `hum` or `payc`, `so_gqL36` and `so_gqC36` differ on 12.1% of the probability at temperature 0.5 and in 12.8% of their first choices. Two small networks trained apart (`so_Ca`, `so_nCa`, 4,320 iterations) differ on 10.8% and in 11.4%,
+  and most in the same phases: track 28% and 26% of first choices, shares 12% and 10%, trains 7% and 8%, dividends 3% each. In half of these differences both give their own move at least 80%.
 
 - **The auction habit wanders during a run** (found by the December 28 review, extended since). Players who can float a company alone, in 48 to 64 auctions among copies:
 
