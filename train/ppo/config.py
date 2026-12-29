@@ -62,8 +62,8 @@ class PPOConfig:
     lr_scale_range: tuple[float, float] = (0.1, 3.0)
     warmup_iterations: int = 5
     # Train on this share of the decisions, drawn by the size of their policy
-    # gradient, each with at least keep_floor's chance, and reweighted so the
-    # expected gradient is unchanged (1889/v3-design.md §2.11). 1 = all.
+    # gradient, each with at least keep_floor's chance (0 if it can train nothing),
+    # and reweighted so the expected gradient is unchanged (1889/v3-design.md §2.11). 1 = all.
     keep_fraction: float = 0.33
     keep_floor: float = 0.2
     # Evaluation, checkpoints, and play use an average of the weights over about

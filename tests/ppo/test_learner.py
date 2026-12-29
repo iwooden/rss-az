@@ -74,7 +74,8 @@ def test_decisions_wait_for_their_own_game_s_result():
 
 def test_keep_chances_follow_the_sizes_and_average_the_fraction():
     sizes = torch.from_numpy(np.random.default_rng(1).lognormal(-4, 3, 20000)).float()
-    chances = keep_chances(sizes, 0.33, 0.2)
+    useful = torch.ones(len(sizes), dtype=torch.bool)
+    chances = keep_chances(sizes, useful, 0.33, 0.2)
     assert float(chances.mean()) == pytest.approx(0.33, abs=1e-3)
     assert float(chances.min()) == pytest.approx(0.2) and float(chances.max()) == 1
     order = sizes.argsort()
@@ -82,9 +83,16 @@ def test_keep_chances_follow_the_sizes_and_average_the_fraction():
     between = (chances > 0.21) & (chances < 0.99)
     ratio = chances[between] / sizes[between]
     assert float(ratio.max() / ratio.min()) == pytest.approx(1, abs=1e-4)
-    assert (keep_chances(sizes, 1.0, 0.2) == 1).all()
+    assert (keep_chances(sizes, useful, 1.0, 0.2) == 1).all()
     # Nothing to tell the rows apart: the floor.
-    assert keep_chances(torch.zeros(10), 0.33, 0.2).tolist() == pytest.approx([0.2] * 10)
+    assert keep_chances(torch.zeros(10), useful[:10], 0.33, 0.2).tolist() == pytest.approx([0.2] * 10)
+    # Rows of no use make room for the others, up to all of those.
+    for share, mean in ((0.5, 0.33), (0.25, 0.25)):
+        useful = torch.arange(len(sizes)) % 4 < 4 * share
+        chances = keep_chances(sizes, useful, 0.33, 0.2)
+        assert (chances[~useful] == 0).all() and float(chances[useful].min()) >= 0.2
+        assert float(chances.mean()) == pytest.approx(mean, abs=1e-3)
+        assert torch.equal(keep_chances(sizes, useful, 1.0, 0.2), useful.float())
 
 
 def test_a_rollout_records_what_the_policy_saw_and_did(config):

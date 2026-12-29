@@ -61,9 +61,10 @@ def advantages(
     return out
 
 
-def keep_chances(sizes: torch.Tensor, fraction: float, floor: float) -> torch.Tensor:
+def keep_chances(sizes: torch.Tensor, useful: torch.Tensor, fraction: float, floor: float) -> torch.Tensor:
     """The chance to train on each row: ``clip(c * size, floor, 1)``, with ``c``
-    set so that they average ``fraction``.
+    set so that they average ``fraction``; 0 for rows that are not ``useful``.
+    Where those leave too few, the useful ones that have a size are all kept.
 
     With each kept row weighted by 1 / chance, the expected gradient is that of
     all rows, and chances in proportion to a row's gradient make its noise the
@@ -71,15 +72,15 @@ def keep_chances(sizes: torch.Tensor, fraction: float, floor: float) -> torch.Te
     matter only to the critic.
     """
     if fraction >= 1:
-        return torch.ones_like(sizes)
+        return useful.to(sizes.dtype)
     low, high = -30.0, 30.0  # log c
     for _ in range(50):
         middle = (low + high) / 2
-        if (sizes * np.exp(middle)).clamp(floor, 1.0).mean() < fraction:
+        if ((sizes * np.exp(middle)).clamp(floor, 1.0) * useful).mean() < fraction:
             low = middle
         else:
             high = middle
-    return (sizes * np.exp(high)).clamp(floor, 1.0)
+    return (sizes * np.exp(high)).clamp(floor, 1.0) * useful
 
 
 class Rollout:
@@ -313,8 +314,12 @@ class Learner:
         errors = ((targets - old_values).square() * seated).sum()
         explained = 1 - errors / (targets.square() * seated).sum()
 
+        # On final results the critic has rows of its own. These then train only
+        # the policy, and one without a choice of its own, such as an opponent's, nothing.
+        on_results = ppo.value_targets == "final" and self.iteration >= ppo.final_from
         chances = keep_chances(
-            advantage.abs() * rollout.gradients.flatten() * choice, ppo.keep_fraction, ppo.keep_floor)
+            advantage.abs() * rollout.gradients.flatten() * choice, choice if on_results else torch.ones_like(choice),
+            ppo.keep_fraction, ppo.keep_floor)
         rows = torch.randperm(len(actions), device=device)
         rows = rows[torch.rand(len(rows), device=device) < chances[rows]]
         minibatches = rows[:len(rows) // size * size].view(-1, size)
@@ -324,9 +329,9 @@ class Learner:
         if ppo.value_targets == "final" and not self.final_results:
             # Before final_from too: a run short of memory for them fails at its start.
             self.final_results = FinalResults(ppo.final_share, rollout)
-        if self.final_results and self.iteration >= ppo.final_from:
-            # The critic has rows of its own: up to a quarter more than are held
-            # back an iteration, so that when many games end at once it catches up.
+        if self.final_results and on_results:
+            # Up to a quarter more than are held back an iteration, so that when
+            # many games end at once the critic catches up.
             final = self.final_results
             final.add(rollout)
             places, in_final = final.take(len(minibatches), round(1.25 * size * ppo.final_share / ppo.keep_fraction))
