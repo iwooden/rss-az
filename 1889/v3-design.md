@@ -502,7 +502,7 @@ main policy prefers.
   | `gqA`, minimum bids | 2.0 | 2.0 | 2.0 | 3.0 | 1.5 | 1.0 | 2.0 | two or more in 95 to 97% |
 
   Averaged weights play one of these, not always the last one's: `gp`'s checkpoint 20 alone has nobody able to float in 62% and 53% of its open bids on a private it had bid on, as the mean has. So the auction of `mix-1` was not made by the averaging, but averaging can settle on such a phase. No checkpoint of `gqA` left nobody able to float.
-  Being measured: the last checkpoints of `gp`, `gq`, `gq2` and `gqA` against their means from the opening.
+  **It costs nothing at tables of others.** From the opening, over the 29 tables, the mean minus the last checkpoint is +0.017 ± 0.010 (`gp`), -0.002 ± 0.015 (`gq`), +0.010 ± 0.012 (`gq2`) and -0.018 ± 0.012 (`gqA`): +0.002 together. So averaging neither helps nor hurts the auction; its gain comes after it.
 - **Errors over opening tables are 10 to 30% too small as printed:** the same opponent at 3, 4 and 5 players gives related differences (correlation +0.27, the same review). They also leave out the luck of the run.
 
 ### 2.11 Training on a third of the decisions
@@ -1250,6 +1250,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   | 5 players | +0.162 ± 0.044 | +0.042 ± 0.005 | +0.038 ± 0.005 |
 
   So at this length three times the size is worth about 0.045 at equal games, less among the human-leaning (+0.02), for about 1.9 times the time an iteration. Both gained +0.05 to +0.07 after the auction and about +0.1 from the opening over where they stood, but that is the mix and 2,160 more iterations together, and as many iterations of the old kind were worth +0.045 to +0.076. From the opening they gained +0.15 to +0.17 at tables of networks they practice with and +0.07 at the others.
+  **Larger steps in stage 4 are not what the older line had over the control.** `drH` is the control's stage 4 again at four times the learning rate (2e-4): over the same window -0.008 ± 0.017 from the opening (29 tables) and -0.013 / -0.006 on the nine from SR1 and quarter 1. It moved strength from payers (-0.049 / -0.020) to the human-leaning (+0.039 / +0.012), and lost 0.023 / 0.030 at 3 players. One pair. So there is no reason to redo the early training before a long run.
   **It is a lead over the control, not yet over the best small networks.** Against `so_q4` (small, the older line, 16,200 iterations to its 10,800) `so_gqL36` has -0.016 / -0.022 on the nine: -0.104 / -0.086 among withholders, +0.022 / +0.030 among the human-leaning. So the larger network has been shown to climb faster, not to end higher; the one-day run needs a small network beside it.
   **At 10,800 iterations the larger network matches a small one with 12,960.** `so_gqL36` is level with `so_gq36` after the auction (-0.006 / -0.012 on the nine) and ahead from the opening over all 29 tables at 3 to 5 players (+0.039 ± 0.017). `so_gqC36` is 0.055 behind `so_gq36` after the auction. `gq` comes from the older line (`rlc`, `sc1`, `go1mid`),
   which had 2,160 iterations more, 4,320 of its iterations at four times the learning rate, and other opponents. Which of these makes the difference is not known. It is as large as the gain from size, so it is worth knowing before a long run from random weights.
