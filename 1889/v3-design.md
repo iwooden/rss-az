@@ -518,6 +518,11 @@ main policy prefers.
   0.08 to 0.10 behind `so_gqA36` at SR1 and 0.04 at quarter 1, against 0.06 and 0.02 among `hum`. It trained without the minimum-bid rule, which could explain a gap at the opening but not one after the auction.
   Both copies still play like people: they pick the human move at 64.8% (`humS`) and 63.5% (`humX`) of the human games' decisions, against 66.8% for `hum` and 54 to 56% for our networks. One run each.
 
+- **Longer practice among opponents still gains** (December 28). `gp` went on from 36 to 63 epochs (3,840 iterations). The mean of its epochs 36 to 62 against that of 0 to 35, about 1,900 iterations earlier on average, opening / SR1 / quarter 1:
+  +0.04 / +0.030 / +0.020 at the nine tables, +0.04 / +0.030 / +0.008 at the human-leaning ones, +0.04 / +0.019 / +0.012 at 3 players and +0.05 / +0.025 / +0.019 at 5 (after the auction ± about 0.006). `so_gp63` is our best small network, 0.02 ahead of `so_gqA36` on the nine after the auction. One run.
+- **Knowing the table for certain is worth nothing after the auction against the human-leaning, and about 0.05 against payers.** `so_gqA36` trained 720 iterations more with nearly every game among three `hum`, or among three `payc`. At home, opening / SR1 / quarter 1: +0.08 / -0.02 / 0.00 and +0.11 / +0.06 / +0.04.
+  Everywhere but among relatives of its own table each loses, up to 0.29. So failing to recognize human-leaning opponents is not what limits our networks among them after the auction, as far as 720 iterations can show.
+
 ### 2.11 Training on a third of the decisions
 
 Most decisions teach the policy nothing. **Measured** on 48,000 self-play decisions of `g1`: 65% have an entropy below 0.01, and the 5% with the largest
@@ -1294,7 +1299,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   **So this test measures how fast a design climbs, not where it ends.** The averaged networks of all our lines lie close to one curve, about +0.12 / +0.11 for each doubling of the iterations (from 2,160 to 16,200, residuals up to 0.02), and the control is on it. The two halves of stage 4 are too
   close together to rank the designs by slope, so the best designs have to be carried on, with the control, before one is dropped or chosen.
   **A fresh payer does not break it.** `gr` is the second half with `pagc`, a payer made from the pilot's own middle, in `payc`'s place: +0.008 / +0.001 on the middle at the nine tables, and two against two level with `go1`'s end. `pagc` is no stronger than `payc` (-0.014 / +0.011).
-- In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
+- In the trainer: the whole schedule in the config, no option that exists only in scratch code, and milestones kept.
 
 **While it runs:** a day first, the week only if the day still gains. Measure every 2,000 iterations or so (4 hours): the run itself if it takes small steps throughout (2.14), else a branch of 240 small-step iterations.
 
@@ -1372,6 +1377,9 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   that says little about whether a trained network could use such a preview, since the rest of its play doesn't follow it up.
   Faults in what the inputs say: the TRACK row takes each number's best over different tiles (2 to 3% of the rows with a choice for the company's own numbers, 8 to 13% with the rivals' slots); "others helped" counts reach, not runs, and misses 50 to 67% of the lays that raise another company's run, and counts the president's own companies as others.
   The critic doesn't see what lays a company has on offer: the president's value rises by 0.021 ± 0.004 for each ¥100 on offer by its next track turn. It stays with controls for all the company's row shows (+0.023 ± 0.005), but it is 0.2% of the variance of those changes, so mending it can gain little by itself.
+- **The lays on offer as inputs: the critic reads them, and its error hardly changes.** `track_offers` (branch `v3-track-inputs`) gives each company's best lay (its gain now and with the next train, its cost), each hex's best single lay beside the old mixed row, and what a lay does to the runs of rivals and of the president's other companies.
+  The critic of `so_gqA36` refitted with and without them on the same self-play, on 4,000 held-out games: the slope above falls from 0.0122 to 0.0086 per ¥100, a free lay earns 0.0057 ± 0.0010 for each ¥100 it adds to the next offer instead of 0.0004, and the squared error to the results goes from 0.15319 to 0.15315.
+  Training with them costs no time, since the environments wait for the GPU. Whether they make play stronger is being measured (`gqT` against `gqA`).
   **Inferred:** the network needs to see what a city will be worth once upgraded, and what a token takes from rivals (D6 has the rivals' route gains).
   **Placing more tokens is not the cure:** one seat of `go1` or `so_all` made to place a token whenever it could scored 0.03 lower on average over three tables and three stages (± about 0.01),
   though `so_all`, with every seat made to, leaves as few as humans (0.41);
