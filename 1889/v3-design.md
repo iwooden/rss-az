@@ -505,6 +505,18 @@ main policy prefers.
   **It costs nothing at tables of others.** From the opening, over the 29 tables, the mean minus the last checkpoint is +0.017 ± 0.010 (`gp`), -0.002 ± 0.015 (`gq`), +0.010 ± 0.012 (`gq2`) and -0.018 ± 0.012 (`gqA`): +0.002 together. So averaging neither helps nor hurts the auction; its gain comes after it.
 - **Errors over opening tables are 10 to 30% too small as printed:** the same opponent at 3, 4 and 5 players gives related differences (correlation +0.27, the same review). They also leave out the luck of the run.
 
+- **Opponents that practiced against the bot are no harder than ones that practiced among themselves** (December 28, minimum bids on). `humX` is `hum` after 720 more iterations at tables of three learning seats and one frozen `so_gqA36`; `humS` had the same iterations in self-play; both kept the pull towards the clone of human play.
+  One of our networks alone among three of them, opening / SR1 / quarter 1 (± 0.015 after the auction):
+
+  | | `hum` | `humS` | `humX` |
+  |---|---|---|---|
+  | `so_gqA36` (the one `humX` met) | +0.20 / +0.28 / +0.27 | +0.12 / +0.14 / +0.14 | +0.17 / +0.16 / +0.15 |
+  | `so_gqL36` | +0.21 / +0.23 / +0.25 | +0.04 / +0.06 / +0.10 | -0.01 / +0.06 / +0.11 |
+  | `so_q4` | +0.12 / +0.21 / +0.21 | +0.12 / +0.11 / +0.17 | +0.23 / +0.19 / +0.18 |
+
+  So the bot has no weakness that `humX` found in 720 iterations, and half its lead over `hum` was `hum`'s lack of practice. Refreshing a human-leaning opponent takes only more self-play under the pull. The larger network leads the practiced ones by the least:
+  0.08 to 0.10 behind `so_gqA36` at SR1 and 0.04 at quarter 1, against 0.06 and 0.02 among `hum`. It trained without the minimum-bid rule, which could explain a gap at the opening but not one after the auction. One run each.
+
 ### 2.11 Training on a third of the decisions
 
 Most decisions teach the policy nothing. **Measured** on 48,000 self-play decisions of `g1`: 65% have an entropy below 0.01, and the 5% with the largest
