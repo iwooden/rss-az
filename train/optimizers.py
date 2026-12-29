@@ -2,20 +2,62 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import Any
 
 import torch
+from torch.optim._muon import _adjust_lr
 
 from train.config import TrainingConfig
 
 
+class BatchedMuon(torch.optim.Muon):
+    """``torch.optim.Muon``, orthogonalizing all matrices of one shape at once: the
+    same steps, up to the rounding of its bf16, in far fewer kernel launches."""
+
+    @torch.no_grad()
+    def step(self, closure: None = None) -> None:  # type: ignore[override]
+        for group in self.param_groups:
+            shapes: dict[torch.Size, list[torch.Tensor]] = defaultdict(list)
+            for param in group["params"]:
+                if param.grad is not None:
+                    shapes[param.shape].append(param)
+            for shape, params in shapes.items():
+                self._step_shape(group, shape, params)
+
+    def _step_shape(self, group: dict[str, Any], shape: torch.Size, params: list[torch.Tensor]) -> None:
+        grads: list[Any] = [param.grad for param in params]
+        for param in params:
+            if "momentum_buffer" not in self.state[param]:
+                self.state[param]["momentum_buffer"] = torch.zeros_like(param)
+        buffers = [self.state[param]["momentum_buffer"] for param in params]
+        lr, momentum = group["lr"], group["momentum"]
+        torch._foreach_lerp_(buffers, grads, 1 - momentum)
+        x = torch.stack(torch._foreach_lerp(grads, buffers, momentum) if group["nesterov"] else buffers).bfloat16()
+
+        # torch.optim._muon._zeropower_via_newtonschulz, over the stack.
+        a, b, c = group["ns_coefficients"]
+        tall = shape[0] > shape[1]
+        if tall:
+            x = x.mT
+        x = x / torch.linalg.vector_norm(x, dim=(1, 2), keepdim=True).clamp_min(group["eps"])
+        for _ in range(group["ns_steps"]):
+            gram = x @ x.mT
+            x = torch.baddbmm(x, torch.baddbmm(gram, gram, gram, beta=b, alpha=c), x, beta=a)
+        if tall:
+            x = x.mT
+
+        torch._foreach_mul_(params, 1 - lr * group["weight_decay"])
+        torch._foreach_add_(params, list(x.to(params[0].dtype).unbind()), alpha=-_adjust_lr(lr, group["adjust_lr_fn"], shape))
+
+
 def make_optimizers(
-    model: torch.nn.Module, config: TrainingConfig,
+    model: torch.nn.Module, config: TrainingConfig, muon: type[torch.optim.Muon] = torch.optim.Muon,
 ) -> tuple[torch.optim.Optimizer, torch.optim.Optimizer | None]:
-    """``config.optimizer`` over ``model``'s parameters: AdamW and None, or Muon
+    """``config.optimizer`` over ``model``'s parameters: AdamW and None, or ``muon``
     and the AdamW of what Muon does not take (None if it takes everything)."""
     if config.optimizer == "muon":
-        return _make_muon(model, config)
+        return _make_muon(model, config, muon)
     return _make_adamw(model, config), None
 
 
@@ -84,7 +126,7 @@ def _make_adamw(model: torch.nn.Module, config: TrainingConfig) -> torch.optim.O
 
 
 def _make_muon(
-    model: torch.nn.Module, config: TrainingConfig,
+    model: torch.nn.Module, config: TrainingConfig, muon: type[torch.optim.Muon],
 ) -> tuple[torch.optim.Optimizer, torch.optim.Optimizer | None]:
     """Muon for 2D hidden-layer weights, auxiliary AdamW for other params.
 
@@ -152,7 +194,7 @@ def _make_muon(
 
     value_lr = config.learning_rate * scale
     if not split_vh:
-        optimizer = torch.optim.Muon(
+        optimizer = muon(
             muon_params,
             lr=config.learning_rate,
             weight_decay=config.weight_decay,
@@ -172,7 +214,7 @@ def _make_muon(
                 "weight_decay": config.weight_decay,
                 "lr": value_lr,
             })
-        optimizer = torch.optim.Muon(
+        optimizer = muon(
             muon_groups,
             lr=config.learning_rate,
             weight_decay=config.weight_decay,

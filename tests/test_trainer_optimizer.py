@@ -14,12 +14,15 @@ Regressions this catches:
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 import torch
 import torch.nn as nn
 
 from nn import RSSTransformerNet, TransformerConfig, _load_model_module
 from train.config import TrainingConfig
+from train.optimizers import BatchedMuon
 from train.trainer import Trainer
 
 NUM_PLAYERS = 3
@@ -415,3 +418,26 @@ def test_value_head_lr_scale_splits_and_scales_across_scheduler_steps(
             assert group is not None
             expected = base_lr * scale if id(param) in vh_param_ids else base_lr
             assert group["lr"] == pytest.approx(expected), name
+
+
+def test_batched_muon_takes_muon_s_steps():
+    """Over tall, wide, and square matrices, several of a shape, one without a gradient."""
+    torch.manual_seed(0)
+    shapes = [(24, 8)] * 3 + [(8, 24)] * 2 + [(8, 8)]
+    start = [torch.randn(shape) for shape in shapes]
+    optimizers = []
+    for kind in (torch.optim.Muon, BatchedMuon):
+        params = [nn.Parameter(weights.clone()) for weights in start]
+        optimizers.append(kind(params, lr=1e-2, weight_decay=0.1, adjust_lr_fn="match_rms_adamw"))
+    one, batched = optimizers
+    pairs = list(zip(one.param_groups[0]["params"], batched.param_groups[0]["params"]))
+    for step in range(4):
+        for i, (a, b) in enumerate(pairs):
+            a.grad = None if step == i == 1 else torch.randn_like(a)
+            b.grad = None if a.grad is None else a.grad.clone()
+        one.step()
+        batched.step()
+        if step == 1:  # their states are interchangeable
+            batched.load_state_dict(copy.deepcopy(one.state_dict()))
+    for (a, b), weights in zip(pairs, start):
+        assert (a - b).norm() < 1e-3 * (a - weights).norm()
