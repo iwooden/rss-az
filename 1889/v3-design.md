@@ -558,9 +558,9 @@ time training on all of them alike.
   | v2@57 | +0.431 | +0.395 | +0.290 / +0.110 |
 
   Two seeds and two implementations end level. Over the four cells the gain on `g1` averages +0.045 for `s1` and +0.027 for `p75`, ± 0.008 each.
-- **Minibatches four times as large change nothing (December 29).** `gqB4` is `gqA` with minibatches of 4,096 at twice the learning rate, so 10 steps an iteration instead of 42, and without the decisions that train nothing.
+- **Minibatches four times as large, or half, are no better (December 29).** `gqB4` is `gqA` with minibatches of 4,096 at twice the learning rate, so 10 steps an iteration instead of 42, and without the decisions that train nothing.
   `so_gqB4` minus `so_gqA36`, opening / SR1 / quarter 1: -0.024 ± 0.017 / -0.012 / -0.004 at the nine tables, +0.044 ± 0.027 / -0.015 / -0.010 at 3 players and -0.014 ± 0.015 / -0.008 / -0.004 at 5. One pair, and all of it
-  within the luck of a run. Minibatches stay at 1,024.
+  within the luck of a run. `gqBs`, minibatches of 512 at 0.7 times the rate, 84 steps an iteration: -0.034 ± 0.020 / 0.000 / -0.006, +0.010 ± 0.039 / -0.015 / -0.009 and -0.051 ± 0.022 / -0.013 / -0.016. Minibatches stay at 1,024.
 
 ### 2.12 Starting from human play
 
