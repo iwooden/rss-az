@@ -10,8 +10,10 @@ import numpy as np
 import pytest
 import torch
 from torch.nn import functional as F
+from torch.nn.utils import parameters_to_vector
 
 from games import get_game
+from train.optimizers import BatchedMuon
 from train.ppo.config import PPOConfig
 from train.ppo.learner import FinalResults, Learner, Rollout, advantages, forward, keep_chances
 
@@ -276,3 +278,28 @@ def test_an_iteration_on_the_gpu(config, dtype):
         rollout.close()
     assert all(np.isfinite(v) for v in metrics.values())
     assert all(p.isfinite().all() for p in learner.model.parameters())
+
+
+@pytest.mark.gpu(compile=True)
+@pytest.mark.parametrize("value_targets", ["gae", "final"])
+def test_compiled_updates_are_the_plain_ones(config, value_targets):
+    """From one rollout, the same weights up to rounding, under the same names."""
+    device = torch.device("cuda")
+    ppo = tiny_ppo(num_envs=64, rollout_steps=16, minibatch_size=128, value_targets=value_targets)
+    torch.manual_seed(0)
+    learners = [Learner(config, dataclasses.replace(ppo, compile=compiled), device) for compiled in (False, True)]
+    plain, compiled = learners
+    compiled.start_from(plain.model.state_dict(), config)
+    start = parameters_to_vector(plain.model.parameters()).detach()
+    rollout = Rollout(config, ppo, device, seed=0)
+    try:
+        rollout.collect(plain.model)
+    finally:
+        rollout.close()
+    for learner in learners:
+        torch.manual_seed(1)
+        learner.update(rollout)
+    assert isinstance(compiled.optimizers[0], BatchedMuon) and not isinstance(plain.optimizers[0], BatchedMuon)
+    assert compiled.state_dict()["model"].keys() == plain.state_dict()["model"].keys()
+    a, b = (parameters_to_vector(learner.model.parameters()).detach() for learner in learners)
+    assert (a - start).norm() > 0 and (b - a).norm() < 0.05 * (a - start).norm()

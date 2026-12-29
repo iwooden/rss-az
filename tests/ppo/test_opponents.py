@@ -41,7 +41,7 @@ def _checkpoint(directory: Path, config: TrainingConfig, seed: int = 0) -> str:
 def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
     """Each table's finished games, by the rollout's record of them: one seat is the
     learner's, and every other one's moves are one opponent's favorites. One
-    opponent reads the dividend record and the lays on offer, which the run
+    opponent plays batches of a fixed size, one reads the dividend record and the lays on offer, which the run
     does not but its inputs hold for it, and one has no weight."""
     configs = [dataclasses.replace(config, dividend_record=read, track_offers=read) for read in (False, True, False)]
     ppo = tiny_ppo(
@@ -50,11 +50,12 @@ def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
         opponent_share=0.5)
     torch.manual_seed(0)
     learner, rollout = Learner(config, ppo, CPU), Rollout(config, ppo, CPU, seed=0)
+    assert rollout.opponents is not None and rollout.opponents.batch == [0, 0, 0]
+    rollout.opponents.batch[0] = 3  # as if compiled: filled up, or played in parts
     try:
         finished, metrics = rollout.collect(learner.model)
     finally:
         rollout.close()
-    assert rollout.opponents is not None
     corps = rollout.inputs[..., IN3_CORP:IN3_PRIVATE].unflatten(-1, (D.NUM_CORPS, TW3_CORP))
     assert (corps[..., 78:82] > 0).any((0, 1, 2)).all()
     tables = torch.from_numpy(rollout.opponents.tables)

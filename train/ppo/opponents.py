@@ -7,15 +7,17 @@ other seat, where it plays its own move probabilities.
 
 from __future__ import annotations
 
+import math
 import random
 from typing import Any, cast
 
 import numpy as np
 import torch
+from torch.nn import functional as F
 
 from train.config import TrainingConfig
 from train.ppo.config import PPOConfig
-from train.ppo.learner import forward
+from train.ppo.learner import compiles, make_forward
 from train.ppo.match import load_player
 from train.ppo.vec_env import VecEnv, packed_layout
 
@@ -45,9 +47,15 @@ class Opponents:
         self.weights = [weight for _, weight in ppo.opponents]
         self.track_offers = any(cast(Any, model).cfg.track_offers for model in self.models)
         self.rng = random.Random(f"{seed}/opponents")
+        self.device = device
+        self.forward = make_forward(ppo, device)
         group = ppo.num_envs // 2
         # Which environments are such tables: as many of each half, which play in turn.
         self.tables = np.arange(ppo.num_envs) % group < round(ppo.opponent_share * group)
+        # A compiled network plays batches of one size, about a fifth above what it
+        # usually has to play, and the rows beyond that in another. 0 = any size.
+        rows = round(ppo.opponent_share * group) * 0.75 * np.array(self.weights) / sum(self.weights)
+        self.batch = [32 * math.ceil(1.2 * n / 32) if compiles(ppo, device) else 0 for n in rows]
         self.starting = self.tables.copy()  # whose game is not seated yet
         self.seat = np.zeros(ppo.num_envs, int)  # the learning one
         self.model = np.zeros(ppo.num_envs, int)
@@ -58,19 +66,24 @@ class Opponents:
         self.starting[over] = True
         return env.terminal_values[over, self.seat[over]]
 
-    def play(
-        self, env: VecEnv, s: slice, inputs: torch.Tensor, legal: torch.Tensor, actions: torch.Tensor,
-        amp_dtype: torch.dtype | None,
-    ) -> np.ndarray:
-        """Overwrite ``actions`` where an opponent is to move. Returns where it is."""
+    def turns(self, env: VecEnv, s: slice) -> tuple[np.ndarray, list[torch.Tensor]]:
+        """Where in ``s`` an opponent is to move, and each one's rows, on the device."""
         for i in np.flatnonzero(self.starting[s]) + s.start:
             self.seat[i] = self.rng.randrange(int(env.num_players[i]))
             self.model[i] = self.rng.choices(range(len(self.models)), self.weights)[0]
         self.starting[s] = False
         theirs = self.tables[s] & (env.actor[s] != self.seat[s])
-        for k, model in enumerate(self.models):
-            rows = torch.from_numpy(np.flatnonzero(theirs & (self.model[s] == k))).to(actions.device)
-            if len(rows):
-                logits, _ = forward(model, inputs[rows], legal[rows], amp_dtype)
-                actions[rows] = torch.multinomial(logits.softmax(-1), 1)
-        return theirs
+        rows = [np.flatnonzero(theirs & (self.model[s] == k)) for k in range(len(self.models))]
+        return theirs, [torch.from_numpy(r).to(self.device) for r in rows]
+
+    def play(
+        self, turns: list[torch.Tensor], inputs: torch.Tensor, legal: torch.Tensor, actions: torch.Tensor,
+        amp_dtype: torch.dtype | None,
+    ) -> None:
+        """Overwrite ``actions`` in the rows that ``turns`` gave each opponent."""
+        for model, theirs, size in zip(self.models, turns, self.batch, strict=True):
+            for rows in theirs.split(size or max(len(theirs), 1)):
+                if len(rows):
+                    padded = F.pad(rows, (0, max(size - len(rows), 0)))  # with row 0
+                    logits, _ = self.forward(model, inputs[padded], legal[padded], amp_dtype)
+                    actions[rows] = torch.multinomial(logits[:len(rows)].softmax(-1), 1)

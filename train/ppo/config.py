@@ -80,6 +80,9 @@ class PPOConfig:
     eval_temperature: float = 0.5
 
     # --- Operation ---
+    # torch.compile the networks, which takes a minute at the start, and batch Muon's
+    # steps. None = on NVIDIA alone: ROCm's compiler is unreliable.
+    compile: bool | None = None
     # Exit with every thread's traceback if an iteration or evaluation takes
     # longer, so that a wrapper can resume a hung run. 0 = never.
     stall_minutes: float = 10.0
@@ -116,6 +119,7 @@ class PPOConfig:
         require(0 < self.keep_floor <= self.keep_fraction <= 1,
                 f"need 0 < keep_floor <= keep_fraction <= 1, got {self.keep_floor} and {self.keep_fraction}")
         require(0 <= self.ema_decay < 1, f"ema_decay must be in [0, 1), got {self.ema_decay}")
+        require(self.compile in (None, False, True), f"compile must be null, false, or true, got {self.compile!r}")
         require(self.amp_dtype in AMP_DTYPES, f"amp_dtype must be one of {AMP_DTYPES}, got {self.amp_dtype!r}")
         unknown = sorted(set(self.eval_positions) - set(EVAL_POSITIONS))
         require(not unknown, f"unknown eval_positions {unknown}; choose from {EVAL_POSITIONS}")

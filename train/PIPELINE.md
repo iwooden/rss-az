@@ -480,6 +480,12 @@ Notes below name RSS's implementations where they matter
   `--a-seats 1` seats one model alone among three of the other.
   The human positions come from 17 of the 33 four-player human games, which training starts no games from
   (`split_games` in `utils_18xx/g1889_start_positions.py`).
+- **Speed.** On NVIDIA (`compile`) the networks run through `torch.compile`,
+  each at one batch size: an opponent's rows are filled up to a fixed number, and
+  any beyond it make another batch. Muon's steps are batched by matrix shape. Both
+  give the plain code's results up to rounding, and checkpoints are the same. ROCm
+  runs the plain code. A run with more than about 12 opponents would pass
+  `recompile_limit` (`train/gpu/nvidia.py`), beyond which networks run uncompiled.
 - **Watchdog.** Startup, an iteration, an evaluation, or an exit longer than
   `stall_minutes` prints every thread's traceback and exits with status 1.
 - **Checkpoints** are numbered by epoch. A run refuses to start, or to resume an

@@ -11,6 +11,7 @@ import copy
 import dataclasses
 import math
 import time
+from collections.abc import Callable
 from typing import Any, cast
 
 import numpy as np
@@ -19,7 +20,8 @@ from torch.nn import functional as F
 
 from nn import create_model
 from train.config import TrainingConfig
-from train.optimizers import make_optimizers
+from train.gpu import detect_gpu
+from train.optimizers import BatchedMuon, make_optimizers
 from train.ppo.config import PPOConfig
 from train.ppo.vec_env import ROOT, VecEnv
 
@@ -37,6 +39,21 @@ def forward(
     with torch.autocast(inputs.device.type, amp_dtype, enabled=amp_dtype is not None):
         logits, values = model(inputs, legal)
     return logits.float(), values.float()
+
+
+Forward = Callable[
+    [torch.nn.Module, torch.Tensor, torch.Tensor, "torch.dtype | None"], tuple[torch.Tensor, torch.Tensor]]
+
+
+def compiles(ppo: PPOConfig, device: torch.device) -> bool:
+    return detect_gpu(device.type).vendor == "nvidia" if ppo.compile is None else ppo.compile
+
+
+def make_forward(ppo: PPOConfig, device: torch.device) -> Forward:
+    """``forward``, compiled if the run ``compiles``: once for each network and batch
+    size it meets, so give it few. The networks stay plain modules, so checkpoints
+    are the same either way."""
+    return torch.compile(forward, dynamic=False) if compiles(ppo, device) else forward
 
 
 def amp_dtype(ppo: PPOConfig, device: torch.device) -> torch.dtype | None:
@@ -112,6 +129,7 @@ class Rollout:
         )
         steps, envs, players = ppo.rollout_steps, ppo.num_envs, env.max_players
         self.steps, self.device, self.amp_dtype = steps, device, amp_dtype(ppo, device)
+        self.forward = make_forward(ppo, device)
 
         def zeros(*shape: int, dtype: torch.dtype = torch.float32) -> torch.Tensor:
             return torch.zeros(*shape, dtype=dtype, device=device)
@@ -156,22 +174,31 @@ class Rollout:
                             results.append(opponents.finish(env, s))
                     self._put(self.inputs[t, s], env.inputs[s])
                     self._put(self.legal[t, s], env.legal[s])
-                    logits, self.values[t, s] = forward(model, self.inputs[t, s], self.legal[t, s], self.amp_dtype)
                     if t == self.steps:
+                        _, self.values[t, s] = self.forward(
+                            model, self.inputs[t, s], self.legal[t, s], self.amp_dtype)
                         continue
+                    # Every copy to the device comes before the networks: it waits for
+                    # the work queued there, which the opponents' would then not join.
                     self._put(self.actors[t, s], env.actor[s])
                     self._put(self.num_players[t, s], env.num_players[s])
+                    dividend = (env.phase[s] == self.dividend_phase) & self_play[s]
+                    dividends += int(dividend.sum())
+                    dividend = torch.from_numpy(dividend).to(self.device)
+                    turns: list[torch.Tensor] = []
+                    if opponents:
+                        theirs, turns = opponents.turns(env, s)
+                        self._put(self.own[t, s], ~theirs)
+                    logits, self.values[t, s] = self.forward(
+                        model, self.inputs[t, s], self.legal[t, s], self.amp_dtype)
                     log_probs = F.log_softmax(logits, -1)
                     probs = log_probs.exp()
                     action = torch.multinomial(probs, 1)
                     if opponents:
-                        theirs = opponents.play(env, s, self.inputs[t, s], self.legal[t, s], action, self.amp_dtype)
-                        self._put(self.own[t, s], ~theirs)
+                        opponents.play(turns, self.inputs[t, s], self.legal[t, s], action, self.amp_dtype)
                     env.actions[s] = action.squeeze(1).cpu().numpy()
-                    dividend = (env.phase[s] == self.dividend_phase) & self_play[s]
-                    dividends += int(dividend.sum())
-                    withheld += (probs[:, self.withhold_slot] * torch.from_numpy(dividend).to(self.device)).sum()
                     env.send(g)
+                    withheld += (probs[:, self.withhold_slot] * dividend).sum()
                     self.actions[t, s] = action.squeeze(1)
                     self.log_probs[t, s] = log_probs.gather(1, action).squeeze(1)
                     chosen = probs.gather(1, action).squeeze(1)
@@ -256,7 +283,9 @@ class Learner:
         self.config, self.ppo, self.device = config, ppo, device
         self.model = create_model(config).to(device)
         self.average = copy.deepcopy(self.model).eval().requires_grad_(False)
-        self.optimizers = [o for o in make_optimizers(self.model, config) if o is not None]
+        self.forward = make_forward(ppo, device)
+        muon = BatchedMuon if compiles(ppo, device) else torch.optim.Muon
+        self.optimizers = [o for o in make_optimizers(self.model, config, muon) if o is not None]
         self.amp_dtype = amp_dtype(ppo, device)
         self.scaler = torch.amp.GradScaler(  # type: ignore[attr-defined]
             device.type, init_scale=1024.0, enabled=self.amp_dtype == torch.float16)
@@ -348,7 +377,7 @@ class Learner:
             x, mask = inputs[i], legal[i]
             if final:
                 x, mask = torch.cat([x, final.inputs[j]]), torch.cat([mask, final.legal[j]])
-            logits, values = forward(self.model, x, mask, self.amp_dtype)
+            logits, values = self.forward(self.model, x, mask, self.amp_dtype)
             logits = logits[:size]
             weight = 1 / chances[i]
             log_probs = F.log_softmax(logits, -1)
