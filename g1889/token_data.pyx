@@ -95,7 +95,7 @@ from g1889.entities.hexmap cimport (
 )
 from g1889.entities.market cimport (
     MOVE_DOWN, MOVE_LEFT, MOVE_RIGHT, MOVE_UP, market_col, market_counts_for_limit, market_moved, market_precedes,
-    market_price, market_row, market_sort_by_price, market_type,
+    market_price, market_row, market_sort_by_price, market_spaces_below, market_type,
 )
 from g1889.entities.phase cimport game_phase, next_rust_phase, phase_on_train_bought
 from g1889.entities.player cimport (
@@ -1615,8 +1615,9 @@ cdef void _fill_player2(GameState state, float* row, int i, const _Context* x, b
 # layout 2's fill into a scratch row and copied through a slot map, so the
 # two layouts cannot drift apart. What only some networks read is zero unless
 # asked for: the lays on offer (track_offers), and build distance, the D
-# trade-in, what the next purchase takes, and a token's effects by owner
-# (planning_inputs, whose fills are given a ``_Build3``, NULL without it).
+# trade-in, what the next purchase takes, how far a share price can still
+# fall, and a token's effects by owner (planning_inputs, whose fills are given
+# a ``_Build3``, NULL without it).
 
 cdef enum:
     # GLOBAL: 1-89 are layout 2's
@@ -1653,6 +1654,7 @@ cdef enum:
     C3_ORS_LASTING = 86
     C3_PAYBACK = 87
     C3_NET = 88
+    C3_SPACES_BELOW = 89            # its market cell's
 
     # PLAYER: 0-19 are layout 2's (PLAYER3_FROM2)
     PL3_KEPT = 20
@@ -1781,6 +1783,8 @@ cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_p
         _copy_slots(row, source, CORP3_FROM2, <int>C3_KEPT)
         row[C3_WITHHELD] = corp_withheld(state, c) / COUNT_DIV
         row[C3_PAID] = corp_paid(state, c) / COUNT_DIV
+        if build != NULL:
+            row[C3_SPACES_BELOW] = market_spaces_below(state, c) / 10.0
     if offers and not (_PROFILE3 & P3_NO_OFFERS):
         corp_offers(state, scratch, offer)
         for c in range(<int>NUM_CORPS):
@@ -3407,7 +3411,7 @@ assert len(_CORP3_FROM2) == C3_KEPT == C3_BUILD_COUNTS and max(_CORP3_FROM2) + 1
 assert C3_BUILD_NEAREST + 1 == C3_WITHHELD and CC3_BUILD + 1 == CH3_CORP_CENTER
 assert len(_PRIVATE3_FROM2) == TW3_PRIVATE and max(_PRIVATE3_FROM2) == P_PORT_USED
 assert len(_PLAYER3_FROM2) == PL3_KEPT and max(_PLAYER3_FROM2) + 1 == TW2_PLAYER
-assert C3_PAID + 1 == C3_OFFER_NOW and C3_OFFER + 1 == C3_TRADE_GAIN and C3_NET + 1 == TW3_CORP
+assert C3_PAID + 1 == C3_OFFER_NOW and C3_OFFER + 1 == C3_TRADE_GAIN and C3_SPACES_BELOW + 1 == TW3_CORP
 assert PL3_PAID + 1 == TW3_PLAYER
 assert CE3_HEX + H_UPGRADES_ANY_PHASE + 1 - H_D_REVENUE == TW3_CENTER
 assert LY_OWN + 2 == TK_BEST_ROUTE and TK_BEST_REVENUE + 1 == CHOICE3_PHASE_WIDTH

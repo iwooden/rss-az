@@ -73,7 +73,7 @@ GLOBALS = get_global_fields()
 GLOBAL_OFFSET = get_layout(0).global_offset
 DIRTY = [GLOBAL_OFFSET + getattr(GLOBALS, name) for name in GLOBALS._fields if name.endswith('_dirty')]
 STRIDE = 4  # the states of the fixture's games and the purity playouts that the tests read
-WIDTHS = {'GLOBAL': 135, 'CORP': 89, 'PRIVATE': 15, 'CENTER': 21, 'PLAYER': 22}
+WIDTHS = {'GLOBAL': 135, 'CORP': 90, 'PRIVATE': 15, 'CENTER': 21, 'PLAYER': 22}
 # (num_players, max_players, seed): one playout for each count at each capacity.
 CAPACITY_PLAYOUTS = ((3, 3, 301), (3, 4, 302), (3, 5, 303), (4, 4, 304), (4, 5, 305), (5, 5, 306))
 SUPPLY_DIV = max(D.TILE_COUNT[t] for t in range(D.NUM_SUPPLY_TILES))
@@ -546,7 +546,7 @@ def _constant_by_the_tables():
     for slot, bit in ((6, D.TERRAIN_MOUNTAIN), (7, D.TERRAIN_WATER)):
         if not any(D.TILE_TERRAIN[D.NUM_SUPPLY_TILES + D.RC_HEX[r]] & bit for r in range(D.NUM_RCS)):
             constant['CENTER'].add(slot)
-    constant['CORP'] = {*range(70, 76), *range(78, 89)}
+    constant['CORP'] = {*range(70, 76), *range(78, 90)}
     return constant
 
 
@@ -599,7 +599,7 @@ def test_hidden_privates_padded_seats_and_unfilled_parts_are_zero(samples):
         assert parts['GLOBAL'][0, 0] == 1 and parts['CORP'][:, 0].all() and parts['CENTER'][:, 0].all()
         assert s.phase >= 0 or not parts['CHOICES'].any()
         assert not parts['CENTER_CENTER'].any() and not parts['BUILD_PRICE'].any()
-        assert not parts['CORP_CENTER'][:, :, 3].any() and not parts['CORP'][:, [*range(70, 76), *range(82, 89)]].any()
+        assert not parts['CORP_CENTER'][:, :, 3].any() and not parts['CORP'][:, [*range(70, 76), *range(82, 90)]].any()
     assert closed > 100 and out_of_play > 100 and padded > 100
 
 
@@ -683,7 +683,7 @@ def test_the_parts_chain_to_the_size():
             assert part.offset == offset, part.name
             offset += math.prod(part.shape)
             assert [count for _, count in part.rows] == list(part.shape[:len(part.rows)]), part.name
-        assert offset == get_input_size(capacity, layout_version=LAYOUT) == 5513 + 57 * capacity
+        assert offset == get_input_size(capacity, layout_version=LAYOUT) == 5520 + 57 * capacity
         assert get_num_trunk_rows(capacity, layout_version=LAYOUT) == 40 + capacity
         by_name = {p.name: p for p in parts}
         rows = {name: by_name[name].rows[0] for name in WIDTHS}
@@ -695,7 +695,7 @@ def test_the_parts_chain_to_the_size():
     choices = next(p for p in get_input_parts(5, layout_version=LAYOUT) if p.name == 'CHOICES')
     assert {w.name: int(w) for w in TokenWidth3} == {f'TW3_{name}': width for name, width in WIDTHS.items()}
     assert [int(TrunkRow3[f'TRUNK3_{name}']) for name in WIDTHS] == [0, 1, 8, 15, 40]
-    assert int(InputOffset3.IN3_CHOICES) == choices.offset and int(InputOffset3.IN3_PLAYERS) == 5513
+    assert int(InputOffset3.IN3_CHOICES) == choices.offset and int(InputOffset3.IN3_PLAYERS) == 5520
     assert (int(PairChannels3.CH3_PLAYER_CORP), int(PairChannels3.CH3_CORP_CENTER)) == (3, 4)
     assert choices.shape == (K.MAX_ACTION_SIZE, 56)
 

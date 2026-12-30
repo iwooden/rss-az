@@ -681,26 +681,26 @@ section keeps each with the options it was chosen from.
 | Part | Name | Shape | Offset | Values at capacity 5 |
 |---|---|---|---|---|
 | GLOBAL | `GLOBAL` | 1 × 135 | 0 | 135 |
-| CORP | `CORP` | 7 × 89 | 135 | 623 |
-| PRIVATE | `PRIVATE` | 7 × 15 | 758 | 105 |
-| CENTER | `CENTER` | 25 × 21 | 863 | 525 |
-| CORP × PRIVATE | `CORP_PRIVATE` | 7 × 7 × 1 | 1,388 | 49 |
-| CORP × CENTER | `CORP_CENTER` | 7 × 25 × 4 | 1,437 | 700 |
-| CENTER × CENTER | `CENTER_CENTER` | 25 × 25 × 1 | 2,137 | 625 |
-| Build prices | `BUILD_PRICE` | 7 × 25 × 1 | 2,762 | 175 |
-| Choices | `CHOICES` | 46 × 56 | 2,937 | 2,576 |
-| PLAYER | `PLAYER` | P × 22 | 5,513 | 110 |
-| PLAYER × CORP | `PLAYER_CORP` | P × 7 × 3 | 5,513 + 22P | 105 |
-| PLAYER × PRIVATE | `PLAYER_PRIVATE` | P × 7 × 2 | 5,513 + 43P | 70 |
-| Total | | 5,513 + 57P | | 5,798 |
+| CORP | `CORP` | 7 × 90 | 135 | 630 |
+| PRIVATE | `PRIVATE` | 7 × 15 | 765 | 105 |
+| CENTER | `CENTER` | 25 × 21 | 870 | 525 |
+| CORP × PRIVATE | `CORP_PRIVATE` | 7 × 7 × 1 | 1,395 | 49 |
+| CORP × CENTER | `CORP_CENTER` | 7 × 25 × 4 | 1,444 | 700 |
+| CENTER × CENTER | `CENTER_CENTER` | 25 × 25 × 1 | 2,144 | 625 |
+| Build prices | `BUILD_PRICE` | 7 × 25 × 1 | 2,769 | 175 |
+| Choices | `CHOICES` | 46 × 56 | 2,944 | 2,576 |
+| PLAYER | `PLAYER` | P × 22 | 5,520 | 110 |
+| PLAYER × CORP | `PLAYER_CORP` | P × 7 × 3 | 5,520 + 22P | 105 |
+| PLAYER × PRIVATE | `PLAYER_PRIVATE` | P × 7 × 2 | 5,520 + 43P | 70 |
+| Total | | 5,520 + 57P | | 5,805 |
 
-- **P is max_players,** the capacity: 5,684, 5,741, and 5,798 values at
+- **P is max_players,** the capacity: 5,691, 5,748, and 5,805 values at
   3-5. The three parts that grow with P come last, so every other offset is
   the same at every capacity, as in the raw row (**Point 23**).
 - **Each part is row-major** with its last axis fastest: a row's slots; a
   pair block's [first type][second type][channel].
 - **dtype.** The fill writes float32. Through the transport (v2-design
-  §10, step 4), workers send float16 to the eval server, 11,596 bytes a
+  §10, step 4), workers send float16 to the eval server, 11,610 bytes a
   state against layout 2's 37 KB of tokens and records, and the trainer
   re-extracts float32 from the raw int16 rows the replay buffer stores, as
   for tokens today. The legal mask stays its own `(228,)`
@@ -719,7 +719,7 @@ From `g1889.token_data`; `layout_version` is keyword-only and must be 3
 |---|---|
 | `fill_inputs(state, buffer, max_players=0, *, layout_version, track_offers=False, planning_inputs=False, train_price_keep_one=False)` | fills a float32 `buffer` of exactly `get_input_size(max_players)` values; `max_players` 0 is the state's player count; writes the refreshed caches back into the state's row, as the token fills do, and changes nothing else in it; releases the GIL but for the choices of a few decisions (below); `track_offers` fills the slots of "The lays on offer", and `planning_inputs` those of "The planning inputs", else zero; `train_price_keep_one`, on here or in the state, is the engine option under which TRAIN_PRICE's rows show their prices |
 | `fill_inputs_batch(state_arrays, buffer, max_players=0, *, layout_version, track_offers=False, planning_inputs=False, train_price_keep_one=False)` | fills `buffer[i]`, a float32 `(n, size)` array, from raw row `state_arrays[i]`; rows may mix player counts; `max_players` 0 takes the capacity from the buffer's width; raw rows hold no engine options, so `train_price_keep_one` is given, one for all rows or a sequence of one for each |
-| `get_input_size(max_players, *, layout_version)` | the vector's length, 5,513 + 57 × max_players |
+| `get_input_size(max_players, *, layout_version)` | the vector's length, 5,520 + 57 × max_players |
 | `get_input_parts(max_players, *, layout_version)` | the parts in order, each an `InputPart(name, offset, shape, rows)`: `rows` gives each leading axis's trunk rows as `(first, count)`, one for a row part, two for a pair block, none for `CHOICES` |
 | `get_num_trunk_rows(max_players, *, layout_version)` | 40 + max_players |
 | `get_tile_table()` | the tile table, `(93, 6, 76)` float32 (Model buffers, below) |
@@ -736,7 +736,7 @@ table's fills do (**Point 22**).
 | Trunk row | Type | Count | Width | Visible (slot 0 = 1) |
 |---|---|---|---|---|
 | 0 | GLOBAL | 1 | 135 | always |
-| 1 | CORP | 7 | 89 | always |
+| 1 | CORP | 7 | 90 | always |
 | 8 | PRIVATE | 7 | 15 | in play and not closed (**Point 4**) |
 | 15 | CENTER | 25 | 21 | always |
 | 40 | PLAYER | max_players | 22 | real players |
@@ -769,14 +769,14 @@ every type: D's depot copies (D is unlimited), 2s' and Ds' pool copies (only
 discards, of 3s to 5s, and trade-ins, of 4s to 6s, put a train in the pool),
 the two rust slots of 5s, 6s, and Ds, which never rust, and 2s' phase start.
 
-### CORP, layout 3 (89)
+### CORP, layout 3 (90)
 
 | Slots | Feature | Layout 2 |
 |---|---|---|
 | 1, 2, 3 | is_selected: the decision corp; the train's seller at SELECT_TRAIN and TRAIN_PRICE from a corp; the corp a sale is of at SELL_AMOUNT and EMERGENCY_SELL_AMOUNT | 1-3 |
 | 4, 5, 6 | parred, floated, home token placed | 4-6 |
 | 7, 8 | par price, share price /100 | 7, 8 |
-| 9, 10 | market row /10, market column /14 | 9, 10 |
+| 9, 10 | market row from the top /10; market column /14, the spaces on its left | 9, 10 |
 | 11-14 | market zone: normal, par, no certificate limit, unlimited | 11-14 |
 | 15 | sold out | 20 |
 | 16 | cash /1000 | 21 |
@@ -825,9 +825,10 @@ the two rust slots of 5s, 6s, and Ds, which never rust, and 2s' phase start.
 | 86 | the same for the cheapest train that never rusts | new |
 | 87 | the next purchase's price over Δ its route max, in ORs /10, at most 1 | new |
 | 88 | that Δ times the ORs until the bank breaks, less the price /1000 | new |
+| 89 | the market spaces below it in its column /10 (`market_spaces_below`) | new |
 
-Slots 7-14, 51-53, and 67 are 0 while the corp is unparred, 70-75 while it has
-no token on the map, and 82-88 until it has floated. Layout 2's per-choice
+Slots 7-14, 51-53, 67, and 89 are 0 while the corp is unparred, 70-75 while it
+has no token on the map, and 82-88 until it has floated. Layout 2's per-choice
 slots leave the row (v2-design §4.2): the sale prices 15-19 go to STOCK 8,
 SELL_AMOUNT and EMERGENCY_SELL_AMOUNT 1, and BUY_TRAIN 14; the actor's largest
 sale 54 to STOCK 7; the emergency sale limit 55 to BUY_TRAIN 13.
@@ -837,7 +838,7 @@ so a run without revenue counts for neither, and a player keeps the counts of
 a corp it no longer runs. The engine always fills them; a network reads them
 only with `dividend_record` (`train/config.py`), and `python -m train.ppo --init`
 can start such a network from one without it. 78-81, by `track_offers`, and
-70-75 and 82-88, by `planning_inputs`, are optional in the same way, but zero
+70-75 and 82-89, by `planning_inputs`, are optional in the same way, but zero
 unless the fill is asked for them.
 
 ### PRIVATE, layout 3 (15)
@@ -1284,11 +1285,11 @@ time: with no such network at the table nothing asks. `python -m train.ppo
 
 ### The planning inputs, layout 3
 
-What helps to see further ahead than the next purchase and the next lay:
-where each corp's track can go and at what price, what its next train takes,
-and whom a token hurts. A network reads them only with `planning_inputs`
-(`train/config.py`), and the fill leaves them zero unless asked
-(`planning_inputs=True`), which costs time (Engine work, below).
+What helps to see further ahead than the next purchase and the next lay: where
+each corp's track can go and at what price, what its next train takes, how far
+its share price can still fall, and whom a token hurts. A network reads them
+only with `planning_inputs` (`train/config.py`), and the fill leaves them zero
+unless asked (`planning_inputs=True`), which costs time (Engine work, below).
 `python -m train.ppo --init` can start such a network from one without it.
 They are for every corp at every decision, whoever's turn it is, on the map,
 in the game phase, and with the supply of tiles there are now.
@@ -1333,13 +1334,21 @@ in the game phase, and with the supply of tiles there are now.
     nothing or there is no purchase.
   - 88 takes the ORs until the bank breaks from GLOBAL 47's estimate, and is 0
     with no purchase.
+- **How far the share price can fall:** CORP 89. Each share sold moves the corp
+  one space down, until its column ends. The columns end at different rows and
+  the same price is in several, so neither the price nor the row from the top
+  (CORP 9, how far it can rise) says how many sales still lower it: ¥80 has 10
+  spaces below it in column 1 and none in column 6. 0 is a price that no sale
+  can lower.
 - **Whom a token hurts:** TOKEN 14-17 split the losses that TOKEN 0 and 2 add
   up by whose corps they are.
 - **How often they say something.** In 20,000 positions of strong play at 3 to
   5 players, 72% of the pairs of centers and 87% of the pairs of a corp with a
   token and a center are within 5 lays, and 37% of the corps' have a price;
-  16% of the floated corps have a trade-in to make. 14 and 15 are nonzero for
-  19% and 27% of the tokens on offer, 16 and 17 for 8% and 14%.
+  16% of the floated corps have a trade-in to make. TOKEN 14 and 15 are nonzero
+  for 19% and 27% of the tokens on offer, 16 and 17 for 8% and 14%. No sale can
+  lower the price of 24% of the parred corps, and 22% have more than 5 spaces
+  below them.
 
 ### Repeated slots, layout 3
 

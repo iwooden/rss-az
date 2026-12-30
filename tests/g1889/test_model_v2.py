@@ -95,7 +95,7 @@ SEATS = range(2, 7)  # PLAYER: seats after the actor, one-hot
 SELECTIONS = {'CORP': (1, 2, 3), 'PRIVATE': (1, 2), 'CENTER': (1,), 'PLAYER': (1, *SEATS)}
 SUBJECT = {'PRIVATE': (1,), 'CORP': (2, 3), 'CENTER': (1,)}
 CENTER_TILE = (2, 3)
-PLANNING = (*range(70, 76), *range(82, 89))  # CORP's slots read only with planning_inputs
+PLANNING = (*range(70, 76), *range(82, 90))  # CORP's slots read only with planning_inputs
 OPTIONAL = {'CORP': range(76, 82), 'PLAYER': (20, 21)}  # test_dividend_record.py, test_track_offers.py
 UNPROJECTED = {'CENTER': CENTER_TILE, **OPTIONAL}
 PHASE_COLUMN = int(C.CHOICE3_PHASE)
@@ -689,8 +689,8 @@ def test_the_planning_columns_are_the_contracts(model_for):
     """CORP's own slots are followed by its privates', centers', and players'
     slices, CENTER's by its corps', the other centers', and its corps' prices."""
     model = model_for(5, planning=True)
-    corp = [69, 70, 71, 72, 73, 74, *range(75, 82)]  # 82-88 come after 1-75: it reads no 76-81
-    corp += [82 + 7 + 4 * r + 3 for r in range(D.NUM_RCS)] + list(range(82 + 7 + 100, 82 + 7 + 100 + 25))
+    corp = [69, 70, 71, 72, 73, 74, *range(75, 83)]  # 82-89 come after 1-75: it reads no 76-81
+    corp += [83 + 7 + 4 * r + 3 for r in range(D.NUM_RCS)] + list(range(83 + 7 + 100, 83 + 7 + 100 + 25))
     center = [18 + 4 * c + 3 for c in range(D.NUM_CORPS)] + list(range(18 + 28, 18 + 28 + 25 + 7))
     want = {'GLOBAL': [], 'CORP': corp, 'PRIVATE': [], 'CENTER': center, 'PLAYER': []}
     assert {name: _planning_columns(model, f'row_proj.{name}.weight') for name in want} == want
@@ -930,7 +930,7 @@ def test_the_module_contract(capacity):
     spec = get_model_input_spec(config)
     assert MODEL.INPUT_LAYOUT_VERSION == spec.layout_version == model.cfg.layout_version == 3
     size = get_input_size(capacity, layout_version=LAYOUT)
-    assert (spec.input_size, spec.num_tokens, spec.token_dim) == (size, 0, 0) == (5513 + 57 * capacity, 0, 0)
+    assert (spec.input_size, spec.num_tokens, spec.token_dim) == (size, 0, 0) == (5520 + 57 * capacity, 0, 0)
     assert (spec.policy_dim, spec.value_dim, spec.num_players, spec.game) == (UNIFIED, capacity, capacity, '1889')
     assert (model.cfg.num_players, model.cfg.input_size, model.cfg.num_trunk_rows) == (capacity, size, 40 + capacity)
     assert (model.cfg.d_model, model.cfg.num_heads, model.cfg.num_layers) == (D_MODEL, NUM_HEADS, NUM_LAYERS)
@@ -959,7 +959,7 @@ def test_build_model_asserts_the_spec(field, value):
 def test_the_forward_checks_its_inputs(groups):
     inputs = groups['capacity 5']
     model = _new_model(5)
-    with pytest.raises(AssertionError, match=r'inputs shape must be \(batch, 5798\)'):
+    with pytest.raises(AssertionError, match=r'inputs shape must be \(batch, 5805\)'):
         _run(model, inputs.x[:, :-1], inputs.mask)
     with pytest.raises(AssertionError, match='legal_mask must be bool'):
         _run(model, inputs.x, inputs.mask.to(torch.uint8))
@@ -974,10 +974,10 @@ def test_construction_checks_the_parts(monkeypatch):
     def drifted(max_players, *, layout_version):
         parts = list(real(max_players, layout_version=layout_version))
         corp = next(i for i, p in enumerate(parts) if p.name == 'CORP')
-        parts[corp] = parts[corp]._replace(shape=(7, 90))
+        parts[corp] = parts[corp]._replace(shape=(7, 91))
         return tuple(parts)
     monkeypatch.setattr(MODEL, 'get_input_parts', drifted)
-    with pytest.raises(AssertionError, match='part PRIVATE at 758, expected 765'):
+    with pytest.raises(AssertionError, match='part PRIVATE at 765, expected 772'):
         MODEL.G1889TransformerNet(MODEL.TransformerConfig(d_model=D_MODEL, num_layers=1))
 
 

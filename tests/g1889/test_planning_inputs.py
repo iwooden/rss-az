@@ -1,7 +1,7 @@
 """What helps to plan ahead (``planning_inputs``; token-data-1889.md, "The
 planning inputs"): build distance and what a route costs to build, each corp's D
-trade-in and next purchase, and what a token costs the rivals and the actor's
-other corps.
+trade-in, next purchase, and room to fall on the market, and what a token costs
+the rivals and the actor's other corps.
 
 Each is checked against values computed apart from the fill: the lay, token, or
 purchase played on a copy whose caches are dropped, and every route solved
@@ -24,6 +24,7 @@ from g1889.entities.bank import BANK, BANK_ACCOUNT
 from g1889.entities.build import build_distances_py, build_prices_py
 from g1889.entities.corp import CORPS
 from g1889.entities.hexmap import MAP
+from g1889.entities.market import MARKET
 from g1889.entities.phase import PHASE
 from g1889.entities.private import PRIVATES
 from g1889.entities.trains import TRAINS
@@ -46,7 +47,7 @@ PHASE_BLOCK = 10  # the choice table's column of the phase block
 READ = replace(CONFIG, planning_inputs=True)
 OPTIONS = ("dividend_record", "track_offers", "planning_inputs", "skip_repeats")
 # The slots only planning_inputs fills: whole rows', and by phase the phase block's.
-ROWS = {"CORP": [*range(70, 76), *range(82, 89)], "CORP_CENTER": [3], "CENTER_CENTER": [0], "BUILD_PRICE": [0]}
+ROWS = {"CORP": [*range(70, 76), *range(82, 90)], "CORP_CENTER": [3], "CENTER_CENTER": [0], "BUILD_PRICE": [0]}
 CHOICES = {K.DPHASE_TRACK: range(26, 30), K.DPHASE_TILE: range(28, 37), K.DPHASE_ER_BONUS: range(28, 37),
            K.DPHASE_TOKEN: range(5, 18), K.DPHASE_DIVIDEND: range(7, 8)}
 
@@ -192,6 +193,9 @@ def planned(state, off):
             row[73:75] = [revenue[mine == d].sum() / 300 for d in (1, 2)]
             row[75] = min(mine[(mine > 0) & (mine <= 5)], default=6) / 6
         row[82:89] = purchases(state, c, 10 * off["GLOBAL"][0, 47])
+        if MARKET.row(state, c) >= 0:  # parred
+            column = [prices[MARKET.col(state, c)] for prices in D.MARKET_PRICE]
+            row[89] = sum(price > 0 for price in column[MARKET.row(state, c) + 1:]) / 10
 
     phase, corp, actor = A.get_decision_phase_py(state), TURN.operating_corp(state), TURN.active_player(state)
     table = want["CHOICES"][:, PHASE_BLOCK:]
@@ -250,7 +254,7 @@ def test_every_slot_is_the_slow_computation(states):
     """In every decision phase, and nothing else changes. Each slot is nonzero
     somewhere, but the three that a token never moves: it brings no center
     closer but to its own corp, and puts none farther from that."""
-    rows, choices = np.zeros((0, 13)), {phase: np.zeros(46, bool) for phase in CHOICES}
+    rows, choices = np.zeros((0, 14)), {phase: np.zeros(46, bool) for phase in CHOICES}
     for state in states:
         on, phase = check(state), A.get_decision_phase_py(state)
         rows = np.concatenate([rows, on["CORP"][:, ROWS["CORP"]]])
@@ -348,7 +352,7 @@ def test_what_a_corp_can_buy_next(phase, trains, cash, want):
     enter_operating_round(state)
     parts = check(state)
     assert parts["GLOBAL"][0, 47] == 1
-    np.testing.assert_allclose(parts["CORP"][KO, 82:], want, atol=1e-6)
+    np.testing.assert_allclose(parts["CORP"][KO, 82:89], want, atol=1e-6)
     assert not np.delete(parts["CORP"], KO, 0)[:, 82:].any()
 
 

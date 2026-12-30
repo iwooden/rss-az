@@ -50,8 +50,8 @@ def test_the_shapes_table_is_the_parts():
                 assert int(values.replace(',', '')) == math.prod(part.shape), part.name
         total = rows[-1]
         assert total[0] == 'Total' and _count(total[2], capacity) == get_input_size(capacity, layout_version=LAYOUT)
-    assert int(rows[-1][4].replace(',', '')) == get_input_size(5, layout_version=LAYOUT) == 5798
-    assert '5,684, 5,741, and 5,798 values' in DOC
+    assert int(rows[-1][4].replace(',', '')) == get_input_size(5, layout_version=LAYOUT) == 5805
+    assert '5,691, 5,748, and 5,805 values' in DOC
 
 
 def test_the_rows_table_is_the_trunk():

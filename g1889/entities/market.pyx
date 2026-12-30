@@ -98,6 +98,15 @@ cdef void market_moved(int row, int col, int move, int steps, int* new_row, int*
     new_col[0] = col
 
 
+cdef int market_spaces_below(GameState state, int corp) noexcept nogil:
+    cdef int row = market_row(state, corp), col = market_col(state, corp)
+    cdef int bottom
+    if row < 0:
+        return 0
+    market_moved(row, col, MOVE_DOWN, <int>MARKET_ROWS, &bottom, &col)
+    return bottom - row
+
+
 cdef class Market:
     """Stateless handle over the market fields."""
 
@@ -112,6 +121,9 @@ cdef class Market:
 
     cpdef int price(self, GameState state, int corp):
         return market_price(state, corp)
+
+    cpdef int spaces_below(self, GameState state, int corp):
+        return market_spaces_below(state, corp)
 
     cpdef void set_position(self, GameState state, int corp, int row, int col):
         """Place the corp on a cell, at the bottom of that cell's stack."""

@@ -203,7 +203,7 @@ def test_init_takes_only_the_weights(tmp_path):
 
 @pytest.mark.parametrize("option, name, added", [  # the columns of its slots, and of a price for each center
     ("dividend_record", "PLAYER", range(19, 21)), ("track_offers", "CORP", range(75, 79)),
-    ("planning_inputs", "CORP", [*range(75, 82), *range(189, 214)]),
+    ("planning_inputs", "CORP", [*range(75, 83), *range(190, 215)]),
 ])
 def test_init_can_add_optional_inputs_but_not_drop_them(tmp_path, option, name, added):
     configs = [tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1, learning_rate=1e-12, weight_decay=0.0,
@@ -291,7 +291,7 @@ def test_a_match_cancels_the_lead_its_positions_give(config, players, a_seats):
     assert result.value == pytest.approx(0, abs=1e-6) and result.standard_error == pytest.approx(0, abs=1e-6)
 
 
-@pytest.mark.parametrize("option, count, pairs", [("dividend_record", 2, 0), ("track_offers", 4, 0), ("planning_inputs", 7, 25)])
+@pytest.mark.parametrize("option, count, pairs", [("dividend_record", 2, 0), ("track_offers", 4, 0), ("planning_inputs", 8, 25)])
 def test_networks_with_and_without_optional_inputs_play_a_match(config, option, count, pairs):
     """Each reads the same vectors, which hold what either needs, and takes from them what its config says."""
     seen: dict[int, bool] = {}

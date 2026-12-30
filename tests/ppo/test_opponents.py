@@ -65,7 +65,7 @@ def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
     finally:
         rollout.close()
     corps = rollout.inputs[..., IN3_CORP:IN3_PRIVATE].unflatten(-1, (D.NUM_CORPS, TW3_CORP))
-    assert (corps[..., 78:89] > 0).any((0, 1, 2)).all()
+    assert (corps[..., 78:90] > 0).any((0, 1, 2)).all()
     tables = torch.from_numpy(rollout.opponents.tables)
     assert tables.reshape(2, 24).sum(1).tolist() == [12, 12] and rollout.own[:, ~tables].all()
     results, favorite, seats, played = [], [], set(), set()
@@ -237,8 +237,8 @@ def test_a_run_with_opponents(tmp_path, capsys):
     learner = train(config, ppo, CPU, init=path)
     assert learner.iteration == 4 and learner.games > 0
     assert " against opponents" in capsys.readouterr().out
-    # It has begun to read them: CORP 70-88, the last of its own slots, from 1.
-    read = learner.model.get_parameter("row_proj.CORP.weight")[:, 69:88].detach().abs().amax(0)
+    # It has begun to read them: CORP 70-89, the last of its own slots, from 1.
+    read = learner.model.get_parameter("row_proj.CORP.weight")[:, 69:89].detach().abs().amax(0)
     assert 0 < float(read.min()) and float(read.max()) < 0.1
     refused = dataclasses.replace(config, skip_repeats=False, checkpoint_dir=str(tmp_path / "other"))
     with pytest.raises(ValueError, match="this run needs skip_repeats too"):

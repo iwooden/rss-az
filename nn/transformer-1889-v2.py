@@ -31,11 +31,12 @@ follow the contract's tables, as v1's raw slots follow layout 2's.
   only with ``dividend_record``, the lays on offer (CORP 78-81, and the track
   phases' slots 37-45) with ``track_offers``, and with ``planning_inputs``
   build distance and its price, a D trade-in, what a corp's next purchase
-  takes, and a token's effects by owner. Without its option a network has no
-  weights for an input, but for the places first reserved for build distance,
-  which it ignores. ``skip_repeats`` leaves out what repeats another input or
-  is always zero. A network can start from one with fewer options and plays as
-  that one did until it trains (``weights_from``, ``python -m train.ppo --init``).
+  takes, how far its share price can still fall, and a token's effects by
+  owner. Without its option a network has no weights for an input, but for the
+  places first reserved for build distance, which it ignores. ``skip_repeats``
+  leaves out what repeats another input or is always zero. A network can start
+  from one with fewer options and plays as that one did until it trains
+  (``weights_from``, ``python -m train.ppo --init``).
 
 The trunk's block, the value head, zero-sum values, initialization, and the
 optimizer routing are v1's. The file stands alone, as v1's does beside v0's.
@@ -94,10 +95,11 @@ _SUBJECT = {"PRIVATE": (1,), "CORP": (2, 3), "CENTER": (1,)}
 _BUILD_DISTANCE = {"CORP": range(70, 76)}
 _BUILD_DISTANCE_CHANNELS = {"CORP_CENTER": 3, "CENTER_CENTER": 0}
 # The rest of ``planning_inputs``: what a route costs to build; each corp's D
-# trade-in and next purchase; and by phase the choices' effects on the build
-# distances, DIVIDEND's trade-in, and TOKEN's effects by owner.
+# trade-in, next purchase, and room to fall on the market; and by phase the
+# choices' effects on the build distances, DIVIDEND's trade-in, and TOKEN's
+# effects by owner.
 _BUILD_PRICE = "BUILD_PRICE"
-_PURCHASES = {"CORP": range(82, 89)}
+_PLANNING_SLOTS = {"CORP": range(82, 90)}
 _PLANNING_PHASE_SLOTS = {
     int(K.DPHASE_TRACK): range(26, 30),
     int(K.DPHASE_TILE): range(28, 37),
@@ -364,7 +366,7 @@ def _layout(max_players: int) -> _Layout:
     for block, channel in _BUILD_DISTANCE_CHANNELS.items():
         assert channel == parts[block].shape[-1] - 1, f"build distance is {block}'s last channel"
     for row_type in _DIVIDEND_RECORD:  # the optional slots end the row
-        optional = [s for slots in (_BUILD_DISTANCE, _DIVIDEND_RECORD, _TRACK_OFFERS, _PURCHASES)
+        optional = [s for slots in (_BUILD_DISTANCE, _DIVIDEND_RECORD, _TRACK_OFFERS, _PLANNING_SLOTS)
                     for s in slots.get(row_type, ())]
         width = parts[row_type].shape[-1]
         assert optional == list(range(width - len(optional), width)), f"{row_type}'s optional slots: {optional}"
@@ -401,8 +403,9 @@ def _reads(layout: _Layout, cfg: TransformerConfig | TrainingConfig) -> _Reads:
     ``planning_inputs`` were made with them, and ignore them."""
     build_distance = cfg.planning_inputs or not cfg.skip_repeats
     unread = [group for group, read in (
-        (_DIVIDEND_RECORD, cfg.dividend_record), (_TRACK_OFFERS, cfg.track_offers), (_PURCHASES, cfg.planning_inputs),
-        (_BUILD_DISTANCE, build_distance), (_REPEATS, not cfg.skip_repeats), (_ALWAYS_ZERO, not cfg.skip_repeats),
+        (_DIVIDEND_RECORD, cfg.dividend_record), (_TRACK_OFFERS, cfg.track_offers),
+        (_PLANNING_SLOTS, cfg.planning_inputs), (_BUILD_DISTANCE, build_distance),
+        (_REPEATS, not cfg.skip_repeats), (_ALWAYS_ZERO, not cfg.skip_repeats),
     ) if not read]
     slots = {
         name: [s for s in range(1, layout.parts[name].shape[1])
@@ -445,7 +448,7 @@ def _columns(layout: _Layout, reads: _Reads) -> dict[str, list[_Column]]:
     first_planning = _BUILD_DISTANCE_CHANNELS | {_BUILD_PRICE: 0}
     columns = {}
     for name in layout.row_types:
-        planning = {*_BUILD_DISTANCE.get(name, ()), *_PURCHASES.get(name, ())}
+        planning = {*_BUILD_DISTANCE.get(name, ()), *_PLANNING_SLOTS.get(name, ())}
         columns[f"row_proj.{name}.weight"] = [_Column((name, s), s in planning) for s in reads.slots[name]] + [
             _Column((block, axis, row, c), c >= first_planning.get(block, c + 1))
             for block, axis, other in _row_pairs(layout, reads, name)

@@ -270,6 +270,20 @@ def test_market_moves_stop_at_the_edges(state, cell, down, up):
         assert (MARKET.stamp(state, D.CORP_IR) == stamp) == (target == cell)
 
 
+def test_spaces_below_are_the_sales_that_lower_the_price(state):
+    """On every cell: a corp falls that many times, and no further."""
+    assert MARKET.spaces_below(state, D.CORP_IR) == 0  # unparred
+    cells = [(r, c) for r in range(D.MARKET_ROWS) for c in range(D.MARKET_ROW_LEN[r])]
+    assert len(cells) == 90
+    for cell in cells:
+        MARKET.set_position(state, D.CORP_IR, *cell)
+        spaces, prices = MARKET.spaces_below(state, D.CORP_IR), [MARKET.price(state, D.CORP_IR)]
+        for _ in range(D.MARKET_ROWS):
+            MARKET.move_down(state, D.CORP_IR)
+            prices.append(MARKET.price(state, D.CORP_IR))
+        assert [b < a for a, b in zip(prices, prices[1:])] == [i < spaces for i in range(D.MARKET_ROWS)], cell
+
+
 def test_market_moves_join_the_bottom_of_a_stack(state):
     MARKET.set_position(state, D.CORP_KO, 5, 3)
     MARKET.set_position(state, D.CORP_AR, 4, 3)

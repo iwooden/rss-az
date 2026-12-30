@@ -34,6 +34,9 @@ cdef int market_sort_by_price(GameState state, int mask, int* out) noexcept nogi
 
 # The cell ``steps`` moves of ``move`` from (row, col) reach, as MARKET's moves go.
 cdef void market_moved(int row, int col, int move, int steps, int* new_row, int* new_col) noexcept nogil
+# The cells below the corp's in its column: how many shares sold one by one
+# would lower its price. 0 while it is unparred.
+cdef int market_spaces_below(GameState state, int corp) noexcept nogil
 
 
 cdef class Market:
@@ -41,6 +44,7 @@ cdef class Market:
     cpdef int col(self, GameState state, int corp)
     cpdef int stamp(self, GameState state, int corp)
     cpdef int price(self, GameState state, int corp)
+    cpdef int spaces_below(self, GameState state, int corp)
     cpdef void set_position(self, GameState state, int corp, int row, int col)
     cpdef int next_stamp(self, GameState state)
     cdef void _move(self, GameState state, int corp, int move) except *

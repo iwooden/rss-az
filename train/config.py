@@ -242,8 +242,9 @@ class TrainingConfig:
     track_offers: bool = False
     # nn/transformer-1889-v2.py reads what helps to plan ahead (token-data-1889.md,
     # "The planning inputs"): build distance and what a route costs to build, a D
-    # trade-in, what a corp's next purchase takes, and what a token costs the
-    # rivals and the president's other corps. Off, the inputs' slots for it stay zero.
+    # trade-in, what a corp's next purchase takes, how far its share price can still
+    # fall, and what a token costs the rivals and the president's other corps. Off,
+    # the inputs' slots for it stay zero.
     planning_inputs: bool = False
     # nn/transformer-1889-v2.py skips the input slots that repeat another or are
     # always zero (token-data-1889.md, "Repeated slots"). Off, it reads them all.
