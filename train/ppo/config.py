@@ -72,11 +72,11 @@ class PPOConfig:
     certainty_cap: int = 0
     # The loss on each move below its floor is this times ln(floor / chance). It holds a
     # move at its floor unless the others are better by more than this / floor, in
-    # standard deviations of the advantage: 6 for 0.02 at 1 in 300. Most decisions have
-    # some three moves below theirs, so 0.02 pushes roughly as hard in all as withholding's
-    # 0.5, which acts at 7% of the decisions. A floor on selling shares with a weight of
-    # 0.5, at a third of them, broke play within 45 iterations.
-    certainty_cap_weight: float = 0.02
+    # standard deviations of the advantage: 0.6 for 0.002 at 1 in 300. A network trained
+    # without the cap has most moves far below their floors, and a hard push flattens its
+    # play: 0.02 lost it 0.9 a game within 30 iterations, and it was still weaker after
+    # 960 than with 0.002, which was level with no cap in matches.
+    certainty_cap_weight: float = 0.002
     # The learning rate is scaled up or down, within lr_scale_range, to keep the
     # KL from the policy that played to the updated one near target_kl: times
     # lr_scale_up after an iteration whose KL is below target_kl / target_kl_band, and

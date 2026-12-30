@@ -1182,7 +1182,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 | D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must; every bid the minimum and one open bid a private (`auction_minimum_bids`). From December 30: a limit of three rounds of income in a row (`auction_pass_limit`) in place of the first two | 2.10 | high; the minimum bids medium: level in one pair of strong runs, on for what they rule out; the limit of three is untested in training |
 | D13 | Train on a third of the decisions, drawn by the size of their policy gradient and reweighted | 2.11 | high that it loses nothing and halves the cost of a game; medium that it gains strength, a little in both of two runs |
 | D14 | Reward as it is: three quarters places, evenly spaced, one quarter share of the money; not weighted towards first place | the user, December 28 | decided: the bot plays for the best finish it can get, not all or nothing for first. In second place of four it takes a gamble between first and last only at a chance of first of two thirds or more (one half with three players, three quarters with five) |
-| D15 | `certainty_cap` 500: the likeliest move gets at most 99.8%, and each other legal move is pushed back up to an equal share of the rest | 4.1: moves the network is all but sure of stay as they are, right or wrong | open: two runs under way on December 30, one with it throughout and one for the first half only |
+| D15 | `certainty_cap` 500: the likeliest move gets at most 99.8%, and each other legal move is pushed back up to an equal share of the rest | 4.1: moves the network is all but sure of stay as they are, right or wrong | on, with a push of 0.002 (`certainty_cap_weight`): after 960 iterations level with no cap in matches, and it frees a few of those moves, only while it is on |
 
 **Order of work.** Each step ends with something that runs.
 
@@ -1429,6 +1429,16 @@ The links still missing are mostly 2 or 3 lays long. Of those of 2 lays 50% cost
 - **1,920 more iterations don't free them,** nor does more entropy: look-ahead's move becomes the favorite in 0 to 3 of the 98 in each of six runs, one of them with four times the entropy bonus for the first half.
 - *Caveat:* everyone in that game was a copy. Changes like these have gained against copies before and not against other networks (2.14), so how many of the 98 are real mistakes is open.
 - **`certainty_cap`** (D15) is the answer being tried. At 100 a 4-player game would have about 5.4 odd moves in 734 decisions, at 1,000 0.5, so about 1.1 at the 500 being tried. Pushes at 3% to 5% of the decisions they acted on made play weaker (2.14), but for the one towards withholding (2.7).
+- **It frees a few of them, while it is on.** Runs from the final small network, at 500; the score is in 2 v 2 matches from the opening, stock round 1, and the first quarter, on average (± 0.006), against the run without the cap:
+
+| | Look-ahead's move the favorite, of the 98 | At 10% or more | Score |
+|---|---|---|---|
+| No cap, 1,920 iterations | 0% | 7% | |
+| Push 0.02, 1,920 iterations | 5% | 13% | +0.004 |
+| Push 0.002, 960 iterations | 5% | 11% | +0.007 |
+| The same, then 960 without the cap | 1% | 4% | -0.002 |
+
+- **Push gently.** 82% of that network's other moves were below their floors, half of them by a factor of 150,000 or more. At 0.02 the push flattened its play: against the training opponents it fell from +0.39 to -0.48 within 30 iterations and was at +0.29 after 1,920. At 0.002 it fell to +0.24. After 960 iterations 0.002 beat 0.02 by 0.025 ± 0.006. Both overshoot: where the network had been 99.9% sure, the other moves get 3% together, not 0.2%. This costs in training's games, at temperature 1, more than in matches at 0.5.
 
 **Workers.** The run had 12 environment workers on boxes with 48 processors, a number carried over from the first cloud box and its quota of 12.75 cores. Seconds to step the games of one iteration, nothing else running in them, on such a box (while another run used 12 workers):
 
