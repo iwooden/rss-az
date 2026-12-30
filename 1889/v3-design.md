@@ -162,6 +162,10 @@ d128, 6 layers, 1,000 steps, two seeds, error against v2's search targets on hel
 | The same plus 27 plain-hex rows | -12.3% | -12.0% | -5.3% | -0.3% | +1.4% |
 
 - Both seeds agree on TRACK, TOKEN and TILE. The four groups were not separated from each other.
+- **Layout 3 has since taken over part of them** (`track_offers`, December 28): what each lay does to the runs of the actor's other companies and of rivals'. Of the prototype's four groups that leaves, checked on 16,000 positions of `so_dayS256`'s own play (December 30):
+  - *New information:* whose income a token takes. TOKEN 0-3 pool the actor's other companies with rivals'; of 400 token decisions 71 have a token that hurts another company, and in 38 of those it hurts one of the actor's own. The network can only infer it from who runs through the city.
+  - *Worked out from what is there:* the train finances, log scales, the largest rival's gain from a lay, and own and rival reach.
+  - *Missing from both:* the D trade-in (`v3-inputs`). At 48 of 411 dividends with Ds on sale the company is at its limit with a 4, 5 or 6 to trade in, and nothing shows what that would earn.
 - **Take the four cheap groups. Leave the hex rows out:** they add about 60% to the forward cost (on CPU) for 2 to 3 more points.
 - The targets come from a search that never saw these inputs, so this understates or misstates their worth in play. **The groups
   were not tested in PPO.**

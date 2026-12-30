@@ -1209,7 +1209,9 @@ and 58.
   applied: 0-12 from the applied state or closed forms, 7 equal to S4. From
   a corp, its rows preview TRAIN_PRICE: 6, 8-10, and 12 are 0.
 - **TRAIN_PRICE** is applied; 7 and 11 are one solve each for the decision,
-  the same on every row (v2-design §5.3).
+  the same on every row (v2-design §5.3). The fill doesn't know the engine's
+  options: under `train_price_keep_one` the last row still shows the whole
+  treasury, ¥1 more than it pays.
 - **BUY_TRAIN's** source rows (1-9) preview slots 0-12 (**Point 6**); its sale
   rows (10-16) fill 13-15; pass and bankruptcy are zero, and bankruptcy's
   shared block is its applied Δ.
