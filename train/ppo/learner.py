@@ -19,6 +19,7 @@ import torch
 from torch.nn import functional as F
 
 from nn import create_model
+from nn.model_contract import OPTIONAL_INPUTS, optional_inputs
 from train.config import TrainingConfig
 from train.gpu import detect_gpu
 from train.optimizers import BatchedMuon, make_optimizers
@@ -112,8 +113,9 @@ class Rollout:
         if ppo.opponents:
             from train.ppo.opponents import Opponents
             self.opponents = Opponents(config, ppo, device, seed)
-            if self.opponents.track_offers:  # the games' inputs serve every network
-                config = dataclasses.replace(config, track_offers=True)
+            # The games' inputs serve every network.
+            config = dataclasses.replace(
+                config, **optional_inputs(config, *(cast(Any, model).cfg for model in self.opponents.models)))
         counts = list(config.iter_player_counts())
         starts = []
         for path, weight in ppo.starts:
@@ -460,18 +462,10 @@ class Learner:
 
     def start_from(self, weights: dict[str, Any], config: TrainingConfig) -> None:
         """Begin training at ``weights``, a network of ``config``'s, instead of random ones."""
-        if config.dividend_record and not self.config.dividend_record:
-            raise ValueError("the starting weights read the dividend record: this run needs dividend_record too")
-        if self.config.dividend_record and not config.dividend_record:
-            weights = cast(Any, self.model).add_dividend_record(weights)
-        if config.track_offers and not self.config.track_offers:
-            raise ValueError("the starting weights read the lays on offer: this run needs track_offers too")
-        if self.config.track_offers and not config.track_offers:
-            weights = cast(Any, self.model).add_track_offers(weights)
-        if config.skip_repeats and not self.config.skip_repeats:
-            raise ValueError("the starting weights skip the repeated inputs: this run needs skip_repeats too")
-        if self.config.skip_repeats and not config.skip_repeats:
-            weights = cast(Any, self.model).drop_repeats(weights)
+        for option in ("dividend_record", *OPTIONAL_INPUTS, "skip_repeats"):
+            if getattr(config, option) and not getattr(self.config, option):
+                raise ValueError(f"the starting weights have {option}: this run needs {option} too")
+        weights = cast(Any, self.model).weights_from(weights, config)
         self.model.load_state_dict(weights)
         self.average.load_state_dict(weights)
 

@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from nn.model_contract import optional_inputs
 from train.checkpoint import load_model_from_checkpoint
 from train.config import TrainingConfig
 from train.ppo.config import AMP_DTYPES, EVAL_POSITIONS, PPOConfig
@@ -72,7 +73,7 @@ def match_config(a: Player, b: Player, players: int = PLAYERS) -> TrainingConfig
         raise ValueError(f"{a.name} and {b.name} read different inputs; play them with train.tournament")
     config = resolve_game_rules([a.name, b.name], configs).game_config(a.config)
     # The inputs serve both networks.
-    config = dataclasses.replace(config, track_offers=any(c.track_offers for c in configs))
+    config = dataclasses.replace(config, **optional_inputs(*configs))
     if players not in config.iter_player_counts():
         raise ValueError(f"the match is at {players} players, which {a.name} was not trained for")
     return config

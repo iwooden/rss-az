@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 import torch.nn as nn
 
 from games import get_game
-from nn.model_contract import ModelInputSpec, ModelKind, input_spec_for, normalize_model_type
+from nn.model_contract import ModelInputSpec, ModelKind, input_spec_for, normalize_model_type, optional_inputs
 
 
 _MODEL_IMPL_MODULE_PREFIX = "_rss_model_impl_"
@@ -200,7 +200,7 @@ def get_model_input_spec(config: object) -> ModelInputSpec:
     game = get_game(config)  # type: ignore[arg-type]
     spec = input_spec_for(
         game, max_players, layout_version, model_kind.value,
-        track_offers=bool(_config_value(config, "track_offers", False)),
+        **optional_inputs(config),
         train_price_keep_one=bool(_config_value(config, "train_price_keep_one", False)),
     )
     # A packed module's vector is its game's layout: the game fills it.

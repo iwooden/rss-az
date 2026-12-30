@@ -116,7 +116,7 @@ def _networks() -> tuple[torch.nn.Module, torch.nn.Module]:
     before, after = create_model(CONFIG), cast(Any, create_model(replace(CONFIG, dividend_record=True)))
     for parameter in before.parameters():  # at initialization the logits are tiny
         torch.nn.init.normal_(parameter, std=0.15)
-    after.load_state_dict(after.add_dividend_record(before.state_dict()))
+    after.load_state_dict(after.weights_from(before.state_dict(), CONFIG))
     return before, after
 
 

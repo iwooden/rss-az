@@ -23,6 +23,7 @@ from nn.model_contract import (
     flatten_relation_records,
     input_spec_for,
     normalize_model_type,
+    optional_inputs,
 )
 
 if TYPE_CHECKING:
@@ -35,10 +36,10 @@ def _unwrap_compiled_model(model: torch.nn.Module) -> torch.nn.Module:
 
 
 def _transformer_input_spec(
-    game: Game, num_players: int, layout_version: int, track_offers: bool = False,
+    game: Game, num_players: int, layout_version: int, cfg: object = None,
 ) -> ModelInputSpec:
     return input_spec_for(
-        game, num_players, layout_version, ModelKind.TRANSFORMER.value, track_offers=track_offers,
+        game, num_players, layout_version, ModelKind.TRANSFORMER.value, **optional_inputs(cfg),
     )
 
 
@@ -65,7 +66,7 @@ def _infer_model_input_spec(
             f"evaluator num_players ({num_players})"
         )
 
-    return _transformer_input_spec(game, num_players, int(layout_version), getattr(cfg, "track_offers", False))
+    return _transformer_input_spec(game, num_players, int(layout_version), cfg)
 
 
 def _validate_model_input_spec(

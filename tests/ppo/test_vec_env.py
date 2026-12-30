@@ -35,7 +35,7 @@ def _policy_slots(game, state) -> np.ndarray:
     return game.policy.offsets[game.decision_phase(state)] + ids[:count].astype(int)
 
 
-@pytest.mark.parametrize("changes", [{}, {"track_offers": True},
+@pytest.mark.parametrize("changes", [{}, {"track_offers": True, "planning_inputs": True},
                                      {"auction_minimum_bids": True, "auction_no_stalling": False, "auction_pass_limit": 3,
                                       "train_price_keep_one": True}])
 def test_whole_games_equal_the_engine_and_do_not_depend_on_the_workers(config, changes):

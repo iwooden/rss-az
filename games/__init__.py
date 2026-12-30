@@ -155,7 +155,7 @@ class Game:
     # (max_players, *, layout_version) -> the vector's length
     input_size: Callable[..., int] | None = None
     # (state, float32 (input_size,) buf, max_players=0, *, layout_version); 1889's
-    # also takes track_offers=False (ModelInputSpec.fill_options)
+    # also takes track_offers=False and planning_inputs=False (ModelInputSpec.fill_options)
     fill_inputs: Callable[..., None] | None = None
     # (rows, float32 (n, input_size) buf, max_players=0, *, layout_version), and the same
     fill_inputs_batch: Callable[..., None] | None = None

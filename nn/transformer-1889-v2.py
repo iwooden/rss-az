@@ -27,16 +27,15 @@ follow the contract's tables, as v1's raw slots follow layout 2's.
   tile_proj(tile_k) + hex_embed[hex_k]`` and the final rows of GLOBAL, the
   actor, the decision corp, and the subject, each choice alone. Its scores
   land on the phase's unified slots.
-- **Build distance** (token-data-1889.md, Point 5) is zero until v2-design
-  §10's step 6. Its weights, in the bias, the row projections, and ``W``,
-  start at zero, so they get no gradient while the inputs are zero and a
-  running model can switch it on.
-- **The dividend record** (CORP 76-77, PLAYER 20-21) is read only with
-  ``dividend_record``: without it the row projections have no columns for the
-  record. A run with it can start from a network without it
-  (``add_dividend_record``, ``python -m train.ppo --init``).
-- **The lays on offer** (CORP 78-81, and the track phases' slots 37-45) are
-  read only with ``track_offers``, in the same way (``add_track_offers``).
+- **Optional inputs.** The dividend record (CORP 76-77, PLAYER 20-21) is read
+  only with ``dividend_record``, the lays on offer (CORP 78-81, and the track
+  phases' slots 37-45) with ``track_offers``, and with ``planning_inputs``
+  build distance and its price, a D trade-in, what a corp's next purchase
+  takes, and a token's effects by owner. Without its option a network has no
+  weights for an input, but for the places first reserved for build distance,
+  which it ignores. ``skip_repeats`` leaves out what repeats another input or
+  is always zero. A network can start from one with fewer options and plays as
+  that one did until it trains (``weights_from``, ``python -m train.ppo --init``).
 
 The trunk's block, the value head, zero-sum values, initialization, and the
 optimizer routing are v1's. The file stands alone, as v1's does beside v0's.
@@ -65,7 +64,7 @@ from g1889.token_data import (
     get_tile_table,
 )
 from games.g1889 import POLICY_LAYOUT
-from nn.model_contract import ModelInputSpec
+from nn.model_contract import OPTIONAL_INPUTS, ModelInputSpec
 
 if TYPE_CHECKING:
     from train.config import TrainingConfig
@@ -84,21 +83,27 @@ _CORP_DECISION = 1
 _PRIVATE_TOPMOST = 2
 _PLAYER_ACTOR = 1
 _PLAYER_SEATS = slice(2, 7)  # seats after the actor, one-hot; slot 2 is the actor's own
+_NUM_SEATS = _PLAYER_SEATS.stop - _PLAYER_SEATS.start
 _CENTER_TILE, _CENTER_ROTATION = 2, 3  # integers, looked up in the tile table
 # The subject (v2-design §5.4's s): PRIVATE 1, CORP 2, CORP 3, or CENTER 1,
 # set at disjoint decisions.
 _SUBJECT = {"PRIVATE": (1,), "CORP": (2, 3), "CENTER": (1,)}
 
-# Build distance's inputs, zero until v2-design §10's step 6: the pair-block
-# channels (closeness (6 - d)/6, Point 5), CORP 70-75, and the phase blocks'
-# bd slots (TRACK 26-29; TILE and ER_BONUS 28-36; TOKEN 5-13).
+# Build distance's places from before it was filled: a row's slots, and pair
+# blocks' last channels, its closeness (6 - d)/6 (Point 5).
+_BUILD_DISTANCE = {"CORP": range(70, 76)}
 _BUILD_DISTANCE_CHANNELS = {"CORP_CENTER": 3, "CENTER_CENTER": 0}
-_BUILD_DISTANCE_SLOTS = {"CORP": range(70, 76)}
-_BUILD_DISTANCE_PHASE_SLOTS = {
+# The rest of ``planning_inputs``: what a route costs to build; each corp's D
+# trade-in and next purchase; and by phase the choices' effects on the build
+# distances, DIVIDEND's trade-in, and TOKEN's effects by owner.
+_BUILD_PRICE = "BUILD_PRICE"
+_PURCHASES = {"CORP": range(82, 89)}
+_PLANNING_PHASE_SLOTS = {
     int(K.DPHASE_TRACK): range(26, 30),
     int(K.DPHASE_TILE): range(28, 37),
     int(K.DPHASE_ER_BONUS): range(28, 37),
-    int(K.DPHASE_TOKEN): range(5, 14),
+    int(K.DPHASE_TOKEN): range(5, 18),
+    int(K.DPHASE_DIVIDEND): range(7, 8),
 }
 # The dividend record's slots: dividends withheld and paid, by the corp and as president.
 _DIVIDEND_RECORD = {"CORP": range(76, 78), "PLAYER": range(20, 22)}
@@ -107,39 +112,49 @@ _TRACK_OFFERS = {"CORP": range(78, 82)}
 _TRACK_OFFER_PHASE_SLOTS = range(37, 46)
 
 # Repeated slots (token-data-1889.md, "Repeated slots"), which ``skip_repeats``
-# leaves out: {slot: (the slot it repeats, factor)}, and those that are always
-# zero. In the choice table by phase, where slots count from the shared block's
-# S0, so slot i of the phase block is _BLOCK + i.
-_REPEATS = {
-    "GLOBAL": {93: (92, 1.0), 95: (24, 1.0), 102: (26, 1.0), 103: (23, 1.0), 108: (28, 1.0), 109: (27, 1.0),
-               110: (24, 1.0), 117: (25, 1.0), 124: (26, 1.0), 127: (101, 1.0), 131: (27, 1.0)},
-    _PLAYER: {_PLAYER_ACTOR: (_PLAYER_SEATS.start, 1.0)},
+# leaves out: {slot: {slot it repeats: factor}}, a sum over several, and those
+# that are always zero. In the choice table by phase, where slots count from the
+# shared block's S0, so slot i of the phase block is _BLOCK + i.
+_Repeats = dict[int, dict[int, float]]
+_REPEATS: dict[str, _Repeats] = {
+    "GLOBAL": {93: {92: 1.0}, 95: {24: 1.0}, 102: {26: 1.0}, 103: {23: 1.0}, 108: {28: 1.0}, 109: {27: 1.0},
+               110: {24: 1.0}, 117: {25: 1.0}, 124: {26: 1.0}, 127: {101: 1.0}, 131: {27: 1.0}},
+    _PLAYER: {_PLAYER_ACTOR: {_PLAYER_SEATS.start: 1.0}},
 }
 _ALWAYS_ZERO = {"GLOBAL": (91, 96, 115, 116, 122, 123, 125, 126, 129, 130), "CENTER": (6, 7)}
 _BLOCK = 7
-_CHOICE_REPEATS: dict[int, dict[int, tuple[int, float]]] = {
-    int(K.DPHASE_BID): {6: (_BLOCK, 0.1)},
-    int(K.DPHASE_STOCK): {6: (0, -1.0)},
-    int(K.DPHASE_PAR): {0: (_BLOCK, -0.2), 6: (_BLOCK, 0.2), _BLOCK + 2: (_BLOCK, 1.0)},
-    int(K.DPHASE_BUY_PRIVATE_PRE): {_BLOCK + 1: (_BLOCK + 2, 0.5)},
-    int(K.DPHASE_BUY_PRIVATE_POST): {_BLOCK + 1: (_BLOCK + 2, 0.5)},
-    int(K.DPHASE_PRIVATE_PRICE): {1: (_BLOCK, -0.1), 6: (_BLOCK, 0.1), _BLOCK + 1: (_BLOCK + 2, 0.5)},
-    int(K.DPHASE_TRACK): {_BLOCK + 7: (_BLOCK + 6, 1.0)},
-    int(K.DPHASE_TILE): {1: (6, -1.0)},
-    int(K.DPHASE_TOKEN): {1: (6, -1.0)},
-    int(K.DPHASE_SELECT_TRAIN): {_BLOCK + 6: (6, 1.0)},
-    int(K.DPHASE_TRAIN_PRICE): {1: (6, -1.0), _BLOCK + 6: (6, 1.0), _BLOCK + 7: (4, 1.0)},
+_CHOICE_REPEATS: dict[int, _Repeats] = {
+    int(K.DPHASE_BID): {6: {_BLOCK: 0.1}},
+    int(K.DPHASE_STOCK): {6: {0: -1.0}},
+    int(K.DPHASE_PAR): {0: {_BLOCK: -0.2}, 6: {_BLOCK: 0.2}, _BLOCK + 2: {_BLOCK: 1.0}},
+    int(K.DPHASE_BUY_PRIVATE_PRE): {_BLOCK + 1: {_BLOCK + 2: 0.5}},
+    int(K.DPHASE_BUY_PRIVATE_POST): {_BLOCK + 1: {_BLOCK + 2: 0.5}},
+    int(K.DPHASE_PRIVATE_PRICE): {1: {_BLOCK: -0.1}, 6: {_BLOCK: 0.1}, _BLOCK + 1: {_BLOCK + 2: 0.5}},
+    int(K.DPHASE_TRACK): {_BLOCK + 7: {_BLOCK + 6: 1.0}},
+    int(K.DPHASE_TILE): {1: {6: -1.0}},
+    int(K.DPHASE_TOKEN): {1: {6: -1.0}},
+    int(K.DPHASE_SELECT_TRAIN): {_BLOCK + 6: {6: 1.0}},
+    int(K.DPHASE_TRAIN_PRICE): {1: {6: -1.0}, _BLOCK + 6: {6: 1.0}, _BLOCK + 7: {4: 1.0}},
 }
 # With the lays on offer: a hex's best numbers over its lays, which its best lay's
 # own (TRACK 41, 42, 44, 45) nearly always equal.
-_OFFER_REPEATS = {_BLOCK + old: (_BLOCK + new, 1.0) for old, new in ((18, 41), (19, 42), (21, 44), (22, 45))}
+_OFFER_REPEATS: dict[int, _Repeats] = {
+    int(K.DPHASE_TRACK): {_BLOCK + old: {_BLOCK + new: 1.0} for old, new in ((18, 41), (19, 42), (21, 44), (22, 45))},
+}
+# With planning_inputs: what all the other corps lose by a token, the rivals and
+# the actor's own; and what a token never does to the build distances.
+_PLANNING_REPEATS: dict[int, _Repeats] = {
+    int(K.DPHASE_TOKEN): {_BLOCK + 0: {_BLOCK + 14: 1.0, _BLOCK + 16: 1.0},
+                          _BLOCK + 2: {_BLOCK + 15: 1.0, _BLOCK + 17: 1.0}},
+}
+_CHOICE_ZERO = {int(K.DPHASE_TOKEN): (_BLOCK + 9, _BLOCK + 10, _BLOCK + 12)}
 # Each decision phase's slots of the phase block; past them it is zero.
 _BLOCK_WIDTHS = {
     int(phase): width for width, phases in (
         (4, (K.DPHASE_AUCTION, K.DPHASE_BID, K.DPHASE_SELL_AMOUNT, K.DPHASE_EMERGENCY_SELL_AMOUNT)),
-        (9, (K.DPHASE_STOCK,)), (3, (K.DPHASE_PAR,)), (46, (K.DPHASE_TRACK,)), (14, (K.DPHASE_TOKEN,)),
+        (9, (K.DPHASE_STOCK,)), (3, (K.DPHASE_PAR,)), (46, (K.DPHASE_TRACK,)), (18, (K.DPHASE_TOKEN,)),
         (5, (K.DPHASE_BUY_PRIVATE_PRE, K.DPHASE_BUY_PRIVATE_POST, K.DPHASE_PRIVATE_PRICE)),
-        (41, (K.DPHASE_TILE, K.DPHASE_ER_BONUS)), (7, (K.DPHASE_DIVIDEND,)), (0, (K.DPHASE_DISCARD, K.DPHASE_PORT)),
+        (41, (K.DPHASE_TILE, K.DPHASE_ER_BONUS)), (8, (K.DPHASE_DIVIDEND,)), (0, (K.DPHASE_DISCARD, K.DPHASE_PORT)),
         (16, (K.DPHASE_BUY_TRAIN, K.DPHASE_SELECT_TRAIN, K.DPHASE_TRAIN_PRICE)),
     ) for phase in phases
 }
@@ -161,20 +176,24 @@ def _match(tensor: torch.Tensor, ref: torch.Tensor) -> torch.Tensor:
     return tensor.to(device=ref.device, dtype=ref.dtype)
 
 
-def choice_repeats(track_offers: bool) -> dict[int, dict[int, tuple[int, float]]]:
-    """``_CHOICE_REPEATS``, with the lays on offer's."""
-    track = int(K.DPHASE_TRACK)
-    return _CHOICE_REPEATS | ({track: _CHOICE_REPEATS[track] | _OFFER_REPEATS} if track_offers else {})
+def choice_repeats(phase: int, *, track_offers: bool, planning_inputs: bool) -> _Repeats:
+    """The repeated slots at ``phase`` of a network with these inputs."""
+    return (_CHOICE_REPEATS.get(phase, {}) | (_OFFER_REPEATS.get(phase, {}) if track_offers else {})
+            | (_PLANNING_REPEATS.get(phase, {}) if planning_inputs else {}))
 
 
-def choice_slots_read(phase: int, num_features: int, track_offers: bool) -> list[int]:
+def choice_slots_read(phase: int, *, track_offers: bool, planning_inputs: bool) -> list[int]:
     """The choice table's slots, from S0, that ``skip_repeats`` reads at ``phase``."""
-    skipped = set(choice_repeats(track_offers).get(phase, ()))
+    skipped = {*choice_repeats(phase, track_offers=track_offers, planning_inputs=planning_inputs),
+               *_CHOICE_ZERO.get(phase, ())}
     if phase == K.DPHASE_TRACK:
         skipped |= set(_TRACK_UNUSED)
     if phase not in _ROUTE_PHASES:
         skipped |= {4, 5}
-    return [slot for slot in range(min(_BLOCK + _BLOCK_WIDTHS[phase], num_features)) if slot not in skipped]
+    if not planning_inputs:
+        skipped |= {_BLOCK + s for s in _PLANNING_PHASE_SLOTS.get(phase, ())}
+    width = min(_BLOCK_WIDTHS[phase], _BLOCK_WIDTHS[int(K.DPHASE_TRACK)] if track_offers else _TRACK_OFFER_PHASE_SLOTS[0])
+    return [slot for slot in range(_BLOCK + width) if slot not in skipped]
 
 
 def distance_buckets(closeness: torch.Tensor) -> torch.Tensor:
@@ -189,6 +208,10 @@ def distance_buckets(closeness: torch.Tensor) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
+
+# TransformerConfig's options that change which inputs a network reads.
+INPUT_OPTIONS = ("dividend_record", *OPTIONAL_INPUTS, "skip_repeats")
+
 
 @dataclass(frozen=True)
 class TransformerConfig:
@@ -210,6 +233,8 @@ class TransformerConfig:
     # Read the lays on offer, which the inputs hold only if asked for
     # (ModelInputSpec.track_offers).
     track_offers: bool = False
+    # Read what helps to plan ahead, the same way (ModelInputSpec.planning_inputs).
+    planning_inputs: bool = False
     # Leave out the slots that repeat another or are always zero.
     skip_repeats: bool = False
     # Training-only auxiliary head predicting normalized zero-sum net-worth
@@ -225,15 +250,8 @@ class TransformerConfig:
         assert isinstance(self.zero_sum_values, bool), (
             f"zero_sum_values must be bool, got {self.zero_sum_values!r}"
         )
-        assert isinstance(self.dividend_record, bool), (
-            f"dividend_record must be bool, got {self.dividend_record!r}"
-        )
-        assert isinstance(self.track_offers, bool), (
-            f"track_offers must be bool, got {self.track_offers!r}"
-        )
-        assert isinstance(self.skip_repeats, bool), (
-            f"skip_repeats must be bool, got {self.skip_repeats!r}"
-        )
+        for option in INPUT_OPTIONS:
+            assert isinstance(getattr(self, option), bool), f"{option} must be bool, got {getattr(self, option)!r}"
         assert isinstance(self.aux_nw_head, bool), (
             f"aux_nw_head must be bool, got {self.aux_nw_head!r}"
         )
@@ -345,15 +363,105 @@ def _layout(max_players: int) -> _Layout:
     assert int(ChoiceTable3.CHOICE3_PHASE) + int(ChoiceTable3.CHOICE3_PHASE_WIDTH) == int(ChoiceTable3.CHOICE3_WIDTH)
     for block, channel in _BUILD_DISTANCE_CHANNELS.items():
         assert channel == parts[block].shape[-1] - 1, f"build distance is {block}'s last channel"
-    for row_type, slots in _BUILD_DISTANCE_SLOTS.items():
-        assert slots.stop == _DIVIDEND_RECORD[row_type].start, f"build distance's slots end {row_type}'s older ones"
-    for row_type, slots in _DIVIDEND_RECORD.items():
-        end = slots.stop + len(_TRACK_OFFERS.get(row_type, ()))
-        assert end == parts[row_type].shape[-1], f"the optional slots end {row_type}'s row"
+    for row_type in _DIVIDEND_RECORD:  # the optional slots end the row
+        optional = [s for slots in (_BUILD_DISTANCE, _DIVIDEND_RECORD, _TRACK_OFFERS, _PURCHASES)
+                    for s in slots.get(row_type, ())]
+        width = parts[row_type].shape[-1]
+        assert optional == list(range(width - len(optional), width)), f"{row_type}'s optional slots: {optional}"
+    assert pairs[_BUILD_PRICE] == pairs["CORP_CENTER"] and parts[_BUILD_PRICE].shape[-1] == 1
     assert _TRACK_OFFER_PHASE_SLOTS.stop == int(ChoiceTable3.CHOICE3_PHASE_WIDTH), "the lays on offer end the phase block"
     assert rows[_PLAYER][0] + rows[_PLAYER][1] == num_trunk_rows, "players come last"
-    assert _PLAYER_SEATS.stop - _PLAYER_SEATS.start >= 5, "a seat slot for every player at capacity 5"
+    assert _NUM_SEATS >= 5, "a seat slot for every player at capacity 5"
     return _Layout(parts, row_types, rows, pairs, num_trunk_rows)
+
+
+# ---------------------------------------------------------------------------
+# What a network reads
+# ---------------------------------------------------------------------------
+
+class _Reads(NamedTuple):
+    """The inputs that a network of some options has weights for."""
+
+    slots: dict[str, list[int]]  # each row type's own slots that enter its projection
+    channels: dict[str, int]  # how many of each pair block's channels, the first ones
+    choices: list[list[int]]  # each decision phase's slots of the choice table, from S0
+
+
+class _Column(NamedTuple):
+    """What one input column of a weight takes."""
+
+    place: tuple[str | int, ...]
+    planning: bool  # only planning_inputs fills it
+
+
+def _reads(layout: _Layout, cfg: TransformerConfig | TrainingConfig) -> _Reads:
+    """Not slot 0, the key mask, nor CENTER's tile slots, which are looked up,
+    nor what ``cfg``'s options leave out. Build distance's old places are left
+    out only with ``skip_repeats``: the other networks without
+    ``planning_inputs`` were made with them, and ignore them."""
+    build_distance = cfg.planning_inputs or not cfg.skip_repeats
+    unread = [group for group, read in (
+        (_DIVIDEND_RECORD, cfg.dividend_record), (_TRACK_OFFERS, cfg.track_offers), (_PURCHASES, cfg.planning_inputs),
+        (_BUILD_DISTANCE, build_distance), (_REPEATS, not cfg.skip_repeats), (_ALWAYS_ZERO, not cfg.skip_repeats),
+    ) if not read]
+    slots = {
+        name: [s for s in range(1, layout.parts[name].shape[1])
+               if not (name == "CENTER" and s in (_CENTER_TILE, _CENTER_ROTATION))
+               and not any(s in left_out.get(name, ()) for left_out in unread)]
+        for name in layout.row_types
+    }
+    channels = {block: layout.parts[block].shape[-1] for block in layout.pairs}
+    if not build_distance:
+        channels |= _BUILD_DISTANCE_CHANNELS  # each block's last
+    if not cfg.planning_inputs:
+        channels[_BUILD_PRICE] = 0
+    width = _BLOCK + (_TRACK_OFFER_PHASE_SLOTS.stop if cfg.track_offers else _TRACK_OFFER_PHASE_SLOTS.start)
+    choices = [
+        choice_slots_read(p, track_offers=cfg.track_offers, planning_inputs=cfg.planning_inputs)
+        if cfg.skip_repeats else list(range(width)) for p in range(len(POLICY_LAYOUT.phase_sizes))
+    ]
+    return _Reads(slots, channels, choices)
+
+
+def _row_pairs(layout: _Layout, reads: _Reads, name: str) -> list[_PairSlice]:
+    """The row type's slices of the pair blocks read, in part order. A block of
+    one type is one slice: its row's, which by symmetry is its column's."""
+    return [
+        _PairSlice(block, axis, other) for block, (a, b) in layout.pairs.items() if reads.channels[block]
+        for axis, (own, other) in enumerate(((a, b), (b, a))[:1 if a == b else 2]) if own == name
+    ]
+
+
+def _bias_channels_of(reads: _Reads, block: str) -> int:
+    """The block's bias inputs: its channels, build distance's as buckets."""
+    has_distance = _BUILD_DISTANCE_CHANNELS.get(block, reads.channels[block]) < reads.channels[block]
+    return reads.channels[block] + (len(_DISTANCE_BUCKETS) - 1 if has_distance else 0)
+
+
+def _columns(layout: _Layout, reads: _Reads) -> dict[str, list[_Column]]:
+    """The input columns of each weight that reads the packed vector, by the
+    weight's name, in order. ``choice_phase_weight``'s are its rows, all phases
+    in turn."""
+    first_planning = _BUILD_DISTANCE_CHANNELS | {_BUILD_PRICE: 0}
+    columns = {}
+    for name in layout.row_types:
+        planning = {*_BUILD_DISTANCE.get(name, ()), *_PURCHASES.get(name, ())}
+        columns[f"row_proj.{name}.weight"] = [_Column((name, s), s in planning) for s in reads.slots[name]] + [
+            _Column((block, axis, row, c), c >= first_planning.get(block, c + 1))
+            for block, axis, other in _row_pairs(layout, reads, name)
+            for row in range(_NUM_SEATS if other == _PLAYER else layout.rows[other][1])
+            for c in range(reads.channels[block])
+        ]
+    columns["relation_bias_mult"] = [
+        _Column((block, direction, c), c >= first_planning.get(block, c + 1))
+        for block, (a, b) in layout.pairs.items() for direction in range(1 if a == b else 2)
+        for c in range(_bias_channels_of(reads, block))
+    ]
+    columns["choice_phase_weight"] = [
+        _Column((phase, s), s - _BLOCK in _PLANNING_PHASE_SLOTS.get(phase, ()))
+        for phase, slots in enumerate(reads.choices) for s in slots
+    ]
+    return columns
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +525,8 @@ class G1889TransformerNet(nn.Module):
     _named_topmost: torch.Tensor
     _slot_phase: torch.Tensor
     _slot_row: torch.Tensor
+    _kept_inputs: torch.Tensor
+    _kept_choices: torch.Tensor
 
     def __init__(self, cfg: TransformerConfig) -> None:
         super().__init__()
@@ -427,7 +537,8 @@ class G1889TransformerNet(nn.Module):
         parts = layout.parts
 
         # --- Each row type's features: its own slots, then its pair slices ---
-        self._own_slots = self._slots_read(cfg.skip_repeats)
+        self._reads = reads = _reads(layout, cfg)
+        self._own_slots = reads.slots
         # Contiguous slice views matching _own_slots without fancy-indexing copies.
         self._own_slices: dict[str, tuple[slice, ...]] = {}
         for name, slots in self._own_slots.items():
@@ -440,25 +551,20 @@ class G1889TransformerNet(nn.Module):
                 prev = s
             runs.append(slice(start, prev + 1))
             self._own_slices[name] = tuple(runs)
-        num_seats = _PLAYER_SEATS.stop - _PLAYER_SEATS.start
-        self._row_pairs: dict[str, list[_PairSlice]] = {name: [] for name in layout.row_types}
-        widths = {name: len(slots) for name, slots in self._own_slots.items()}
-        # Each type's feature columns that build distance fills.
-        self._build_distance_columns: dict[str, list[int]] = {name: [] for name in layout.row_types}
-        for name, slots in _BUILD_DISTANCE_SLOTS.items():
-            self._build_distance_columns[name] += [self._own_slots[name].index(s) for s in slots]
-        for block, (a, b) in layout.pairs.items():
-            # A block of one type is one slice: its row's, which by symmetry
-            # is its column's.
-            for axis, (own, other) in enumerate(((a, b), (b, a))[:1 if a == b else 2]):
-                self._row_pairs[own].append(_PairSlice(block, axis, other))
-                count = num_seats if other == _PLAYER else layout.rows[other][1]
-                channels = parts[block].shape[-1]
-                bd = _BUILD_DISTANCE_CHANNELS.get(block)
-                if bd is not None:
-                    self._build_distance_columns[own] += [widths[own] + o * channels + bd for o in range(count)]
-                widths[own] += count * channels
+        self._row_pairs = {name: _row_pairs(layout, reads, name) for name in layout.row_types}
+        self._columns = _columns(layout, reads)
+        widths = {name: len(self._columns[f"row_proj.{name}.weight"]) for name in layout.row_types}
         self._feature_widths = widths
+        # Without planning_inputs, its places are ignored whether filled or not:
+        # those that the rows and pair blocks hold here, W's in the choice head.
+        self._ignores_planning = not cfg.planning_inputs and not cfg.skip_repeats
+        if self._ignores_planning:
+            kept = torch.ones(1, cfg.input_size)
+            for name, slots in _BUILD_DISTANCE.items():
+                self._parts_of(kept)[name][..., slots.start:slots.stop] = 0
+            for name, channel in _BUILD_DISTANCE_CHANNELS.items():
+                self._parts_of(kept)[name][..., channel] = 0
+            self.register_buffer("_kept_inputs", kept, persistent=False)
 
         # --- Input projections, identities, and types (v1's) ---
         tile_table = torch.from_numpy(get_tile_table())
@@ -483,9 +589,10 @@ class G1889TransformerNet(nn.Module):
 
         # --- Pair-block bias: a weight set per block and direction ---
         specs, column = [], 0
-        rectangles: set[tuple[int, int]] = set()
         for block, (a, b) in layout.pairs.items():
-            channels = parts[block].shape[-1] + (len(_DISTANCE_BUCKETS) - 1 if block in _BUILD_DISTANCE_CHANNELS else 0)
+            channels = _bias_channels_of(reads, block)
+            if not channels:
+                continue
             forward = slice(column, column + channels)
             column += channels
             reverse = None
@@ -493,18 +600,7 @@ class G1889TransformerNet(nn.Module):
                 reverse = slice(column, column + channels)
                 column += channels
             specs.append(_BiasSpec(block, layout.rows[a], layout.rows[b], forward, reverse))
-            directions = [(layout.rows[a], layout.rows[b])] + ([(layout.rows[b], layout.rows[a])] if a != b else [])
-            for (q0, qn), (k0, kn) in directions:
-                cells = {(q, k) for q in range(q0, q0 + qn) for k in range(k0, k0 + kn)}
-                assert not cells & rectangles, f"pair block {block} overlaps another's rectangle"
-                rectangles |= cells
         self._bias_specs = specs
-        # Build distance's buckets are the last of a block's channels.
-        self._build_distance_bias = [
-            c for spec in specs if spec.block in _BUILD_DISTANCE_CHANNELS
-            for cols in (spec.forward, spec.reverse) if cols is not None
-            for c in range(cols.stop - len(_DISTANCE_BUCKETS), cols.stop)
-        ]
         self.relation_bias_mult = nn.Parameter(torch.zeros(cfg.num_layers, cfg.num_heads, column))
         # Per weight column and (query, key) cell: the input it multiplies there,
         # an index into the blocks' channels laid end to end, or the 0 after them.
@@ -527,11 +623,11 @@ class G1889TransformerNet(nn.Module):
         choice_slots = torch.from_numpy(get_choice_slots()).long()  # (phases, rows)
         named_rows = torch.from_numpy(get_named_rows()).long()  # (unified slots,)
         self._num_phases, num_rows = choice_slots.shape
-        self._features = slice(
-            int(ChoiceTable3.CHOICE3_SHARED),
-            int(ChoiceTable3.CHOICE3_WIDTH) - (0 if cfg.track_offers else len(_TRACK_OFFER_PHASE_SLOTS)),
-        )
-        self._num_features = self._features.stop - self._features.start
+        shared = int(ChoiceTable3.CHOICE3_SHARED)
+        assert int(ChoiceTable3.CHOICE3_PHASE) - shared == _BLOCK
+        self._num_features = _BLOCK + (_TRACK_OFFER_PHASE_SLOTS.stop if cfg.track_offers
+                                       else _TRACK_OFFER_PHASE_SLOTS.start)
+        self._features = slice(shared, shared + self._num_features)
         self._validate_policy_layout(choice_slots, named_rows, num_rows)
         valid = choice_slots >= 0
         self.register_buffer("_choice_slot_index", choice_slots.clamp_min(0), persistent=False)
@@ -556,12 +652,11 @@ class G1889TransformerNet(nn.Module):
         self.slot_embed = nn.Embedding(POLICY_LAYOUT.unified_dim, d)
         # W[phase]: the first layer over the shared and phase blocks. With
         # skip_repeats, only its rows for the slots read, of all phases in turn.
-        self._choice_slots_read = [
-            choice_slots_read(p, self._num_features, cfg.track_offers) if cfg.skip_repeats
-            else list(range(self._num_features)) for p in range(self._num_phases)
-        ]
-        read = [p * self._num_features + s for p, slots in enumerate(self._choice_slots_read) for s in slots]
+        read = [p * self._num_features + s for p, slots in enumerate(reads.choices) for s in slots]
         self.register_buffer("_choice_read", torch.tensor(read), persistent=False)
+        if self._ignores_planning:
+            kept = torch.tensor([float(not column.planning) for column in self._columns["choice_phase_weight"]])
+            self.register_buffer("_kept_choices", kept.view(self._num_phases, -1, 1), persistent=False)
         self.choice_phase_weight = nn.Parameter(
             torch.empty(1, len(read), d) if cfg.skip_repeats else torch.empty(self._num_phases, self._num_features, d)
         )
@@ -570,11 +665,6 @@ class G1889TransformerNet(nn.Module):
         # The MLP over [g, a, c, s, h_k]: one GELU hidden layer of the trunk's width.
         self.choice_hidden = nn.Linear(5 * d, d)
         self.choice_out = nn.Linear(d, 1)
-        # Each phase's W rows that build distance fills.
-        shared = int(ChoiceTable3.CHOICE3_PHASE) - int(ChoiceTable3.CHOICE3_SHARED)
-        self._build_distance_choice_rows = {
-            phase: [shared + s for s in slots] for phase, slots in _BUILD_DISTANCE_PHASE_SLOTS.items()
-        }
 
         # --- Value head: v1's, applied per player row ---
         self.value_head = nn.Sequential(
@@ -597,20 +687,6 @@ class G1889TransformerNet(nn.Module):
 
         self._init_weights()
 
-    def _slots_read(self, skip_repeats: bool) -> dict[str, list[int]]:
-        """Each row type's own slots that enter its projection: not slot 0, the key
-        mask, nor CENTER's tile slots, which are looked up, nor optional ones."""
-        unread = [slots for slots, read in ((_DIVIDEND_RECORD, self.cfg.dividend_record),
-                                            (_TRACK_OFFERS, self.cfg.track_offers)) if not read]
-        if skip_repeats:
-            unread += [_REPEATS, _ALWAYS_ZERO]
-        return {
-            name: [s for s in range(1, self._layout.parts[name].shape[1])
-                   if not (name == "CENTER" and s in (_CENTER_TILE, _CENTER_ROTATION))
-                   and not any(s in slots.get(name, ()) for slots in unread)]
-            for name in self._layout.row_types
-        }
-
     def _validate_policy_layout(self, choice_slots: torch.Tensor, named_rows: torch.Tensor, num_rows: int) -> None:
         """Choice row k of phase p is unified slot ``offsets[p] + k``, every
         slot is one row's, and no slot names a player row."""
@@ -632,7 +708,12 @@ class G1889TransformerNet(nn.Module):
     # ------------------------------------------------------------------
 
     def _parts(self, raw: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Each part of ``(B, input_size)`` rows, as a ``(B, *shape)`` view."""
+        """Each part of ``(B, input_size)`` rows, as ``(B, *shape)``, without
+        what this network ignores."""
+        return self._parts_of(raw * _match(self._kept_inputs, raw) if self._ignores_planning else raw)
+
+    def _parts_of(self, raw: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Each part, as a view."""
         return {
             name: raw[:, part.offset:part.offset + part.size].unflatten(1, part.shape)
             for name, part in self._layout.parts.items()
@@ -658,7 +739,9 @@ class G1889TransformerNet(nn.Module):
                 for sl in self._own_slices[name]
             ]
             for block, axis, other in self._row_pairs[name]:
-                values = parts[block] if axis == 0 else parts[block].transpose(1, 2)
+                values = parts[block][..., :self._reads.channels[block]]
+                if axis == 1:
+                    values = values.transpose(1, 2)
                 if dtype is not None and values.dtype != dtype:
                     values = values.to(dtype)
                 if other == _PLAYER:
@@ -735,13 +818,14 @@ class G1889TransformerNet(nn.Module):
         *,
         dtype: torch.dtype | None = None,
     ) -> dict[str, torch.Tensor]:
-        """Each pair block's ``(B, rows, rows, channels)`` bias inputs, once for
-        all layers: its channels, with build distance's as distance buckets."""
+        """``(B, rows, rows, channels)`` bias inputs of each pair block read, once
+        for all layers: its channels, with build distance's as distance buckets."""
         channels = {}
-        for block in self._layout.pairs:
-            values = parts[block]
-            bd = _BUILD_DISTANCE_CHANNELS.get(block)
-            if bd is not None:
+        for block, *_ in self._bias_specs:
+            count = self._reads.channels[block]
+            values = parts[block][..., :count]
+            bd = _BUILD_DISTANCE_CHANNELS.get(block, count)
+            if bd < count:
                 buckets = distance_buckets(values[..., bd])
                 # _layout asserts build distance is the block's last channel.
                 values = buckets if bd == 0 else torch.cat([values[..., :bd], buckets], dim=-1)
@@ -755,12 +839,13 @@ class G1889TransformerNet(nn.Module):
         ref: torch.Tensor,
     ) -> torch.Tensor:
         """All layers' finished SDPA masks, ``(B, L, H, T, T)``: zero but each
-        pair block's rectangles, both ways, and the hidden keys. One product:
+        pair block's rectangles, both ways, where the two of CORP x CENTER add
+        up, and the hidden keys. One product:
         every layer's and head's weights times each weight's channel laid out
         over the cells it applies to, 0 elsewhere."""
         L, H, columns = self.relation_bias_mult.shape
         B, T = ref.shape[0], self._layout.num_trunk_rows
-        flat = torch.cat([_match(channels[block], ref).flatten(1) for block in self._layout.pairs]
+        flat = torch.cat([_match(channels[block], ref).flatten(1) for block, *_ in self._bias_specs]
                          + [ref.new_zeros(B, 1)], dim=1)
         cells = flat.index_select(1, self._bias_cells).view(B, columns, T * T)
         weights = _match(self.relation_bias_mult, ref).flatten(0, 1).expand(B, -1, -1)
@@ -847,6 +932,8 @@ class G1889TransformerNet(nn.Module):
             size = self._num_phases * self._num_features
             weight = weight.new_zeros(size, weight.shape[2]).index_copy(0, self._choice_read, weight[0])
             weight = weight.unflatten(0, (self._num_phases, self._num_features))
+        elif self._ignores_planning:
+            weight = weight * _match(self._kept_choices, weight)
         weight = F.embedding(phase_idx, _match(weight.flatten(1), tokens)).unflatten(1, (self._num_features, -1))
         feat_term = torch.bmm(_match(choices[..., self._features], tokens), weight)
 
@@ -1030,8 +1117,8 @@ class G1889TransformerNet(nn.Module):
     # ------------------------------------------------------------------
 
     def _init_weights(self) -> None:
-        """GPT/LLaMA-style trunc-normal initialization, as v1, with zeros
-        where an input is not filled yet."""
+        """GPT/LLaMA-style trunc-normal initialization, as v1, with zeros for
+        what only ``planning_inputs`` fills."""
         for module in self.modules():
             if isinstance(module, (nn.Linear, nn.Embedding)):
                 nn.init.trunc_normal_(module.weight, std=0.02)
@@ -1045,66 +1132,47 @@ class G1889TransformerNet(nn.Module):
         nn.init.zeros_(self.relation_bias_mult)
         if self.aux_nw_head is not None:
             nn.init.trunc_normal_(cast(nn.Linear, self.aux_nw_head[2]).weight, std=0.01)
-        self._zero_unfilled_inputs()
+        with torch.no_grad():
+            for name, columns in self._columns.items():
+                weight = self.get_parameter(name)
+                # By input column, a view: W's are its rows.
+                weight = weight.flatten(0, 1) if name == "choice_phase_weight" else weight.movedim(-1, 0)
+                weight[[i for i, column in enumerate(columns) if column.planning]] = 0
+            self.hex_embed.weight[0] = 0  # code 0: no hex
 
     @torch.no_grad()
-    def _zero_unfilled_inputs(self) -> None:
-        """Zero the weights of inputs that are zero until a later step:
-        build distance's, in the row projections, the bias, and W, and the
-        hex embedding of code 0 (no hex). While their inputs are zero these
-        weights get no gradient and stay zero."""
-        for name, columns in self._build_distance_columns.items():
-            cast(nn.Linear, self.row_proj[name]).weight[:, columns] = 0
-        self.relation_bias_mult[:, :, self._build_distance_bias] = 0
-        for phase, rows in self._build_distance_choice_rows.items():
-            if self.cfg.skip_repeats:
-                flat = self._choice_read.new_tensor([phase * self._num_features + s for s in rows])
-                self.choice_phase_weight[0, torch.isin(self._choice_read, flat)] = 0
-            else:
-                self.choice_phase_weight[phase, rows] = 0
-        self.hex_embed.weight[0] = 0
-
-    def add_dividend_record(self, weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-        """The weights of a network without ``dividend_record``, for this one, which
-        has it: zero columns for the record, after its row's other slots and
-        before its pair slices, so that it plays the same until it trains."""
-        assert self.cfg.dividend_record, "this network does not read the dividend record"
-        return self._add_slots(weights, _DIVIDEND_RECORD)
-
-    def add_track_offers(self, weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-        """The same for a network without ``track_offers``, after
-        ``add_dividend_record`` if it lacks that too."""
-        assert self.cfg.track_offers, "this network does not read the lays on offer"
-        weights = self._add_slots(weights, _TRACK_OFFERS)
-        old = weights["choice_phase_weight"]
-        new = old.new_zeros(len(old), len(_TRACK_OFFER_PHASE_SLOTS), old.shape[2])
-        weights["choice_phase_weight"] = torch.cat([old, new], 1)
-        return weights
-
-    def _add_slots(self, weights: dict[str, torch.Tensor], added: dict[str, range]) -> dict[str, torch.Tensor]:
+    def weights_from(self, weights: dict[str, torch.Tensor], cfg: TransformerConfig | TrainingConfig,
+                     ) -> dict[str, torch.Tensor]:
+        """The weights of a network of ``cfg``'s options for this one, which has
+        them too, so that it plays the same until it trains: zero for what only
+        this one reads, and a repeated slot's, if only this one leaves it out,
+        added to those of the slots it repeats."""
+        for option in INPUT_OPTIONS:
+            assert getattr(self.cfg, option) or not getattr(cfg, option), f"this network needs {option} too"
         weights = dict(weights)
-        for name, slots in added.items():
-            own, rest = weights[f"row_proj.{name}.weight"].tensor_split([self._own_slots[name].index(slots.start)], 1)
-            weights[f"row_proj.{name}.weight"] = torch.cat([own, own.new_zeros(len(own), len(slots)), rest], 1)
+        for name, theirs in _columns(self._layout, _reads(self._layout, cfg)).items():
+            of_choices = name == "choice_phase_weight"
+            old = weights[name].flatten(0, 1) if of_choices else weights[name].movedim(-1, 0)
+            assert len(old) == len(theirs), f"{name} has {len(old)} input columns, expected {len(theirs)}"
+            index = {column.place: i for i, column in enumerate(self._columns[name])}
+            new = old.new_zeros(len(index), *old.shape[1:])
+            for (place, planning), weight in zip(theirs, old, strict=True):
+                if planning and not cfg.planning_inputs:
+                    continue  # ignored
+                for to, factor in ({place: 1.0} if place in index else self._repeated(place)).items():
+                    new[index[to]] += factor * weight
+            weights[name] = new.view_as(self.choice_phase_weight) if of_choices else new.movedim(0, -1).contiguous()
         return weights
 
-    def drop_repeats(self, weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-        """The same for a network without ``skip_repeats``, after the others: a
-        repeated slot's weights join those of the slot it repeats."""
-        assert self.cfg.skip_repeats, "this network reads the repeated slots"
-        weights = dict(weights)
-        for name, slots in self._slots_read(False).items():
-            weight = weights[f"row_proj.{name}.weight"].clone()
-            for slot, (other, factor) in _REPEATS.get(name, {}).items():
-                weight[:, slots.index(other)] += factor * weight[:, slots.index(slot)]
-            read = [slots.index(s) for s in self._own_slots[name]]
-            weights[f"row_proj.{name}.weight"] = weight[:, read + list(range(len(slots), weight.shape[1]))]
-        weight = weights["choice_phase_weight"].clone()
-        for phase, repeats in choice_repeats(self.cfg.track_offers).items():
-            for slot, (other, factor) in repeats.items():
-                weight[phase, other] += factor * weight[phase, slot]
-        weights["choice_phase_weight"] = weight.flatten(0, 1)[self._choice_read.to(weight.device)].unsqueeze(0)
-        return weights
+    def _repeated(self, place: tuple[str | int, ...]) -> dict[tuple[str | int, ...], float]:
+        """The places that a slot this network leaves out repeats, and their
+        factors; none for one that is always zero."""
+        group, slot = place
+        if isinstance(group, str):
+            repeats = _REPEATS.get(group, {})
+        else:
+            repeats = choice_repeats(group, track_offers=self.cfg.track_offers, planning_inputs=self.cfg.planning_inputs)
+        return {(group, other): factor for other, factor in repeats.get(cast(int, slot), {}).items()}
 
 
 def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889TransformerNet:
@@ -1128,6 +1196,7 @@ def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889Transforme
         zero_sum_values=config.zero_sum_values,
         dividend_record=config.dividend_record,
         track_offers=config.track_offers,
+        planning_inputs=config.planning_inputs,
         skip_repeats=config.skip_repeats,
         aux_nw_head=bool(getattr(config, "aux_nw_loss_weight", 0.0) > 0.0),
     ))

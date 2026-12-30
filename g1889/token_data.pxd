@@ -79,7 +79,7 @@ cpdef enum TileBlock:
 # its parts at the offsets below. Each row type's width:
 cpdef enum TokenWidth3:
     TW3_GLOBAL = 135
-    TW3_CORP = 82
+    TW3_CORP = 89
     TW3_PRIVATE = 15
     TW3_CENTER = 21
     TW3_PLAYER = 22
@@ -99,6 +99,7 @@ cpdef enum PairChannels3:
     CH3_CORP_PRIVATE = 1            # owns
     CH3_CORP_CENTER = 4             # token, reaches, on its routes, build distance
     CH3_CENTER_CENTER = 1           # build distance
+    CH3_BUILD_PRICE = 1             # of the way that CORP x CENTER's build distance counts
 
 # The choice table: a row a phase-local action, each row its integer columns,
 # the shared block, then the decision's phase block.
@@ -118,13 +119,14 @@ cpdef enum ChoiceTable3:
 cpdef enum InputOffset3:
     IN3_GLOBAL = 0
     IN3_CORP = 135
-    IN3_PRIVATE = 709
-    IN3_CENTER = 814
-    IN3_CORP_PRIVATE = 1339
-    IN3_CORP_CENTER = 1388
-    IN3_CENTER_CENTER = 2088
-    IN3_CHOICES = 2713
-    IN3_PLAYERS = 5289
+    IN3_PRIVATE = 758
+    IN3_CENTER = 863
+    IN3_CORP_PRIVATE = 1388
+    IN3_CORP_CENTER = 1437
+    IN3_CENTER_CENTER = 2137
+    IN3_BUILD_PRICE = 2762          # NUM_CORPS x NUM_RCS
+    IN3_CHOICES = 2937
+    IN3_PLAYERS = 5513
     IN3_PER_PLAYER = 57             # TW3_PLAYER + NUM_CORPS * 3 + NUM_PRIVATES * 2
 
 # ``get_named_rows``' entries besides a trunk row.

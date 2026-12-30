@@ -240,6 +240,11 @@ class TrainingConfig:
     # offer, and what each lay does to every corp's run (token-data-1889.md,
     # "The lays on offer"). Off, the inputs' slots for it stay zero.
     track_offers: bool = False
+    # nn/transformer-1889-v2.py reads what helps to plan ahead (token-data-1889.md,
+    # "The planning inputs"): build distance and what a route costs to build, a D
+    # trade-in, what a corp's next purchase takes, and what a token costs the
+    # rivals and the president's other corps. Off, the inputs' slots for it stay zero.
+    planning_inputs: bool = False
     # nn/transformer-1889-v2.py skips the input slots that repeat another or are
     # always zero (token-data-1889.md, "Repeated slots"). Off, it reads them all.
     skip_repeats: bool = False
@@ -539,18 +544,10 @@ class TrainingConfig:
             raise ValueError(
                 f"zero_sum_values must be bool, got {self.zero_sum_values!r}"
             )
-        if not isinstance(self.dividend_record, bool) or self.dividend_record and self.game != "1889":
-            raise ValueError(
-                f"dividend_record must be bool, and off but for game '1889', got {self.dividend_record!r}"
-            )
-        if not isinstance(self.track_offers, bool) or self.track_offers and self.game != "1889":
-            raise ValueError(
-                f"track_offers must be bool, and off but for game '1889', got {self.track_offers!r}"
-            )
-        if not isinstance(self.skip_repeats, bool) or self.skip_repeats and self.game != "1889":
-            raise ValueError(
-                f"skip_repeats must be bool, and off but for game '1889', got {self.skip_repeats!r}"
-            )
+        for name in ("dividend_record", "track_offers", "planning_inputs", "skip_repeats"):
+            value = getattr(self, name)
+            if not isinstance(value, bool) or value and self.game != "1889":
+                raise ValueError(f"{name} must be bool, and off but for game '1889', got {value!r}")
         if self.d_model < 1:
             raise ValueError(f"d_model must be >= 1, got {self.d_model}")
         if self.d_proj < 1:

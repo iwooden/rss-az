@@ -201,23 +201,23 @@ def test_init_takes_only_the_weights(tmp_path):
         torch.testing.assert_close(a, b, atol=1e-6, rtol=0)
 
 
-@pytest.mark.parametrize("option, name, first, count, refusal", [  # its slots' columns
-    ("dividend_record", "PLAYER", 19, 2, "read the dividend record"), ("track_offers", "CORP", 75, 4, "read the lays on offer"),
+@pytest.mark.parametrize("option, name, added", [  # the columns of its slots, and of a price for each center
+    ("dividend_record", "PLAYER", range(19, 21)), ("track_offers", "CORP", range(75, 79)),
+    ("planning_inputs", "CORP", [*range(75, 82), *range(189, 214)]),
 ])
-def test_init_can_add_optional_inputs_but_not_drop_them(tmp_path, option, name, first, count, refusal):
+def test_init_can_add_optional_inputs_but_not_drop_them(tmp_path, option, name, added):
     configs = [tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1, learning_rate=1e-12, weight_decay=0.0,
                            checkpoint_dir=str(tmp_path / str(read)), tensorboard_dir=str(tmp_path / "runs"),
                            **{option: read}) for read in (False, True)]
     ppo = tiny_ppo(iterations_per_epoch=1)
     before = train(configs[0], ppo, CPU).average
     after = train(configs[1], ppo, CPU, init=str(tmp_path / "False" / "checkpoint_epoch_0000.pt")).average
-    weights = [model.get_parameter(f"row_proj.{name}.weight") for model in (before, after)]
-    assert weights[1].shape[1] == weights[0].shape[1] + count
-    assert weights[1][:, first:first + count].abs().max() < 1e-6
-    kept = torch.cat([weights[1][:, :first], weights[1][:, first + count:]], 1)
-    torch.testing.assert_close(kept, weights[0], atol=1e-6, rtol=0)
+    old, new = (model.get_parameter(f"row_proj.{name}.weight") for model in (before, after))
+    kept = [column for column in range(new.shape[1]) if column not in added]
+    assert new[:, list(added)].abs().max() < 1e-6
+    torch.testing.assert_close(new[:, kept], old, atol=1e-6, rtol=0)
     refused = dataclasses.replace(configs[0], checkpoint_dir=str(tmp_path / "other"))
-    with pytest.raises(ValueError, match=refusal):
+    with pytest.raises(ValueError, match=f"this run needs {option} too"):
         train(refused, ppo, CPU, init=str(tmp_path / "True" / "checkpoint_epoch_0000.pt"))
 
 
@@ -291,8 +291,8 @@ def test_a_match_cancels_the_lead_its_positions_give(config, players, a_seats):
     assert result.value == pytest.approx(0, abs=1e-6) and result.standard_error == pytest.approx(0, abs=1e-6)
 
 
-@pytest.mark.parametrize("option, count", [("dividend_record", 2), ("track_offers", 4)])
-def test_networks_with_and_without_optional_inputs_play_a_match(config, option, count):
+@pytest.mark.parametrize("option, count, pairs", [("dividend_record", 2, 0), ("track_offers", 4, 0), ("planning_inputs", 7, 25)])
+def test_networks_with_and_without_optional_inputs_play_a_match(config, option, count, pairs):
     """Each reads the same vectors, which hold what either needs, and takes from them what its config says."""
     seen: dict[int, bool] = {}
     players = []
@@ -307,8 +307,8 @@ def test_networks_with_and_without_optional_inputs_play_a_match(config, option, 
         model.get_submodule("row_proj.CORP").register_forward_pre_hook(look)
         players.append(Player(str(read), model, own))
     result = play_match(players[0], players[1], games=6, positions=("q4",), num_workers=2)["q4"]
-    assert result.games == 6 and np.isfinite(result.value) and set(seen) == {197, 197 + count}
-    assert seen[197 + count]
+    assert result.games == 6 and np.isfinite(result.value) and set(seen) == {197, 197 + count + pairs}
+    assert seen[197 + count + pairs]
 
 
 def test_a_match_counts_every_game_and_seats_both_models(config):

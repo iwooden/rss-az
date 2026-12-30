@@ -50,8 +50,8 @@ def test_the_shapes_table_is_the_parts():
                 assert int(values.replace(',', '')) == math.prod(part.shape), part.name
         total = rows[-1]
         assert total[0] == 'Total' and _count(total[2], capacity) == get_input_size(capacity, layout_version=LAYOUT)
-    assert int(rows[-1][4].replace(',', '')) == get_input_size(5, layout_version=LAYOUT) == 5574
-    assert '5,460, 5,517, and 5,574 values' in DOC
+    assert int(rows[-1][4].replace(',', '')) == get_input_size(5, layout_version=LAYOUT) == 5798
+    assert '5,684, 5,741, and 5,798 values' in DOC
 
 
 def test_the_rows_table_is_the_trunk():
@@ -83,7 +83,7 @@ def test_the_pair_blocks_table_has_each_blocks_channels():
         assert listed == list(range(len(listed))), block
         assert len(listed) == int(PairChannels3[f'CH3_{block}']) == parts[block].shape[-1], block
         assert tuple(_count(d, 5) for d in shape.split('×')) == parts[block].shape, block
-    assert set(channels) == {'PLAYER_CORP', 'PLAYER_PRIVATE', 'CORP_PRIVATE', 'CORP_CENTER', 'CENTER_CENTER'}
+    assert set(channels) == {'PLAYER_CORP', 'PLAYER_PRIVATE', 'CORP_PRIVATE', 'CORP_CENTER', 'CENTER_CENTER', 'BUILD_PRICE'}
 
 
 def test_the_choice_tables_columns_and_phase_blocks():

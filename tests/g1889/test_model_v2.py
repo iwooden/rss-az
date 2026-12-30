@@ -17,8 +17,8 @@ distance's slots left zero.
   facts; identities, types, and the tile lookup.
 - **Pair blocks:** the bias is zero at initialization and changes nothing;
   each block reaches exactly its rectangles, both ways, with its own weights;
-  build distance contributes nothing and gets no gradient while zero, and
-  contributes once filled.
+  build distance contributes with ``planning_inputs``
+  (``test_planning_inputs.py`` has a network without it).
 - **The choice head:** a logit moves with its own choice row only; illegal
   and zero rows change no other logit; the phase's W is the one used; a final
   row reaches the choices that name it, and the context rows reach all; the
@@ -95,6 +95,7 @@ SEATS = range(2, 7)  # PLAYER: seats after the actor, one-hot
 SELECTIONS = {'CORP': (1, 2, 3), 'PRIVATE': (1, 2), 'CENTER': (1,), 'PLAYER': (1, *SEATS)}
 SUBJECT = {'PRIVATE': (1,), 'CORP': (2, 3), 'CENTER': (1,)}
 CENTER_TILE = (2, 3)
+PLANNING = (*range(70, 76), *range(82, 89))  # CORP's slots read only with planning_inputs
 OPTIONAL = {'CORP': range(76, 82), 'PLAYER': (20, 21)}  # test_dividend_record.py, test_track_offers.py
 UNPROJECTED = {'CENTER': CENTER_TILE, **OPTIONAL}
 PHASE_COLUMN = int(C.CHOICE3_PHASE)
@@ -104,7 +105,7 @@ BD_CORP_SLOTS = range(70, 76)
 BD_PHASE_SLOTS = {K.DPHASE_TRACK: range(26, 30), K.DPHASE_TILE: range(28, 37),
                   K.DPHASE_ER_BONUS: range(28, 37), K.DPHASE_TOKEN: range(5, 14)}
 NUM_TILE_CODES = get_tile_table().shape[0]
-PAIR_BLOCKS = ('CORP_PRIVATE', 'CORP_CENTER', 'CENTER_CENTER', 'PLAYER_CORP', 'PLAYER_PRIVATE')
+PAIR_BLOCKS = ('CORP_PRIVATE', 'CORP_CENTER', 'CENTER_CENTER', 'BUILD_PRICE', 'PLAYER_CORP', 'PLAYER_PRIVATE')
 
 
 def _parts(capacity: int) -> dict[str, Any]:
@@ -186,9 +187,8 @@ def inputs(request, groups) -> Inputs:
 
 def _scrambled(model):
     """Weights with scale: at initialization the bias is zero and the logits
-    are tiny, which would hide most of what these tests look for. Build
-    distance's weights are scrambled too; the hex embedding of code 0 stays
-    zero, as training leaves it (``padding_idx``)."""
+    are tiny, which would hide most of what these tests look for. The hex
+    embedding of code 0 stays zero, as training leaves it (``padding_idx``)."""
     for module in model.modules():
         if isinstance(module, (nn.Linear, nn.Embedding)):
             nn.init.normal_(module.weight, std=0.15)
@@ -207,16 +207,17 @@ def _new_model(capacity: int, zero_sum: bool = False, **sizes):
 
 
 @pytest.fixture(scope='module')
-def weights() -> dict[str, torch.Tensor]:
+def weights() -> dict[bool, dict[str, torch.Tensor]]:
+    """By whether the network reads the planning inputs."""
     torch.manual_seed(0)
-    return _scrambled(_new_model(5)).state_dict()
+    return {planning: _scrambled(_new_model(5, planning_inputs=planning)).state_dict() for planning in (False, True)}
 
 
 @pytest.fixture
 def model_for(weights):
-    def build(capacity: int, zero_sum: bool = False):
-        model = _new_model(capacity, zero_sum)
-        model.load_state_dict(weights)
+    def build(capacity: int, zero_sum: bool = False, planning: bool = False):
+        model = _new_model(capacity, zero_sum, planning_inputs=planning)
+        model.load_state_dict(weights[planning])
         return model
     return build
 
@@ -389,14 +390,14 @@ def _seat(x_row_players: torch.Tensor, i: int) -> bool:
     return bool(x_row_players[i, SEATS.start:SEATS.stop].sum() > 0.5)
 
 
-@pytest.mark.parametrize('capacity', (3, 5))
-def test_each_input_value_reaches_exactly_its_rows(capacity, groups, model_for):
+@pytest.mark.parametrize('capacity, planning', ((3, False), (5, True)))
+def test_each_input_value_reaches_exactly_its_rows(capacity, planning, groups, model_for):
     """A row slot reaches its own row, a pair-block value both of its rows (a
     player's value reaches the other row only from a seated player), and the
     choice table no row. Slot 0 reaches none. A seat slot turns the corps' and
     privates' player slices. The CENTER tile slots have their own test."""
     inputs = groups[f'capacity {capacity}']
-    model = model_for(capacity)
+    model = model_for(capacity, planning=planning)
     i = next(i for i, s in enumerate(inputs.samples) if s.num_players == 3 and s.phase == K.DPHASE_BUY_TRAIN)
     x = inputs.x[i:i + 1]
     players = inputs.part('PLAYER', x)[0]
@@ -421,7 +422,11 @@ def test_each_input_value_reaches_exactly_its_rows(capacity, groups, model_for):
                 if part.name == 'PLAYER' and slot in SEATS:
                     assert row in rows and rows - {row} <= set(range(CORP, CENTER)), (part.name, cell, rows)
                     continue
-                expected = set() if slot == 0 or slot in OPTIONAL.get(part.name, ()) else {row}
+                unread = slot == 0 or slot in OPTIONAL.get(part.name, ()) or (
+                    part.name == 'CORP' and slot in PLANNING and not planning)
+                expected = set() if unread else {row}
+            elif not planning and (part.name == 'BUILD_PRICE' or cell[2] == BD_CHANNELS.get(part.name)):
+                expected = set()
             else:
                 (a0, _), (b0, _) = part.rows
                 a, b = a0 + int(cell[0]), b0 + int(cell[1])
@@ -598,8 +603,8 @@ def test_at_initialization_the_bias_is_zero_and_changes_nothing(groups, model_fo
 
 def _with_build_distance(inputs: Inputs, seed: int = 5) -> torch.Tensor:
     """Synthetic build distance: closeness of every distance in the two
-    channels (CENTER x CENTER symmetric, its diagonal 0), CORP 70-75, and the
-    phase blocks' bd slots."""
+    channels (CENTER x CENTER symmetric, its diagonal 0), a price for each corp
+    and center, CORP 70-75, and the phase blocks' bd slots."""
     rng = np.random.default_rng(seed)
     x = inputs.x.clone()
     closeness = np.array([0, *((6 - d) / 6 for d in range(6))], np.float32)
@@ -607,6 +612,8 @@ def _with_build_distance(inputs: Inputs, seed: int = 5) -> torch.Tensor:
     corp_center[..., BD_CHANNELS['CORP_CENTER']] = torch.from_numpy(rng.choice(closeness, corp_center.shape[:3]))
     centers = np.triu(rng.choice(closeness, (len(x), D.NUM_RCS, D.NUM_RCS)), 1)
     inputs.part('CENTER_CENTER', x)[..., 0] = torch.from_numpy(centers + centers.transpose(0, 2, 1))
+    price = inputs.part('BUILD_PRICE', x)
+    price[:] = torch.from_numpy(rng.choice(np.arange(6, dtype=np.float32) * 0.8, price.shape))
     inputs.part('CORP', x)[..., list(BD_CORP_SLOTS)] = torch.rand(len(x), D.NUM_CORPS, len(BD_CORP_SLOTS))
     choices = inputs.part('CHOICES', x)
     for i, sample in enumerate(inputs.samples):
@@ -630,9 +637,10 @@ def test_each_block_reaches_exactly_its_rectangles_both_ways(groups, model_for):
     """With one layer's weights for one direction of one block, that layer's
     bias is the block's channels times them in its rectangle, queries of the
     direction's first type, and zero elsewhere, as are the other layers'; each
-    direction has its own weights. A block of one type is one rectangle."""
+    direction has its own weights. A block of one type is one rectangle, and
+    the two of CORP x CENTER add up."""
     inputs = groups['capacity 5']
-    model = model_for(5)
+    model = model_for(5, planning=True)
     x = _with_build_distance(inputs)
     layer = 1
     full = model.relation_bias_mult.data.clone()
@@ -658,12 +666,11 @@ def test_each_block_reaches_exactly_its_rectangles_both_ways(groups, model_for):
             assert expected[~hidden].abs().max() > 0.1
             seen.add((spec.block, q0))
     model.relation_bias_mult.data.copy_(full)
-    assert len(seen) == 9 and {spec.block for spec in model._bias_specs} == set(BD_CHANNELS) | {
-        'CORP_PRIVATE', 'PLAYER_CORP', 'PLAYER_PRIVATE'}
+    assert len(seen) == 11 and {spec.block for spec in model._bias_specs} == set(PAIR_BLOCKS)
     # The blocks' columns tile the multiplier.
     columns = sorted(c for spec in model._bias_specs for s in (spec.forward, spec.reverse) if s
                      for c in range(s.start, s.stop))
-    assert columns == list(range(model.relation_bias_mult.shape[-1])) == list(range(2 * (3 + 2 + 1 + 8) + 5))
+    assert columns == list(range(model.relation_bias_mult.shape[-1])) == list(range(2 * (3 + 2 + 1 + 8 + 1) + 5))
 
 
 def test_distance_buckets_are_one_hots_of_distance():
@@ -674,68 +681,36 @@ def test_distance_buckets_are_one_hots_of_distance():
     assert torch.equal(MODEL.distance_buckets(closeness.half().float()), expected)
 
 
-def _build_distance_weights(model) -> dict[str, torch.Tensor]:
-    """Every weight that reads build distance: CORP's and CENTER's
-    projection columns, the bias's bucket columns, and W's bd rows."""
-    out = {}
-    for name, columns in model._build_distance_columns.items():
-        if columns:
-            out[f'row_proj.{name}'] = model.row_proj[name].weight[:, columns]
-    out['relation_bias_mult'] = model.relation_bias_mult[:, :, model._build_distance_bias]
-    for phase, rows in model._build_distance_choice_rows.items():
-        out[f'W[{phase}]'] = model.choice_phase_weight[phase, rows]
-    return out
+def _planning_columns(model, name: str) -> list[int]:
+    return [i for i, column in enumerate(model._columns[name]) if column.planning]
 
 
-def test_build_distance_columns_are_the_contracts(model_for):
-    model = model_for(5)
-    columns = model._build_distance_columns
-    assert set(name for name, c in columns.items() if c) == {'CORP', 'CENTER'}
-    # CORP: its own 70-75, then channel 3 of each of its 25 centers (after its 7 privates).
-    assert columns['CORP'] == [s - 1 for s in BD_CORP_SLOTS] + [75 + 7 + 4 * r + 3 for r in range(D.NUM_RCS)]
-    # CENTER: channel 3 of each of its 7 corps, then every other center.
-    assert columns['CENTER'] == [18 + 4 * c + 3 for c in range(D.NUM_CORPS)] + list(range(18 + 28, 18 + 28 + 25))
-    assert {phase: [r - 7 for r in rows] for phase, rows in model._build_distance_choice_rows.items()} == {
-        p: list(s) for p, s in BD_PHASE_SLOTS.items()}
-    assert len(model._build_distance_bias) == 3 * 5
-
-
-def test_build_distance_contributes_nothing_and_learns_nothing_while_zero(groups, model_for):
-    """At initialization its weights are zero. With them scrambled, the
-    engine's zeros make the outputs those of zero weights, and the weights
-    get no gradient, whatever else is trained."""
-    inputs = groups['capacity 5']
-    assert all(not w.any() for w in _build_distance_weights(_new_model(5)).values())
-    model = model_for(5)
-    assert all(w.abs().min() > 0 for w in _build_distance_weights(model).values() if w.numel())
-    zeroed = copy.deepcopy(model)
-    zeroed._zero_unfilled_inputs()
-    for a, b in zip(_run(model, inputs.x, inputs.mask), _run(zeroed, inputs.x, inputs.mask), strict=True):
-        assert torch.equal(a, b)
-    model.train()
-    logits, values = model(inputs.x, torch.ones_like(inputs.mask))
-    (logits.sum() + values.square().sum()).backward()
-    grads = {
-        **{f'row_proj.{name}': model.row_proj[name].weight.grad[:, columns]
-           for name, columns in model._build_distance_columns.items() if columns},
-        'relation_bias_mult': model.relation_bias_mult.grad[:, :, model._build_distance_bias],
-        **{f'W[{phase}]': model.choice_phase_weight.grad[phase, rows]
-           for phase, rows in model._build_distance_choice_rows.items()},
-    }
-    assert all(not g.any() for g in grads.values()), [k for k, g in grads.items() if g.any()]
-    assert model.relation_bias_mult.grad.abs().sum() > 0 and model.choice_phase_weight.grad.abs().sum() > 0
+def test_the_planning_columns_are_the_contracts(model_for):
+    """CORP's own slots are followed by its privates', centers', and players'
+    slices, CENTER's by its corps', the other centers', and its corps' prices."""
+    model = model_for(5, planning=True)
+    corp = [69, 70, 71, 72, 73, 74, *range(75, 82)]  # 82-88 come after 1-75: it reads no 76-81
+    corp += [82 + 7 + 4 * r + 3 for r in range(D.NUM_RCS)] + list(range(82 + 7 + 100, 82 + 7 + 100 + 25))
+    center = [18 + 4 * c + 3 for c in range(D.NUM_CORPS)] + list(range(18 + 28, 18 + 28 + 25 + 7))
+    want = {'GLOBAL': [], 'CORP': corp, 'PRIVATE': [], 'CENTER': center, 'PLAYER': []}
+    assert {name: _planning_columns(model, f'row_proj.{name}.weight') for name in want} == want
+    # CORP x PRIVATE's 2; CORP x CENTER's 3 and 5 buckets, twice; the centers' 5; the price, twice.
+    assert _planning_columns(model, 'relation_bias_mult') == [*range(5, 10), *range(13, 18), *range(18, 23), 23, 24]
+    slots = {**BD_PHASE_SLOTS, K.DPHASE_TOKEN: range(5, 18), K.DPHASE_DIVIDEND: range(7, 8)}
+    features = model.choice_phase_weight.shape[1]
+    assert _planning_columns(model, 'choice_phase_weight') == sorted(
+        p * features + 7 + s for p, of_phase in slots.items() for s in of_phase)
 
 
 def test_build_distance_contributes_once_filled(groups, model_for):
-    """Filled, it moves the outputs through scrambled weights, and from
-    initialization its weights get gradient."""
+    """Filled, it moves the outputs through scrambled weights: the channels
+    both of a pair's rows, CORP 70-75 its own, and the bias both ways."""
     inputs = groups['capacity 5']
     x = _with_build_distance(inputs)
-    model = model_for(5)
+    model = model_for(5, planning=True)
     base = _run(model, inputs.x, inputs.mask)
     filled = _run(model, x, inputs.mask)
     assert (filled[0] - base[0])[inputs.mask].abs().max() > 0.1 and (filled[1] - base[1]).abs().max() > 0.01
-    # Each input moves its rows: the channels both of a pair's rows, CORP 70-75 its own.
     with torch.inference_mode():
         moved = (model._embed_rows(model._parts(x)) - model._embed_rows(model._parts(inputs.x))).abs().sum(-1) > 1e-5
     assert moved[:, CORP:PRIVATE].all() and moved[:, CENTER:PLAYER].all() and not moved[:, PRIVATE:CENTER].any()
@@ -743,18 +718,6 @@ def test_build_distance_contributes_once_filled(groups, model_for):
     assert changed[:, :, CORP:PRIVATE, CENTER:PLAYER].any() and changed[:, :, CENTER:PLAYER, CORP:PRIVATE].any()
     assert changed[:, :, CENTER:PLAYER, CENTER:PLAYER].any()
     assert not changed[:, :, :CORP].any() and not changed[:, :, PLAYER:].any()
-
-    fresh = _new_model(5).train()
-    logits, values = fresh(x, torch.ones_like(inputs.mask))
-    (logits.sum() + values.square().sum()).backward()
-    grads = {
-        **{name: fresh.row_proj[name].weight.grad[:, columns]
-           for name, columns in fresh._build_distance_columns.items() if columns},
-        'relation_bias_mult': fresh.relation_bias_mult.grad[:, :, fresh._build_distance_bias],
-        **{f'W[{phase}]': fresh.choice_phase_weight.grad[phase, rows]
-           for phase, rows in fresh._build_distance_choice_rows.items()},
-    }
-    assert all(g.abs().sum() > 0 for g in grads.values()), [k for k, g in grads.items() if not g.any()]
 
 
 # =============================================================================
@@ -967,7 +930,7 @@ def test_the_module_contract(capacity):
     spec = get_model_input_spec(config)
     assert MODEL.INPUT_LAYOUT_VERSION == spec.layout_version == model.cfg.layout_version == 3
     size = get_input_size(capacity, layout_version=LAYOUT)
-    assert (spec.input_size, spec.num_tokens, spec.token_dim) == (size, 0, 0) == (5289 + 57 * capacity, 0, 0)
+    assert (spec.input_size, spec.num_tokens, spec.token_dim) == (size, 0, 0) == (5513 + 57 * capacity, 0, 0)
     assert (spec.policy_dim, spec.value_dim, spec.num_players, spec.game) == (UNIFIED, capacity, capacity, '1889')
     assert (model.cfg.num_players, model.cfg.input_size, model.cfg.num_trunk_rows) == (capacity, size, 40 + capacity)
     assert (model.cfg.d_model, model.cfg.num_heads, model.cfg.num_layers) == (D_MODEL, NUM_HEADS, NUM_LAYERS)
@@ -996,7 +959,7 @@ def test_build_model_asserts_the_spec(field, value):
 def test_the_forward_checks_its_inputs(groups):
     inputs = groups['capacity 5']
     model = _new_model(5)
-    with pytest.raises(AssertionError, match=r'inputs shape must be \(batch, 5574\)'):
+    with pytest.raises(AssertionError, match=r'inputs shape must be \(batch, 5798\)'):
         _run(model, inputs.x[:, :-1], inputs.mask)
     with pytest.raises(AssertionError, match='legal_mask must be bool'):
         _run(model, inputs.x, inputs.mask.to(torch.uint8))
@@ -1011,10 +974,10 @@ def test_construction_checks_the_parts(monkeypatch):
     def drifted(max_players, *, layout_version):
         parts = list(real(max_players, layout_version=layout_version))
         corp = next(i for i, p in enumerate(parts) if p.name == 'CORP')
-        parts[corp] = parts[corp]._replace(shape=(7, 83))
+        parts[corp] = parts[corp]._replace(shape=(7, 90))
         return tuple(parts)
     monkeypatch.setattr(MODEL, 'get_input_parts', drifted)
-    with pytest.raises(AssertionError, match='part PRIVATE at 709, expected 716'):
+    with pytest.raises(AssertionError, match='part PRIVATE at 758, expected 765'):
         MODEL.G1889TransformerNet(MODEL.TransformerConfig(d_model=D_MODEL, num_layers=1))
 
 
@@ -1062,7 +1025,7 @@ def test_checkpoints_rebuild_through_build_model(tmp_path, weights, groups):
     inputs = groups['capacity 5']
     config = _config(zero_sum_values=True)
     model = create_model(config)
-    model.load_state_dict(weights)
+    model.load_state_dict(weights[False])
     path = tmp_path / 'checkpoint.pt'
     save_checkpoint(path=path, epoch=0, model=model, trainer_state={'global_step': 0}, config=config,
                     metrics={}, buffer_stats={'size': 0, 'capacity': 0})
@@ -1113,8 +1076,8 @@ def test_the_optimizer_groups_hold_every_parameter_once(optimizer):
 
 
 def test_every_parameter_learns(groups, model_for):
-    """A training step's graph reaches every parameter: every weight but
-    build distance's columns and the hex embedding's row 0 gets gradient."""
+    """A training step's graph reaches every parameter: every weight but the
+    ignored columns and the hex embedding's row 0 gets gradient."""
     inputs = groups['capacity 5']
     model = model_for(5, zero_sum=True).train()
     logits, values = model(inputs.x, torch.ones_like(inputs.mask))
@@ -1122,7 +1085,7 @@ def test_every_parameter_learns(groups, model_for):
     for name, parameter in model.named_parameters():
         assert parameter.grad is not None and parameter.grad.abs().sum() > 0, name
     columns = model.relation_bias_mult.grad.abs().sum((0, 1))
-    unfilled = set(model._build_distance_bias)
+    unfilled = {c for c, column in enumerate(model._columns['relation_bias_mult']) if column.planning}
     assert all((columns[c] > 0) != (c in unfilled) for c in range(len(columns)))
     assert not model.hex_embed.weight.grad[0].any() and model.hex_embed.weight.grad[1:].abs().sum(1).gt(0).sum() > 40
     assert (model.slot_embed.weight.grad.abs().sum(1) > 0).all()

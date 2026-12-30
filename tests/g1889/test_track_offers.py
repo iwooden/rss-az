@@ -310,10 +310,7 @@ def test_a_network_that_starts_to_read_them_plays_as_it_did(states, had, reads):
     after = cast(Any, create_model(replace(CONFIG, **reads, track_offers=True)))
     for parameter in before.parameters():  # at initialization the logits are tiny
         torch.nn.init.normal_(parameter, std=0.15)
-    weights = before.state_dict()
-    if had != reads:
-        weights = after.add_dividend_record(weights)
-    after.load_state_dict(after.add_track_offers(weights))
+    after.load_state_dict(after.weights_from(before.state_dict(), replace(CONFIG, **had)))
     with torch.inference_mode():
         want = before(blank, legal)
         for model in (before, after):
@@ -333,5 +330,5 @@ def test_a_network_that_starts_to_read_them_plays_as_it_did(states, had, reads):
 def test_only_1889_s_layout_3_has_them():
     with pytest.raises(ValueError, match='track_offers'):
         TrainingConfig(track_offers=True)
-    with pytest.raises(ValueError, match='track_offers needs a packed layout, not layout 2'):
+    with pytest.raises(ValueError, match='track_offers and planning_inputs need a packed layout, not layout 2'):
         get_model_input_spec(replace(READ, model_path='nn/transformer-1889-v1.py'))

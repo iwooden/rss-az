@@ -71,14 +71,18 @@ from g1889.data.tables cimport (
     HEX_EXIT_MASK, HEX_HOME_CORP, HEX_NEIGHBOR, HEX_RC, HEX_TRACK_SLOT, LABEL_NONE, MARKET_NO_CERT_LIMIT,
     MARKET_PRICE, MARKET_TYPE, MARKET_UNLIMITED, MAX_CITY_SLOTS, MAX_CORP_TOKENS, MAX_LAY_CANDIDATES, MAX_PLAYERS,
     NUM_CORPS, NUM_GAME_PHASES, NUM_HEXES, NUM_PAIRS, NUM_PAR_PRICES, NUM_PORT_LAYS, NUM_PRIVATES, NUM_RCS, NUM_SIDES,
-    NUM_SUPPLY_TILES, NUM_TILES, NUM_TOKEN_HEXES, NUM_TRACK_HEXES, NUM_TRAIN_TYPES, PAIR_A, PAIR_B, PAR_COL, PAR_PRICE,
-    PAR_ROW, PHASE_ON_TRAIN, PHASE_ORS, PHASE_TILE_COLORS, PHASE_TRAIN_LIMIT, PORT_LAY_HEX, PORT_LAY_ROT, PORT_TILE,
-    PRIVATE_DR, PRIVATE_MF, PRIVATE_VALUE, RC_HEX, RC_NONE, TERRAIN_MOUNTAIN, TERRAIN_WATER, TILE_BLOCKS_LAY,
-    TILE_COLOR, TILE_COST, TILE_COUNT, TILE_EXITS, TILE_LABEL, TILE_MASK, TILE_PATH_COUNT, TILE_PATHS, TILE_RC,
-    TILE_REVENUE, TILE_SLOTS, TILE_TERRAIN, TOKEN_HEXES, TRACK_HEXES, TRAIN_PRICE, TRAIN_RUSTS_ON, UPG_ROT, UPG_START,
-    UPG_TILE,
+    NUM_SUPPLY_TILES, NUM_TILES, NUM_TOKEN_HEXES, NUM_TRACK_HEXES, NUM_TRADE_IN_TYPES, NUM_TRAIN_TYPES, PAIR_A, PAIR_B,
+    PAR_COL, PAR_PRICE, PAR_ROW, PHASE_ON_TRAIN, PHASE_ORS, PHASE_TILE_COLORS, PHASE_TRAIN_LIMIT, PORT_LAY_HEX,
+    PORT_LAY_ROT, PORT_TILE, PRIVATE_DR, PRIVATE_MF, PRIVATE_VALUE, RC_HEX, RC_NONE, TERRAIN_MOUNTAIN, TERRAIN_WATER,
+    TILE_BLOCKS_LAY, TILE_COLOR, TILE_COST, TILE_COUNT, TILE_EXITS, TILE_LABEL, TILE_MASK, TILE_PATH_COUNT, TILE_PATHS,
+    TILE_RC, TILE_REVENUE, TILE_SLOTS, TILE_TERRAIN, TOKEN_HEXES, TRACK_HEXES, TRADE_IN_TYPE, TRAIN_PRICE,
+    TRAIN_RUSTS_ON, UPG_ROT, UPG_START, UPG_TILE,
 )
 from g1889.entities.bank cimport bank_broken, bank_cash
+from g1889.entities.build cimport (
+    BUILD_CAP, LAY_COST, BuildMap, build_distances, build_distances_after, build_from, build_prices,
+    build_token_centers,
+)
 from g1889.entities.corp cimport (
     PRESIDENT_SHARES, corp_cash, corp_emergency_sale, corp_floated, corp_floated_mask, corp_ipo_shares, corp_par_index,
     corp_paid, corp_par_price, corp_pool_shares, corp_president, corp_token_price, corp_tokens_left, corp_withheld,
@@ -1609,8 +1613,10 @@ cdef void _fill_player2(GameState state, float* row, int i, const _Context* x, b
 # pair blocks, and the choice table at the InputOffset3 offsets. The rows
 # keep layout 2's slots where token-data-1889.md says so: each is filled by
 # layout 2's fill into a scratch row and copied through a slot map, so the
-# two layouts cannot drift apart. Build distance's slots and channels are
-# zero until it lands (v2-design §10, step 6).
+# two layouts cannot drift apart. What only some networks read is zero unless
+# asked for: the lays on offer (track_offers), and build distance, the D
+# trade-in, what the next purchase takes, and a token's effects by owner
+# (planning_inputs, whose fills are given a ``_Build3``, NULL without it).
 
 cdef enum:
     # GLOBAL: 1-89 are layout 2's
@@ -1629,14 +1635,24 @@ cdef enum:
     T3_RUSTS_NEXT = 5
     T3_STARTS_PHASE = 6
 
-    # CORP: 0-69 are layout 2's (CORP3_FROM2), and 70-75 build distance's
+    # CORP: 0-69 are layout 2's (CORP3_FROM2)
     C3_KEPT = 70
+    C3_BUILD_COUNTS = 70            # + distance - 1, of 1, 2, 3; to 75 only with planning_inputs
+    C3_BUILD_REVENUE = 73           # + distance - 1, of 1, 2
+    C3_BUILD_NEAREST = 75
     C3_WITHHELD = 76                # / COUNT_DIV, as the three below
     C3_PAID = 77
     C3_OFFER_NOW = 78               # its best lay (offers.pxd), only with track_offers
     C3_OFFER_NEXT = 79
     C3_OFFER_COST = 80
     C3_OFFER = 81
+    C3_TRADE_GAIN = 82              # its D trade-in; these too only with planning_inputs
+    C3_TRADE_PRICE = 83
+    C3_TRADE_SHORTFALL = 84
+    C3_ORS = 85                     # its next purchase
+    C3_ORS_LASTING = 86
+    C3_PAYBACK = 87
+    C3_NET = 88
 
     # PLAYER: 0-19 are layout 2's (PLAYER3_FROM2)
     PL3_KEPT = 20
@@ -1656,9 +1672,10 @@ cdef enum:
     PC3_SOLD = 2
     PP3_OWNS = 0                    # PLAYER x PRIVATE
     PP3_BID = 1
-    CC3_TOKEN = 0                   # CORP x CENTER; 3 is build distance's
+    CC3_TOKEN = 0                   # CORP x CENTER
     CC3_REACHES = 1
     CC3_ROUTE = 2
+    CC3_BUILD = 3                   # only with planning_inputs, as CENTER x CENTER's one channel
 
 # Layout 2's slot behind each layout 3 slot of the rows that keep them.
 cdef int CORP3_FROM2[70]            # C3_KEPT: CORP 0-14, 20-53, 56-76 (15-19, 54, 55 leave the row)
@@ -1713,31 +1730,36 @@ def _set_profile3(int skip):
     scripts; 0, the default, fills everything. Bits: 1 the whole table, 2
     TRACK's best over candidates (17-25 stay but 18-25), 4 TOKEN's other
     corps' solves (0-3), 8 BUY_TRAIN's source previews, 16 TRACK 24-25 (other
-    corps' reach), 32 TRACK 19 (the next train), and with track_offers 64
-    CORP 78-81, 128 slots 37-40 (the other corps' runs)."""
+    corps' reach), 32 TRACK 19 (the next train); with track_offers 64
+    CORP 78-81, 128 slots 37-40 (the other corps' runs); and with
+    planning_inputs 256 TRACK 26-29 (build distance after each lay), 512 CORP
+    82-88 (the purchases)."""
     global _PROFILE3
     _PROFILE3 = skip
 
 
 cdef int _fill_inputs3(GameState state, GameState a, GameState b, float* out, int num_players,
-                       int max_players, bint offers) except -1:
+                       int max_players, bint offers, bint planning) except -1:
     """Layout 3's packed vector: the parts and nogil choices in one nogil block,
     falling back to the GIL only for phases that still call ``apply_alone``."""
     cdef _Context x
     cdef _Reach reaches[7]          # NUM_CORPS
+    cdef _Build3 distances
+    cdef _Build3* build = &distances if planning else NULL
     cdef int handled
     with nogil:
-        _fill_parts3(state, a, out, num_players, max_players, offers, &x, reaches)
-        handled = _fill_choices3_nogil(state, a, b, out + <int>IN3_CHOICES, &x, reaches, offers, _PROFILE3)
+        _fill_parts3(state, a, out, num_players, max_players, offers, build, &x, reaches)
+        handled = _fill_choices3_nogil(state, a, b, out + <int>IN3_CHOICES, &x, reaches, offers, build, _PROFILE3)
     if not handled:
         return _fill_choices3_gil(state, a, b, out + <int>IN3_CHOICES, &x, _PROFILE3)
     return 0
 
 
 cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_players, int max_players,
-                       bint offers, _Context* x, _Reach* reaches) noexcept nogil:
+                       bint offers, _Build3* build, _Context* x, _Reach* reaches) noexcept nogil:
     """Layout 3's prologue (layout 2's), the context ``x``, each corp's reach
-    in ``reaches``, and every part but the choice table, which is left zero."""
+    in ``reaches``, the build distances in ``build`` unless it is NULL, and
+    every part but the choice table, which is left zero."""
     cdef float source[109]          # TOKEN_DIM_2: one layout 2 row
     cdef Offer offer[7]             # NUM_CORPS
     cdef float* row
@@ -1778,6 +1800,10 @@ cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_p
     for r in range(<int>NUM_RCS):
         _fill_center3(state, out + <int>IN3_CENTER + r * <int>TW3_CENTER, r, x)
     _fill_pairs3(state, out, num_players, max_players)
+    if build != NULL:
+        _fill_build3(state, out, x, build)
+        if not (_PROFILE3 & P3_NO_PURCHASES):
+            _fill_purchases3(state, scratch, out, x)
     for i in range(num_players):
         memset(source, 0, sizeof(source))
         _fill_player2(state, source, i, x, True)
@@ -1848,9 +1874,9 @@ cdef void _fill_center3(GameState state, float* row, int r, const _Context* x) n
 
 
 cdef void _fill_pairs3(GameState state, float* out, int num_players, int max_players) noexcept nogil:
-    """The pair blocks, [first type][second type][channel]. A padded seat's
-    entries and a hidden private's (out of play or closed) are zero, and so
-    are build distance's channels. Reads the caches raw, after the prologue."""
+    """The pair blocks, [first type][second type][channel], but for build
+    distance's channels. A padded seat's entries and a hidden private's (out of
+    play or closed) are zero. Reads the caches raw, after the prologue."""
     cdef float* player_corp = out + <int>IN3_PLAYERS + max_players * <int>TW3_PLAYER
     cdef float* player_private = player_corp + max_players * <int>NUM_CORPS * <int>CH3_PLAYER_CORP
     cdef float* cell
@@ -1878,6 +1904,113 @@ cdef void _fill_pairs3(GameState state, float* out, int num_players, int max_pla
             cell[CC3_TOKEN] = hex_tokens(state, h) >> c & 1
             cell[CC3_REACHES] = (graph_entry(state, c, h) & <int>GRAPH_NODE) != 0
             cell[CC3_ROUTE] = route_hex(state, c, h)
+
+
+# The state's build distances (1889/build-distance-design.md), which its lays
+# and tokens are measured against.
+cdef struct _Build3:
+    BuildMap map
+    uint32_t tokens[7]              # NUM_CORPS: the centers with the corp's tokens
+    uint8_t corp[7][25]             # NUM_CORPS x NUM_RCS: each corp's distances
+    int revenue[25]                 # each center's now
+
+
+cdef inline float _closeness(int distance) noexcept nogil:
+    """1 for a center joined now, down to 1/6 at BUILD_CAP lays; 0 past it."""
+    return (<int>BUILD_CAP + 1 - distance) / <float>(BUILD_CAP + 1) if distance <= <int>BUILD_CAP else 0
+
+
+cdef void _fill_build3(GameState state, float* out, const _Context* x, _Build3* build) noexcept nogil:
+    """``build``, and from it CENTER x CENTER, CORP x CENTER 3, BUILD_PRICE, and
+    CORP 70-75."""
+    cdef float* row
+    cdef int counts[6]              # BUILD_CAP + 1: the unreached centers at each distance,
+    cdef int revenue[6]             # and their revenue
+    cdef uint8_t prices[25]         # NUM_RCS
+    cdef int a, b, c, r, d
+    build_distances(state, &build.map)
+    for a in range(<int>NUM_RCS):
+        build.revenue[a] = map_revenue(state, RC_HEX[a], x.game_phase, False)
+        for b in range(<int>NUM_RCS):
+            if a != b:
+                out[<int>IN3_CENTER_CENTER + a * <int>NUM_RCS + b] = \
+                    _closeness(build.map.centers[a * <int>NUM_RCS + b])
+    for c in range(<int>NUM_CORPS):
+        build.tokens[c] = build_token_centers(state, c)
+        build_from(build.map.centers, build.tokens[c], build.corp[c])
+        build_prices(state, &build.map, c, build.tokens[c], prices)
+        if not build.tokens[c]:
+            continue
+        memset(counts, 0, sizeof(counts))
+        memset(revenue, 0, sizeof(revenue))
+        for r in range(<int>NUM_RCS):
+            d = build.corp[c][r]
+            out[<int>IN3_BUILD_PRICE + c * <int>NUM_RCS + r] = prices[r] * <int>LAY_COST / PRICE_DIV
+            if d <= <int>BUILD_CAP:
+                out[<int>IN3_CORP_CENTER + (c * <int>NUM_RCS + r) * <int>CH3_CORP_CENTER + <int>CC3_BUILD] = _closeness(d)
+                counts[d] += 1
+                revenue[d] += build.revenue[r]
+        row = out + <int>IN3_CORP + c * <int>TW3_CORP
+        for d in range(1, 4):
+            row[C3_BUILD_COUNTS + d - 1] = counts[d] / 10.0
+        for d in range(1, 3):
+            row[C3_BUILD_REVENUE + d - 1] = revenue[d] / 300.0
+        d = 1
+        while d <= <int>BUILD_CAP and not counts[d]:
+            d += 1
+        row[C3_BUILD_NEAREST] = d / <float>(BUILD_CAP + 1)
+
+
+cdef int _trade_in_type(GameState state, int corp) noexcept nogil:
+    """The train the corp would trade in for a D, whatever its cash and room:
+    of its 4s, 5s, and 6s the lowest, which never earns less than trading a
+    longer one. -1 with none, or while the depot sells no D."""
+    cdef int i
+    if trains_depot_types(state) >> <int>D_TRAIN & 1:
+        for i in range(<int>NUM_TRADE_IN_TYPES):
+            if corp_train_count(state, corp, TRADE_IN_TYPE[i]):
+                return TRADE_IN_TYPE[i]
+    return -1
+
+
+cdef inline float _ors_until(int price, int cash, int route) noexcept nogil:
+    """The ORs of withholding ``route`` until ``cash`` reaches ``price``, /5, at most 1."""
+    cdef int missing = max(price - cash, 0)
+    if missing == 0:
+        return 0
+    return min((missing + route - 1) // route, 5) / <float>5 if route > 0 else 1
+
+
+cdef void _fill_purchases3(GameState state, GameState scratch, float* out, const _Context* x) noexcept nogil:
+    """CORP 82-88, of the floated corps: the D trade-in, then what the next
+    purchase takes and brings, which is the next train, or without room for it
+    the trade-in."""
+    cdef float ors = 10 * out[<int>IN3_GLOBAL + <int>G2_BANK_ORS]
+    cdef float* row
+    cdef int c, now, cash, traded, trade_price, trade_gain, price, gain
+    cdef int lasting = 0            # the cheapest type left that never rusts
+    while depot_count(state, lasting) == 0 or _rust_phase(lasting) >= 0:
+        lasting += 1
+    for c in range(<int>NUM_CORPS):
+        if not corp_floated(state, c):
+            continue
+        row = out + <int>IN3_CORP + c * <int>TW3_CORP
+        now, cash = _route_now(state, c), corp_cash(state, c)
+        traded = _trade_in_type(state, c)
+        trade_price = trade_gain = 0
+        if traded >= 0:
+            trade_price = trade_in_price(traded)
+            trade_gain = route_max_after_purchase(state, scratch, c, <int>D_TRAIN, traded) - now
+        row[C3_TRADE_GAIN] = trade_gain / PRICE_DIV
+        row[C3_TRADE_PRICE] = trade_price / MONEY_DIV
+        row[C3_TRADE_SHORTFALL] = max(trade_price - cash, 0) / MONEY_DIV
+        price, gain = trade_price, trade_gain
+        if x.next_type >= 0 and corp_train_total(state, c) < x.limit:
+            price, gain = TRAIN_PRICE[x.next_type], _route_next(state, c) - now
+        row[C3_ORS] = _ors_until(price, cash, now) if price else 1
+        row[C3_ORS_LASTING] = _ors_until(min(TRAIN_PRICE[lasting], trade_price or TRAIN_PRICE[lasting]), cash, now)
+        row[C3_PAYBACK] = min(price / (10 * <float>gain), 1) if gain > 0 else 1
+        row[C3_NET] = (gain * ors - price) / MONEY_DIV
 
 
 # =============================================================================
@@ -1942,6 +2075,10 @@ cdef enum:
     TK_AVAILABLE = 23
     TK_OTHERS = 24
     TK_OTHER_CENTERS = 25
+    TK_BUILD_ONE = 26               # to 29 only with planning_inputs
+    TK_BUILD_TWO = 27
+    TK_BUILD_FARTHER = 28
+    TK_BUILD_OTHERS_FARTHER = 29
     # TILE and ER_BONUS: 0-20 are the paths added
     TL_COPIES = 21
     TL_HEXES = 22
@@ -1950,6 +2087,7 @@ cdef enum:
     TL_AVAILABLE = 25
     TL_OTHERS = 26
     TL_OTHER_CENTERS = 27
+    TL_BUILD = 28                   # + the BD_ slots, only with planning_inputs
     # TRACK, TILE, and ER_BONUS, only with track_offers: past every slot a network without it reads
     LY_RIVALS = 37                  # the rivals' runs, now and with the next train,
     LY_OWN = 39                     # and the president's other corps'
@@ -1965,11 +2103,25 @@ cdef enum:
     TO_NEXT_LOST = 2
     TO_NEXT_LARGEST = 3
     TO_FREE = 4
+    TO_BUILD = 5                    # + the BD_ slots, only with planning_inputs
+    TO_RIVALS = 14                  # the rivals' losses, now and with the next train,
+    TO_OWN = 16                     # and the actor's other corps', only with planning_inputs
+    # What a lay or a token does to the build distances
+    BD_ONE = 0
+    BD_TWO = 1
+    BD_CLOSER = 2
+    BD_REVENUE = 3
+    BD_FARTHER = 4
+    BD_OTHERS_CLOSER = 5
+    BD_OTHERS_FARTHER = 6
+    BD_PAIRS_CLOSER = 7
+    BD_PAIRS_FARTHER = 8
     # DIVIDEND
     DI_PER_SHARE = 0
     DI_TOTAL = 1
     DI_SHORTFALL = 2
     DI_RIVALS = 3                   # + seats after the actor - 1
+    DI_TRADE_SHORTFALL = 7          # only with planning_inputs
     # BUY_TRAIN, SELECT_TRAIN, and TRAIN_PRICE
     TN_TYPE = 0                     # + train type
     TN_PRICE = 6
@@ -1992,6 +2144,8 @@ cdef enum:
     P3_TRACK_NO_NEXT = 32
     P3_NO_OFFERS = 64
     P3_NO_OTHERS_RUNS = 128
+    P3_TRACK_NO_BUILD = 256
+    P3_NO_PURCHASES = 512
 
     GAIN_UNSET = -32768             # a SELECT_TRAIN choice's gain not yet solved
 
@@ -2006,6 +2160,74 @@ cdef struct _TrainOption:
     int others_rusted               # and these of the other corps'
     int seller                      # a corp's train: the seller's Δ route max
     int contribution                # the president's, in an emergency
+
+
+# What one lay or token does to the build distances, against the row's
+# (1889/build-distance-design.md §4.3).
+cdef struct _BuildOutcome:
+    int one                         # the corp's unreached centers brought to 1 lay,
+    int two                         # and to 2,
+    int closer                      # and brought closer at 3 or more;
+    int revenue                     # the revenue now of the first
+    int farther                     # its centers put farther or cut off
+    int others_closer               # the other corps' brought closer to within 3 lays,
+    int others_farther              # and those within 3 put farther
+    int pairs_closer                # the map's pairs of centers brought closer,
+    int pairs_farther               # and put farther
+
+
+cdef void _build_outcome(GameState state, GameState after, int hex, int corp, _Build3* build,
+                         _BuildOutcome* o) noexcept nogil:
+    """``after`` is ``state`` with one lay or ``corp``'s token at ``hex``."""
+    cdef uint8_t centers[625]       # NUM_RCS x NUM_RCS
+    cdef uint8_t now[25]            # NUM_RCS
+    cdef int a, b, c, r, i, d, before
+    memset(o, 0, sizeof(o[0]))
+    build_distances_after(state, after, hex, &build.map, centers)
+    for a in range(<int>NUM_RCS):
+        for b in range(a):
+            i = a * <int>NUM_RCS + b
+            o.pairs_closer += centers[i] < build.map.centers[i]
+            o.pairs_farther += centers[i] > build.map.centers[i]
+    if not (o.pairs_closer or o.pairs_farther) and build_token_centers(after, corp) == build.tokens[corp]:
+        return                      # no corp's distance has changed
+    for c in range(<int>NUM_CORPS):
+        build_from(centers, build_token_centers(after, c), now)
+        for r in range(<int>NUM_RCS):
+            before, d = build.corp[c][r], now[r]
+            if c != corp:
+                o.others_closer += d < before and d <= 3
+                o.others_farther += d > before and before <= 3
+            elif d > before:
+                o.farther += 1
+            elif d < before:
+                if d == 1:
+                    o.one += 1
+                    o.revenue += build.revenue[r]
+                elif d == 2:
+                    o.two += 1
+                elif d >= 3:
+                    o.closer += 1
+
+
+cdef void _fill_build_outcome(float* block, const _BuildOutcome* o) noexcept nogil:
+    block[BD_ONE] = o.one / 5.0
+    block[BD_TWO] = o.two / 5.0
+    block[BD_CLOSER] = o.closer / 10.0
+    block[BD_REVENUE] = o.revenue / 200.0
+    block[BD_FARTHER] = o.farther / 10.0
+    block[BD_OTHERS_CLOSER] = o.others_closer / 20.0
+    block[BD_OTHERS_FARTHER] = o.others_farther / 20.0
+    block[BD_PAIRS_CLOSER] = o.pairs_closer / 50.0
+    block[BD_PAIRS_FARTHER] = o.pairs_farther / 50.0
+
+
+cdef inline void _lay_build_outcome(GameState state, GameState scratch, const _LayBase* b, int tile, int rotation,
+                                    _Build3* build, _BuildOutcome* o) noexcept nogil:
+    """``_build_outcome`` of the lay, tried on ``scratch``."""
+    copy_row(scratch, state)
+    map_put_tile(scratch, b.hex, tile, rotation, 0)  # the scratch caches are not read
+    _build_outcome(state, scratch, b.hex, b.corp, build, o)
 
 
 cdef inline int _route_now(GameState state, int corp) noexcept nogil:
@@ -2193,7 +2415,7 @@ cdef int _fill_buy_preview3_nogil(GameState state, GameState a, GameState b, flo
 
 
 cdef int _fill_choices3_nogil(GameState state, GameState a, GameState b, float* table, const _Context* x,
-                              const _Reach* reaches, bint offers, int skip) except -1 nogil:
+                              const _Reach* reaches, bint offers, _Build3* build, int skip) except -1 nogil:
     """Fill every nogil-capable decision phase's choice table; return 1 if
     handled, or 0 if the caller should run ``_fill_choices3_gil``.
 
@@ -2217,13 +2439,13 @@ cdef int _fill_choices3_nogil(GameState state, GameState a, GameState b, float* 
     if phase < 0 or skip & P3_NO_CHOICES:
         return 1
     if phase == DPHASE_TRACK:
-        _fill_track3(state, a, table, x, reaches, offers, skip)
+        _fill_track3(state, a, table, x, reaches, offers, build, skip)
         return 1
     if phase == DPHASE_TILE or phase == DPHASE_ER_BONUS:
-        _fill_lays3(state, a, table, x, reaches, offers, skip)
+        _fill_lays3(state, a, table, x, reaches, offers, build, skip)
         return 1
     if phase == DPHASE_TOKEN:
-        _fill_tokens3(state, a, b, table, x, skip)
+        _fill_tokens3(state, a, b, table, x, build, skip)
         return 1
     if phase == DPHASE_AUCTION or phase == DPHASE_BID:
         return 0
@@ -2262,7 +2484,7 @@ cdef int _fill_choices3_nogil(GameState state, GameState a, GameState b, float* 
             new_counts = _cell_counts_for_limit(r, col)
             if old_counts != new_counts and certs_before:
                 shared[SH_CERTS] = (certs_before if new_counts else -certs_before) / <float>CERT_LIMIT[x.num_players]
-            _fill_dividend3(state, block, x, payout)
+            _fill_dividend3(state, block, x, payout, build != NULL)
         return 1
     if phase == DPHASE_BUY_TRAIN:
         for i in range(9):
@@ -2486,14 +2708,16 @@ cdef void _fill_private_block3(GameState state, float* block, int corp, int p, i
     block[BP_LEFT] = (corp_cash(state, corp) - price) / MONEY_DIV
 
 
-cdef void _fill_dividend3(GameState state, float* block, const _Context* x, bint payout) noexcept nogil:
+cdef void _fill_dividend3(GameState state, float* block, const _Context* x, bint payout, bint planning) noexcept nogil:
     """DIVIDEND's outcome for the operating corp's revenue r: what a payout
     pays (_fill_dividend's rounding) and what either leaves toward the next
-    train."""
+    train, and with ``planning`` toward the D trade-in."""
     cdef int c = x.corp
     cdef int revenue = turn_route_revenue(state)
     cdef int pool = _payout(corp_pool_shares(state, c), revenue)
     cdef int total = pool
+    cdef int cash = corp_cash(state, c) + (pool if payout else revenue)
+    cdef int traded = _trade_in_type(state, c) if planning else -1
     cdef int i
     if payout:
         block[DI_PER_SHARE] = _payout(1, revenue) / PRICE_DIV
@@ -2503,8 +2727,9 @@ cdef void _fill_dividend3(GameState state, float* block, const _Context* x, bint
         for i in range(1, x.num_players):
             block[DI_RIVALS + i - 1] = _payout(player_shares(state, (x.actor + i) % x.num_players, c), revenue) / PRICE_DIV
     if x.limit - corp_train_total(state, c) > 0 and x.next_type >= 0:
-        block[DI_SHORTFALL] = max(TRAIN_PRICE[x.next_type] - corp_cash(state, c) - (pool if payout else revenue),
-                                  0) / MONEY_DIV
+        block[DI_SHORTFALL] = max(TRAIN_PRICE[x.next_type] - cash, 0) / MONEY_DIV
+    if traded >= 0:
+        block[DI_TRADE_SHORTFALL] = max(trade_in_price(traded) - cash, 0) / MONEY_DIV
 
 
 cdef inline bint _better_lay(const _LayOutcome* o, const _LayOutcome* best) noexcept nogil:
@@ -2531,16 +2756,18 @@ cdef void _fill_others_runs(GameState state, GameState scratch, const LayMap* m,
 
 
 cdef void _fill_track3(GameState state, GameState scratch, float* table, const _Context* x,
-                       const _Reach* reaches, bint offers, int skip) noexcept nogil:
+                       const _Reach* reaches, bint offers, _Build3* build, int skip) noexcept nogil:
     """TRACK's hex rows: the hex's HEX 86-101 slots, its candidates' count
     and lay cost, and each of 18-25 the best of its own over the candidates'
-    TILE outcomes. With ``offers``, also the best lay's own outcome, and the
-    other corps' runs after it. TRACK_PASS leaves its row zero."""
+    TILE outcomes, as of 26-29 with ``build``. With ``offers``, also the best
+    lay's own outcome, and the other corps' runs after it. TRACK_PASS leaves
+    its row zero."""
     cdef LayCandidate candidates[15]  # MAX_LAY_CANDIDATES
     cdef uint8_t touched[52]        # NUM_HEXES
     cdef bint have_touched = False
     cdef _LayBase base
     cdef _LayOutcome o, top
+    cdef _BuildOutcome distances, nearest
     cdef LayMap m
     cdef Lay lays[15]
     cdef Lay best[45]               # NUM_TRACK_HEXES: each hex's best lay, and its phase block
@@ -2617,6 +2844,18 @@ cdef void _fill_track3(GameState state, GameState scratch, float* table, const _
             block[TK_BEST_REVENUE] = top.reach_revenue / PRICE_DIV
             blocks[num_best] = block
             num_best += 1
+        if build != NULL and not (skip & P3_TRACK_NO_BUILD):
+            nearest.one = nearest.two = nearest.others_farther = 0
+            nearest.farther = <int>NUM_RCS
+            for j in range(n):
+                _lay_build_outcome(state, scratch, &base, candidates[j].tile, candidates[j].rotation, build, &distances)
+                nearest.one, nearest.two = max(nearest.one, distances.one), max(nearest.two, distances.two)
+                nearest.farther = min(nearest.farther, distances.farther)
+                nearest.others_farther = max(nearest.others_farther, distances.others_farther)
+            block[TK_BUILD_ONE] = nearest.one / 5.0
+            block[TK_BUILD_TWO] = nearest.two / 5.0
+            block[TK_BUILD_FARTHER] = nearest.farther / 10.0
+            block[TK_BUILD_OTHERS_FARTHER] = nearest.others_farther / 20.0
     if num_best and not (skip & P3_NO_OTHERS_RUNS):
         _fill_others_runs(state, scratch, &m, x, best, num_best, blocks)
 
@@ -2628,14 +2867,16 @@ cdef void _load_lays(Lay* lays, int hex, const LayCandidate* candidates, int cou
 
 
 cdef void _fill_lays3(GameState state, GameState scratch, float* table, const _Context* x,
-                      const _Reach* reaches, bint offers, int skip) noexcept nogil:
+                      const _Reach* reaches, bint offers, _Build3* build, int skip) noexcept nogil:
     """TILE's rows and ER_BONUS's candidate rows, each lay tried on the
     scratch state (``_lay_outcome``), as layout 2's CANDIDATE rows; with
-    ``offers``, also the other corps' runs after it. The corp pays the lay
-    cost at TILE; ER's seller pays nothing. ER_BONUS_PASS leaves its row zero."""
+    ``offers``, also the other corps' runs after it, and with ``build`` what it
+    does to the build distances. The corp pays the lay cost at TILE; ER's
+    seller pays nothing. ER_BONUS_PASS leaves its row zero."""
     cdef LayCandidate candidates[15]  # MAX_LAY_CANDIDATES
     cdef _LayBase base
     cdef _LayOutcome o
+    cdef _BuildOutcome distances
     cdef LayMap m
     cdef Lay lays[15]
     cdef float* blocks[15]
@@ -2679,21 +2920,27 @@ cdef void _fill_lays3(GameState state, GameState scratch, float* table, const _C
         block[TL_AVAILABLE] = o.route_available
         block[TL_OTHERS] = o.grown / <float>(NUM_CORPS - 1)
         block[TL_OTHER_CENTERS] = o.gained / 50.0
+        if build != NULL:
+            _lay_build_outcome(state, scratch, &base, tile, rotation, build, &distances)
+            _fill_build_outcome(block + <int>TL_BUILD, &distances)
     if offers and not (skip & P3_NO_OTHERS_RUNS):
         _fill_others_runs(state, scratch, &m, x, lays, count, blocks)
 
 
 cdef void _fill_tokens3(GameState state, GameState a, GameState b, float* table, const _Context* x,
-                        int skip) noexcept nogil:
+                        _Build3* build, int skip) noexcept nogil:
     """TOKEN's hex rows, nogil. TOKEN_PASS leaves its row zero. Each legal
     token hex places the token directly on ``a`` via ``map_put_token`` (with
     closed-form treasury delta ``-price``): the corp's own token only adds
     routes through its city (``solve_routes_via``), and other corps lose
-    routes only where the token fills the city's last slot."""
+    routes only where the token fills the city's last slot. With ``build``,
+    also what the token does to the build distances, and those losses by
+    owner."""
     cdef int c = x.corp
     cdef int price, route, with_next, route_after, next_after, i, k, h
     cdef bint room, starts, have_touched = False
     cdef uint8_t touched[52]        # NUM_HEXES
+    cdef _BuildOutcome distances
     cdef float* row
     cdef float* shared
     if c < 0 or corp_tokens_left(state, c) <= 0:
@@ -2722,8 +2969,11 @@ cdef void _fill_tokens3(GameState state, GameState a, GameState b, float* table,
         else:
             route_after = next_after = solve_routes_via(a, c, h, route, -1, 0, NULL)
         if not (skip & P3_NO_TOKEN_OTHERS):
-            _token_losses3(state, a, b, row + <int>CHOICE3_PHASE, c, h, touched, &have_touched)
+            _token_losses3(state, a, b, row + <int>CHOICE3_PHASE, x, h, build != NULL, touched, &have_touched)
         row[<int>CHOICE3_PHASE + TO_FREE] = map_free_slots(a, h) / <float>MAX_CITY_SLOTS
+        if build != NULL:
+            _build_outcome(state, a, h, c, build, &distances)
+            _fill_build_outcome(row + <int>CHOICE3_PHASE + <int>TO_BUILD, &distances)
         if starts:  # last: the purchase changes ``a``
             trains_set_count(a, c, x.next_type, corp_train_count(a, c, x.next_type) + 1)
             phase_on_train_bought(a, x.next_type)
@@ -2733,16 +2983,21 @@ cdef void _fill_tokens3(GameState state, GameState a, GameState b, float* table,
         shared[SH_NEXT] = (next_after - with_next) / PRICE_DIV
 
 
-cdef void _token_losses3(GameState state, GameState after, GameState scratch, float* block, int corp,
-                         int hex, uint8_t* touched, bint* have_touched) noexcept nogil:
+cdef void _token_losses3(GameState state, GameState after, GameState scratch, float* block, const _Context* x,
+                         int hex, bint by_owner, uint8_t* touched, bint* have_touched) noexcept nogil:
     """TOKEN 0-3: what the other corps lose, now and with their next train,
-    where the token makes the city block them and their networks touch it.
+    where the token makes the city block them and their networks touch it; and
+    ``by_owner``, TOKEN 14-17.
     A corp whose current best routes do not use ``hex`` (``route_hex``) loses
     nothing now without solving."""
     cdef int o, now, lost, next_lost
-    cdef int total = 0, largest = 0, next_total = 0, next_largest = 0
+    cdef int largest = 0, next_largest = 0
+    cdef int total[2]               # the rivals', and the actor's other corps'
+    cdef int next_total[2]
+    cdef bint own
+    total[0] = total[1] = next_total[0] = next_total[1] = 0
     for o in range(<int>NUM_CORPS):
-        if o == corp or not map_blocked_for(after, hex, o) or map_blocked_for(state, hex, o):
+        if o == x.corp or not map_blocked_for(after, hex, o) or map_blocked_for(state, hex, o):
             continue
         if not have_touched[0]:
             map_touch_masks(state, touched)
@@ -2759,14 +3014,20 @@ cdef void _token_losses3(GameState state, GameState after, GameState scratch, fl
             # fresh so ``route_max_after_purchase`` inside ``_with_next3`` reuses it.
             after._data[LAYOUT.global_offset + GLOBALS.route_dirty] &= <int16_t>~(1 << o)
         next_lost = _route_next(state, o) - _with_next3(after, scratch, o, now)
-        total += lost
+        own = corp_president(state, o) == x.actor
+        total[own] += lost
         largest = max(largest, lost)
-        next_total += next_lost
+        next_total[own] += next_lost
         next_largest = max(next_largest, next_lost)
-    block[TO_LOST] = total / PRICE_DIV
+    block[TO_LOST] = (total[0] + total[1]) / PRICE_DIV
     block[TO_LARGEST] = largest / PRICE_DIV
-    block[TO_NEXT_LOST] = next_total / PRICE_DIV
+    block[TO_NEXT_LOST] = (next_total[0] + next_total[1]) / PRICE_DIV
     block[TO_NEXT_LARGEST] = next_largest / PRICE_DIV
+    if by_owner:
+        block[TO_RIVALS] = total[0] / PRICE_DIV
+        block[TO_RIVALS + 1] = next_total[0] / PRICE_DIV
+        block[TO_OWN] = total[1] / PRICE_DIV
+        block[TO_OWN + 1] = next_total[1] / PRICE_DIV
 
 
 cdef int _train_gain(GameState state, GameState scratch, int buyer, int action_id, int* gains) noexcept nogil:
@@ -2921,6 +3182,7 @@ def get_input_parts(int max_players, *, int layout_version):
                   (corps, centers)),
         InputPart('CENTER_CENTER', <int>IN3_CENTER_CENTER, (<int>NUM_RCS, <int>NUM_RCS, <int>CH3_CENTER_CENTER),
                   (centers, centers)),
+        InputPart('BUILD_PRICE', <int>IN3_BUILD_PRICE, (<int>NUM_CORPS, <int>NUM_RCS, <int>CH3_BUILD_PRICE), (corps, centers)),
         InputPart('CHOICES', <int>IN3_CHOICES, (<int>CHOICE3_ROWS, <int>CHOICE3_WIDTH), ()),
         InputPart('PLAYER', <int>IN3_PLAYERS, (max_players, <int>TW3_PLAYER), (players,)),
         InputPart('PLAYER_CORP', player_corp, (max_players, <int>NUM_CORPS, <int>CH3_PLAYER_CORP), (players, corps)),
@@ -2930,12 +3192,12 @@ def get_input_parts(int max_players, *, int layout_version):
 
 
 def fill_inputs(GameState state, float[::1] buffer, int max_players=0, *, int layout_version,
-                bint track_offers=False, bint train_price_keep_one=False):
+                bint track_offers=False, bint planning_inputs=False, bint train_price_keep_one=False):
     """Fill ``buffer``, exactly ``get_input_size(max_players)`` long, with
     ``state``'s packed vector; ``max_players`` 0 is the state's player count.
-    ``track_offers`` fills the slots that only networks with it read, which
-    are otherwise zero. ``train_price_keep_one``, on here or in ``state``,
-    is the engine option the prices of a train are offered under.
+    ``track_offers`` and ``planning_inputs`` fill the slots that only networks
+    with them read, which are otherwise zero. ``train_price_keep_one``, on here
+    or in ``state``, is the engine option the prices of a train are offered under.
     The refreshed caches are written into the state's row, as the token
     fills write them."""
     cdef int num_players = turn_num_players(state)
@@ -2948,13 +3210,14 @@ def fill_inputs(GameState state, float[::1] buffer, int max_players=0, *, int la
     pair = _scratch3_pair(state)
     state.train_price_keep_one = own or train_price_keep_one
     try:
-        _fill_inputs3(state, <GameState>pair[0], <GameState>pair[1], &buffer[0], num_players, max_players, track_offers)
+        _fill_inputs3(state, <GameState>pair[0], <GameState>pair[1], &buffer[0], num_players, max_players, track_offers,
+                      planning_inputs)
     finally:
         state.train_price_keep_one = own
 
 
 def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0, *, int layout_version,
-                      bint track_offers=False, train_price_keep_one=False):
+                      bint track_offers=False, bint planning_inputs=False, train_price_keep_one=False):
     """Fill ``buffer[i]`` from ``state_arrays[i]``: writable raw rows, which
     may mix player counts. ``max_players`` 0 takes the capacity the buffer's
     width gives. Raw rows hold no engine options: ``train_price_keep_one`` is
@@ -2970,6 +3233,8 @@ def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0
     cdef GameState view = None, a = None, b = None
     cdef _Context x
     cdef _Reach reaches[7]          # NUM_CORPS
+    cdef _Build3 distances
+    cdef _Build3* build = &distances if planning_inputs else NULL
     cdef const uint8_t[:] keep_one
     _check_input_layout(layout_version)
     if n == 0:
@@ -3007,10 +3272,10 @@ def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0
                     view._data = ptrs[i]
                     view.max_players = cur_cap
                     view.train_price_keep_one = keep_one[i]
-                    _fill_parts3(view, a, &buffer[i, 0], turn_num_players(view), max_players, track_offers, &x,
-                                 reaches)
+                    _fill_parts3(view, a, &buffer[i, 0], turn_num_players(view), max_players, track_offers, build,
+                                 &x, reaches)
                     handled = _fill_choices3_nogil(
-                        view, a, b, &buffer[i, <int>IN3_CHOICES], &x, reaches, track_offers, _PROFILE3
+                        view, a, b, &buffer[i, <int>IN3_CHOICES], &x, reaches, track_offers, build, _PROFILE3
                     )
                     if not handled:
                         break
@@ -3128,7 +3393,8 @@ assert <int>IN3_GLOBAL == 0 and IN3_CORP == IN3_GLOBAL + TW3_GLOBAL and IN3_PRIV
 assert IN3_CENTER == IN3_PRIVATE + NUM_PRIVATES * TW3_PRIVATE and IN3_CORP_PRIVATE == IN3_CENTER + NUM_RCS * TW3_CENTER
 assert IN3_CORP_CENTER == IN3_CORP_PRIVATE + NUM_CORPS * NUM_PRIVATES * CH3_CORP_PRIVATE
 assert IN3_CENTER_CENTER == IN3_CORP_CENTER + NUM_CORPS * NUM_RCS * CH3_CORP_CENTER
-assert IN3_CHOICES == IN3_CENTER_CENTER + NUM_RCS * NUM_RCS * CH3_CENTER_CENTER
+assert IN3_BUILD_PRICE == IN3_CENTER_CENTER + NUM_RCS * NUM_RCS * CH3_CENTER_CENTER
+assert IN3_CHOICES == IN3_BUILD_PRICE + NUM_CORPS * NUM_RCS * CH3_BUILD_PRICE
 assert IN3_PLAYERS == IN3_CHOICES + CHOICE3_ROWS * CHOICE3_WIDTH
 assert IN3_PER_PLAYER == TW3_PLAYER + NUM_CORPS * CH3_PLAYER_CORP + NUM_PRIVATES * CH3_PLAYER_PRIVATE
 assert <int>TRUNK3_GLOBAL == 0 and TRUNK3_CORP == 1 and TRUNK3_PRIVATE == TRUNK3_CORP + NUM_CORPS
@@ -3137,12 +3403,15 @@ assert <int>CHOICE3_ROWS == <int>MAX_ACTION_SIZE and CHOICE3_SHARED == CHOICE3_R
 assert CHOICE3_PHASE == CHOICE3_SHARED + 7 and CHOICE3_PHASE + CHOICE3_PHASE_WIDTH == CHOICE3_WIDTH
 assert <int>G3_TRAINS == <int>TW2_GLOBAL and G3_TRAINS + G3_TRAIN_SLOTS * NUM_TRAIN_TYPES == G3_REFERENCE
 assert T3_STARTS_PHASE + 1 == G3_TRAIN_SLOTS and G3_REVENUE + 1 == TW3_GLOBAL
-assert len(_CORP3_FROM2) == C3_KEPT and C3_KEPT + 6 == C3_WITHHELD and max(_CORP3_FROM2) + 1 == TW2_CORP
+assert len(_CORP3_FROM2) == C3_KEPT == C3_BUILD_COUNTS and max(_CORP3_FROM2) + 1 == TW2_CORP
+assert C3_BUILD_NEAREST + 1 == C3_WITHHELD and CC3_BUILD + 1 == CH3_CORP_CENTER
 assert len(_PRIVATE3_FROM2) == TW3_PRIVATE and max(_PRIVATE3_FROM2) == P_PORT_USED
 assert len(_PLAYER3_FROM2) == PL3_KEPT and max(_PLAYER3_FROM2) + 1 == TW2_PLAYER
-assert C3_PAID + 1 == C3_OFFER_NOW and C3_OFFER + 1 == TW3_CORP and PL3_PAID + 1 == TW3_PLAYER
+assert C3_PAID + 1 == C3_OFFER_NOW and C3_OFFER + 1 == C3_TRADE_GAIN and C3_NET + 1 == TW3_CORP
+assert PL3_PAID + 1 == TW3_PLAYER
 assert CE3_HEX + H_UPGRADES_ANY_PHASE + 1 - H_D_REVENUE == TW3_CENTER
 assert LY_OWN + 2 == TK_BEST_ROUTE and TK_BEST_REVENUE + 1 == CHOICE3_PHASE_WIDTH
+assert TL_BUILD + BD_PAIRS_FARTHER + 1 == LY_RIVALS and TO_BUILD + BD_PAIRS_FARTHER + 1 == TO_RIVALS
 # The fills' buffers are sized with literals.
 assert NUM_TRACK_HEXES == 45
 assert MAX_LAY_CANDIDATES == 15 and NUM_CORPS == 7 and MAX_ACTION_SIZE == 46

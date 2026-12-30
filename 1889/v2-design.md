@@ -390,7 +390,10 @@ auxiliary targets; live play. RSS does not change, and
 [`build-distance-design.md`](build-distance-design.md) Sections 3 and 5 as
 written, and this document replaces that design's Sections 4 and 6 (where its
 outputs go). Layout 3 has the slots from the start, zero until the module
-lands (Section 10, step 6).
+lands (Section 10, step 6). **It landed on 2026-12-30,** as one group of
+optional inputs with others, `planning_inputs`
+([`token-data-1889.md`](../token-data-1889.md), "The planning inputs"): the
+slots are filled when a network reads them, and are zero otherwise.
 
 ## 4. Token layout 3
 
@@ -697,10 +700,10 @@ entity facts on fixture states.
 
 | Part | Values at capacity 5 |
 |---|---|
-| Rows (GLOBAL 135, 7 CORP × 82, 7 PRIVATE × 15, 25 CENTER × 21, 5 PLAYER × 22) | 1,449 |
-| Pair blocks (4.3) | 1,549 |
+| Rows (GLOBAL 135, 7 CORP × 89, 7 PRIVATE × 15, 25 CENTER × 21, 5 PLAYER × 22) | 1,498 |
+| Pair blocks (4.3), and the 7 × 25 build prices | 1,724 |
 | Choice table (46 × 56) | 2,576 |
-| Total | 5,574, or 11.1 KB as fp16 |
+| Total | 5,798, or 11.6 KB as fp16 |
 
 Against about 37 KB today. The parts that grow with the player count come
 last, so every other offset is the same at every capacity. Types are packed at their own widths; nothing is
@@ -813,7 +816,7 @@ From 2.6's measurements; the profile of v2 itself is Section 9's:
 | 3 | `nn/transformer-1889-v2.py` | Section 6's Tests |
 | 4 | The packed input through the adapter, evaluator, eval server, trainer | Section 7's Tests; a smoke run with a resume |
 | 5 | Offline parity and the profile (Section 9, items 1 and 2) | v2 within v1's seed spread by phase, or the user's decision on what it is short of |
-| 6 | Build distance: `g1889/entities/build.pyx`, its CORP summaries, the distance channels of the two CENTER pair blocks, and its choice slots | build-distance-design Section 5's Tests; gated as its Section 9 says |
+| 6 | Build distance: `g1889/entities/build.pyx`, its CORP summaries, the distance channels of the two CENTER pair blocks, and its choice slots | build-distance-design Section 5's Tests; gated as its Section 9 says. Built 2026-12-30, with `planning_inputs` |
 
 Steps 1-3 can be checked on v1's saved buffer before any self-play runs.
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import math
 import random
-from typing import Any, cast
 
 import numpy as np
 import torch
@@ -49,7 +48,6 @@ class Opponents:
         own = {name: getattr(config, name) for name in loaded[0][1]}
         self.side_options = [own, *(options for _, options in loaded)] if any(o != own for _, o in loaded) else []
         self.weights = [weight for _, weight in ppo.opponents]
-        self.track_offers = any(cast(Any, model).cfg.track_offers for model in self.models)
         self.rng = random.Random(f"{seed}/opponents")
         # Its own, so that the seating does not depend on the temperatures.
         self.temperature_rng = random.Random(f"{seed}/temperatures")

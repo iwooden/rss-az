@@ -53,7 +53,7 @@ def checkpoints(tmp_path_factory) -> dict[str, Path]:
         "v2": V2_CONFIG,
         "v2b": V2B_CONFIG,
         "record": dataclasses.replace(V2B_CONFIG, dividend_record=True),
-        "offers": dataclasses.replace(V2B_CONFIG, track_offers=True),
+        "offers": dataclasses.replace(V2B_CONFIG, track_offers=True, planning_inputs=True),
     }
     for seed, (name, config) in enumerate(configs.items()):
         torch.manual_seed(seed)
@@ -157,7 +157,7 @@ def test_v0_and_v1_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch,
     assert [(e.layout_version, e.token_dim, e.terminal_rank_tau) for e in evaluators] == [(1, 108, 0.0), (2, 109, 0.05)]
 
 
-@pytest.mark.parametrize("reader, row, slots", [("record", "PLAYER", {54, 56}), ("offers", "CORP", {197, 201})])
+@pytest.mark.parametrize("reader, row, slots", [("record", "PLAYER", {54, 56}), ("offers", "CORP", {197, 201 + 7 + 25})])
 def test_networks_with_and_without_optional_inputs_share_a_game(checkpoints, monkeypatch, capsys, reader, row, slots):
     """Each reading what its config says."""
     widths: list[set[int]] = []
@@ -228,7 +228,7 @@ def test_v1_and_v2_share_a_game_each_on_its_own_layout(checkpoints, monkeypatch,
     mean, played = _groups(r"\[0\] vs \[1\]: (\d\.\d+) ± \d\.\d+  \((\d+) games\)", out)
     assert 0 <= float(mean) <= 1 and int(played) == 2
 
-    assert fills == [{("tokens", 2, 109)}, {("vectors", 3, 5574)}]
+    assert fills == [{("tokens", 2, 109)}, {("vectors", 3, 5798)}]
     assert trunk_rows == [{80}, {45}]
     assert arguments == [{3}, {2}]
     assert [(e.layout_version, e.input_spec.packed, e.terminal_rank_tau) for e in evaluators] == [

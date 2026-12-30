@@ -10,7 +10,7 @@ playouts at every player count and capacity from 3 to 5):
   state through the entity, map, market, and solver APIs written from
   token-data-1889.md's tables, not from the fill's helpers;
 - **hidden and zero:** privates out of play or closed, padded seats, and
-  build distance's slots and channels are zero;
+  what the fill was not asked for (``planning_inputs``) are zero;
 - **capacity:** the same game at a larger capacity gives the same values,
   its padded seats zero;
 - **purity:** the vector is the same whatever the row's caches hold, and the
@@ -73,7 +73,7 @@ GLOBALS = get_global_fields()
 GLOBAL_OFFSET = get_layout(0).global_offset
 DIRTY = [GLOBAL_OFFSET + getattr(GLOBALS, name) for name in GLOBALS._fields if name.endswith('_dirty')]
 STRIDE = 4  # the states of the fixture's games and the purity playouts that the tests read
-WIDTHS = {'GLOBAL': 135, 'CORP': 82, 'PRIVATE': 15, 'CENTER': 21, 'PLAYER': 22}
+WIDTHS = {'GLOBAL': 135, 'CORP': 89, 'PRIVATE': 15, 'CENTER': 21, 'PLAYER': 22}
 # (num_players, max_players, seed): one playout for each count at each capacity.
 CAPACITY_PLAYOUTS = ((3, 3, 301), (3, 4, 302), (3, 5, 303), (4, 4, 304), (4, 5, 305), (5, 5, 306))
 SUPPLY_DIV = max(D.TILE_COUNT[t] for t in range(D.NUM_SUPPLY_TILES))
@@ -384,7 +384,7 @@ class Facts:
             need = TRAINS.cheapest_price(state) - cash - PLAYERS[president].cash(state)
             row[66] = max(need, 0) / 1000
         row[68], row[69] = _log(cash), _log(self.routes[c])
-        # 70-75: build distance, zero until it lands.
+        # 70-75: build distance, which these fills are not asked for.
         row[76], row[77] = corp.withheld(state) / 10, corp.paid(state) / 10
         return row
 
@@ -487,7 +487,8 @@ class Facts:
                 corp_center[c, r, :3] = (MAP.tokens(state, h) >> c & 1, GRAPH.node_reached(self.fresh, c, h),
                                          h in self.route_hexes[c])
         return {'PLAYER_CORP': player_corp, 'PLAYER_PRIVATE': player_private, 'CORP_PRIVATE': corp_private,
-                'CORP_CENTER': corp_center, 'CENTER_CENTER': np.zeros((D.NUM_RCS, D.NUM_RCS, 1))}
+                'CORP_CENTER': corp_center, 'CENTER_CENTER': np.zeros((D.NUM_RCS, D.NUM_RCS, 1)),
+                'BUILD_PRICE': np.zeros((D.NUM_CORPS, D.NUM_RCS, 1))}
 
     def parts(self, max_players):
         players = np.zeros((max_players, WIDTHS['PLAYER']))
@@ -529,8 +530,8 @@ def _constant_by_the_tables():
     D, the pool copies of a type no discard or trade-in puts there (2s and
     Ds), the rust slots of types that never rust, and the phase-start slot of
     a type that starts no phase; CENTER's terrain, which no revenue center
-    has; and CORP's build distance, until it lands, and its lays on offer,
-    which these fills aren't asked for (``test_track_offers.py``)."""
+    has; and CORP's lays on offer and planning inputs, which these fills
+    aren't asked for (``test_track_offers.py``, ``test_planning_inputs.py``)."""
     constant = {name: set() for name in WIDTHS}
     for t in range(D.NUM_TRAIN_TYPES):
         block = 90 + 7 * t
@@ -545,14 +546,14 @@ def _constant_by_the_tables():
     for slot, bit in ((6, D.TERRAIN_MOUNTAIN), (7, D.TERRAIN_WATER)):
         if not any(D.TILE_TERRAIN[D.NUM_SUPPLY_TILES + D.RC_HEX[r]] & bit for r in range(D.NUM_RCS)):
             constant['CENTER'].add(slot)
-    constant['CORP'] = {*range(70, 76), *range(78, 82)}
+    constant['CORP'] = {*range(70, 76), *range(78, 89)}
     return constant
 
 
 def test_every_value_is_finite_and_every_slot_is_exercised(samples):
     """Every slot of every row type and every pair-block channel is nonzero
-    somewhere, but those that ``_constant_by_the_tables`` lists and build
-    distance's, and every value is finite."""
+    somewhere, but those that ``_constant_by_the_tables`` lists and the
+    planning inputs' channels, and every value is finite."""
     nonzero = {}
     for s in samples:
         assert np.isfinite(s.vector).all()
@@ -566,7 +567,7 @@ def test_every_value_is_finite_and_every_slot_is_exercised(samples):
         assert never == constant[name], (name, sorted(never))
     assert nonzero['PLAYER_CORP'].all() and nonzero['PLAYER_PRIVATE'].all() and nonzero['CORP_PRIVATE'].all()
     assert nonzero['CORP_CENTER'].tolist() == [True, True, True, False]
-    assert not nonzero['CENTER_CENTER'].any()
+    assert not nonzero['CENTER_CENTER'].any() and not nonzero['BUILD_PRICE'].any()
 
 
 # =============================================================================
@@ -575,7 +576,7 @@ def test_every_value_is_finite_and_every_slot_is_exercised(samples):
 
 def test_hidden_privates_padded_seats_and_unfilled_parts_are_zero(samples):
     """A private out of play or closed is a zero row and zero pair columns; a
-    padded seat is a zero PLAYER row and zero pair rows; build distance's
+    padded seat is a zero PLAYER row and zero pair rows; the planning inputs'
     slots and channels are zero, and so is the choice table without a
     decision."""
     closed = out_of_play = padded = 0
@@ -596,8 +597,9 @@ def test_hidden_privates_padded_seats_and_unfilled_parts_are_zero(samples):
             assert not parts[name][s.num_players:].any(), name
         padded += s.max_players - s.num_players
         assert parts['GLOBAL'][0, 0] == 1 and parts['CORP'][:, 0].all() and parts['CENTER'][:, 0].all()
-        assert not parts['CENTER_CENTER'].any() and (s.phase >= 0 or not parts['CHOICES'].any())
-        assert not parts['CORP_CENTER'][:, :, 3].any() and not parts['CORP'][:, 70:76].any()
+        assert s.phase >= 0 or not parts['CHOICES'].any()
+        assert not parts['CENTER_CENTER'].any() and not parts['BUILD_PRICE'].any()
+        assert not parts['CORP_CENTER'][:, :, 3].any() and not parts['CORP'][:, [*range(70, 76), *range(82, 89)]].any()
     assert closed > 100 and out_of_play > 100 and padded > 100
 
 
@@ -674,25 +676,26 @@ def test_the_parts_chain_to_the_size():
     for capacity in (3, 4, 5):
         parts = get_input_parts(capacity, layout_version=LAYOUT)
         assert [p.name for p in parts] == ['GLOBAL', 'CORP', 'PRIVATE', 'CENTER', 'CORP_PRIVATE', 'CORP_CENTER',
-                                           'CENTER_CENTER', 'CHOICES', 'PLAYER', 'PLAYER_CORP', 'PLAYER_PRIVATE']
+                                           'CENTER_CENTER', 'BUILD_PRICE', 'CHOICES', 'PLAYER', 'PLAYER_CORP',
+                                           'PLAYER_PRIVATE']
         offset = 0
         for part in parts:
             assert part.offset == offset, part.name
             offset += math.prod(part.shape)
             assert [count for _, count in part.rows] == list(part.shape[:len(part.rows)]), part.name
-        assert offset == get_input_size(capacity, layout_version=LAYOUT) == 5289 + 57 * capacity
+        assert offset == get_input_size(capacity, layout_version=LAYOUT) == 5513 + 57 * capacity
         assert get_num_trunk_rows(capacity, layout_version=LAYOUT) == 40 + capacity
         by_name = {p.name: p for p in parts}
         rows = {name: by_name[name].rows[0] for name in WIDTHS}
         assert rows == {'GLOBAL': (0, 1), 'CORP': (1, 7), 'PRIVATE': (8, 7), 'CENTER': (15, 25),
                         'PLAYER': (40, capacity)}
         assert {name: by_name[name].shape[1] for name in WIDTHS} == WIDTHS
-        assert by_name['CORP_CENTER'].rows == (rows['CORP'], rows['CENTER'])
+        assert by_name['CORP_CENTER'].rows == by_name['BUILD_PRICE'].rows == (rows['CORP'], rows['CENTER'])
         assert by_name['PLAYER_PRIVATE'].rows == (rows['PLAYER'], rows['PRIVATE'])
     choices = next(p for p in get_input_parts(5, layout_version=LAYOUT) if p.name == 'CHOICES')
     assert {w.name: int(w) for w in TokenWidth3} == {f'TW3_{name}': width for name, width in WIDTHS.items()}
     assert [int(TrunkRow3[f'TRUNK3_{name}']) for name in WIDTHS] == [0, 1, 8, 15, 40]
-    assert int(InputOffset3.IN3_CHOICES) == choices.offset and int(InputOffset3.IN3_PLAYERS) == 5289
+    assert int(InputOffset3.IN3_CHOICES) == choices.offset and int(InputOffset3.IN3_PLAYERS) == 5513
     assert (int(PairChannels3.CH3_PLAYER_CORP), int(PairChannels3.CH3_CORP_CENTER)) == (3, 4)
     assert choices.shape == (K.MAX_ACTION_SIZE, 56)
 
@@ -714,7 +717,7 @@ def test_a_buffer_of_another_capacity_is_refused():
     with pytest.raises(AssertionError, match='buffer'):
         fill_inputs(state, np.zeros(get_input_size(4, layout_version=LAYOUT), np.float32), layout_version=LAYOUT)
     with pytest.raises(AssertionError, match='buffer'):
-        fill_inputs_batch([state._array.copy()], np.zeros((1, 5462), np.float32), layout_version=LAYOUT)
+        fill_inputs_batch([state._array.copy()], np.zeros((1, 5742), np.float32), layout_version=LAYOUT)
 
 
 def test_choice_slots_are_the_policy_layouts():

@@ -1,10 +1,24 @@
 # Shikoku 1889 Build Distance Design
 
-**Status, 2026-11-10: designed, not built.** Nothing here is in the engine, the
-extraction, or a model. Section 9 gives what has to be seen from the v1 run
-before any of it is built. This replaces
-[`extraction-design.md`](extraction-design.md) §8, which planned the same
-feature per corp.
+**Status, 2026-12-30: built,** in `g1889/entities/build.pyx`, as Sections 3 and
+5 have it. Layout 3 shows it to a network with `planning_inputs`:
+[`token-data-1889.md`](../token-data-1889.md), "The planning inputs", gives the
+slots, in place of Section 4's, and `nn/transformer-1889-v2.py` reads them, in
+place of Section 6. It was built without waiting for Section 9's tests. **What
+the engine module adds to the design,** or does otherwise:
+
+- **What a route costs.** The search counts the price of the lays beside their
+  number, and gives the cheapest of the ways with the fewest lays. Each lay is
+  charged from the tile it replaces. The corp that owns SMR has a search of its
+  own, with free mountains, for its prices alone: its distances are everyone's.
+  On 1,560 maps the engine charged every route that price when it was built.
+- **The first path to a state** is thus its cheapest of the shortest, where the
+  prototype kept the first it found. That changes 2 distances in a million.
+- **A cache** of the searches by thread (`g1889/cache.pxd`), under the map that
+  they depend on. Section 5 is right that the state's row holds none.
+
+This replaces [`extraction-design.md`](extraction-design.md) §8, which planned
+the same feature per corp.
 
 **Build distance** is the number of tile lays or upgrades, legal now, after
 which two revenue centers are joined by track. The model receives it for every
