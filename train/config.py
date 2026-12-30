@@ -24,6 +24,7 @@ _ENGINE_OPTIONS = {
         "auction_no_self_raise",
         "auction_no_stalling",
         "auction_minimum_bids",
+        "train_price_keep_one",
         "no_voluntary_bankruptcy",
     ),
 }
@@ -206,6 +207,9 @@ class TrainingConfig:
     # normal turn bids only on privates the player has no bid on; they can raise
     # by the minimum in that private's closed auction (policy only).
     auction_minimum_bids: bool = False
+    # No price offered for another corp's train takes the buyer's last ¥1: the
+    # largest is its treasury less ¥1, not all of it (policy only).
+    train_price_keep_one: bool = False
     # Block voluntary / engineered bankruptcy during emergency train buying
     # (policy only).
     no_voluntary_bankruptcy: bool = False
@@ -487,6 +491,7 @@ class TrainingConfig:
             "auction_no_self_raise",
             "auction_no_stalling",
             "auction_minimum_bids",
+            "train_price_keep_one",
             "no_voluntary_bankruptcy",
         ):
             if not isinstance(getattr(self, name), bool):

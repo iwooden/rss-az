@@ -290,6 +290,42 @@ class TestTrainPrice:
         assert legal_ids(state) == [k for k, amount in enumerate(points) if amount]
         assert [A.price_amount_py(state, k) for k in legal_ids(state)] == [p for p in points if p]
 
+    @pytest.mark.parametrize('cash, points', [
+        (500, [1, 300, 167, 334, 499]),
+        (301, [1, 300, 101, 201, None]),   # the treasury less ¥1 equals the list price
+        (300, [1, None, 100, 200, 299]),   # the list price would take the last ¥1
+        (3, [1, None, None, 2, None]),
+        (2, [1, None, None, None, None]),  # ⌈2·2/3⌉ is all of it
+    ])
+    def test_the_grid_keeps_one_yen(self, cash, points):
+        """``train_price_keep_one``: a grid point leaves the buyer at least ¥1, the
+        exact amounts still reach its whole treasury, and the other points hold."""
+        state = at_train_price(cash)
+        state.train_price_keep_one = True
+        assert legal_ids(state) == policy_ids(state) == [k for k, amount in enumerate(points) if amount]
+        assert [A.price_amount_py(state, k) for k in legal_ids(state)] == [p for p in points if p]
+        assert A.is_legal_action_py(state, exact_id(state, cash))
+        top = legal_ids(state)[-1]
+        left = cash - A.price_amount_py(state, top)
+        apply_and_verify(state, top)
+        assert CORPS[KO].cash(state) == left >= 1
+
+    @pytest.mark.parametrize('cash, left', [(1, 0), (2, 1)])
+    def test_keeping_one_yen_forces_a_lone_price(self, cash, left):
+        """With ¥1 the purchase takes it, as there is no other price."""
+        state = at_or(3)
+        state.train_price_keep_one = True
+        enter_phase(state, PHASE_4)
+        hold(state, KO, {0: 6}, par=PAR_100)
+        hold(state, IR, {1: 6})
+        give_train(state, IR, T4)
+        enter_operating_round(state)
+        to_buy_train(state)
+        set_cash(state, KO, cash)
+        result = choose_train(state, from_corp(IR, T4))
+        assert result.forced[0] == (K.DPHASE_TRAIN_PRICE, 0) and trains_of(state, KO) == {'4': 1}
+        assert CORPS[KO].cash(state) == left
+
     def test_exact_amounts_range_from_one_yen_to_the_treasury(self):
         state = at_train_price(250)
         assert [A.is_legal_action_py(state, exact_id(state, amount)) for amount in (0, 1, 249, 250, 251)] == \

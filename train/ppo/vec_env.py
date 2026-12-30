@@ -107,7 +107,7 @@ class VecEnv:
         With ``sides`` (num_envs, max_players), the player to act in environment
         ``i`` chooses among the moves that ``side_options[sides[i, player]]``
         allow: ``games.g1889_tournament.SEAT_OPTIONS``, which only take moves
-        away."""
+        away or shift a train's top price by ¥1."""
         self.layout_version = packed_layout(config)
         self.game = game = get_game(config)
 
@@ -392,7 +392,7 @@ class _Worker:
 
     def observe(self, group: int) -> None:
         """Write the group's current masks, columns, and inputs."""
-        from games.g1889_ppo import settled_bid
+        from games.g1889_ppo import follow_prices, settled_bid
 
         start = time.perf_counter()
         arrays, block, rows = self.arrays, self.blocks[group], self.rows[group]
@@ -405,6 +405,8 @@ class _Worker:
                     status = self.game.apply_action(state, bid)
                     assert status == STATUS_OK
             states = self.seen(group)
+        if self.views:
+            follow_prices(self.states[group], states)
         counts = np.array([enumerate_actions(state, ids) for state, ids in zip(states, self.id_rows)])
         phases = np.array([decision_phase(state) for state in states])
         assert counts.min() > 0 and phases.min() >= 0, "a state without a decision"

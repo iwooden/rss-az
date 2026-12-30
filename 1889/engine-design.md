@@ -409,7 +409,7 @@ bankruptcy at 93. Section 12, item 7 factored them (Section 5.3).
 | Grid | Legal range | Points |
 |---|---|---|
 | BID | high bid (or face) + ¥5, up to cash minus the player's other bids; a closed auction's included | the minimum, then ¥5 steps |
-| TRAIN_PRICE | ¥1 to the buyer's cash (`step/train.rb:247`) | ¥1, list price, ⌈cash/3⌉, ⌈2·cash/3⌉, cash |
+| TRAIN_PRICE | ¥1 to the buyer's cash (`step/train.rb:247`) | ¥1, list price, ⌈cash/3⌉, ⌈2·cash/3⌉, cash (under `train_price_keep_one`, cash − ¥1) |
 | PRIVATE_PRICE | ⌈face/2⌉ to min(2 × face, cash) (`company.rb:29-30`) | low, face, 1½ × face, high |
 
 ### 5.3 Factored decisions
@@ -834,6 +834,7 @@ policy-restricted. Search roots copied from it turn them on, as in self-play.
 | `auction_pass_payout_cap` | 1 (0 = off) | after this many all-pass payouts, a player who can buy the topmost private may neither pass nor bid in a way that leaves them unable to buy it: AUCTION's pass and bids, and BID's points on another private. A closed auction's BID is left alone: its private is the topmost |
 | `auction_no_stalling` | v3 only | a capped player who can buy the topmost private must, and no bid may exceed twice a private's value, the most a corp may pay for it. Without it, self-play learned to put the purchase off by raising other bids, to five times the value ([`v3-design.md`](v3-design.md), 2.10) |
 | `auction_minimum_bids` | off | no prices in the auction. AUCTION: no bid on a private the player already has a bid on, high or not; they can raise in its closed auction. BID: the minimum only, which is forced after AUCTION, and in a closed auction the minimum raise or the drop, with no limit on the raises. Each player then bids at most once on each private before its closed auction, so other bids can't put the topmost's purchase off for long, with `auction_no_stalling` or without. BID's other points stay in the action space, never offered |
+| `train_price_keep_one` | off | TRAIN_PRICE's largest point is the treasury less ¥1, and no other point takes more. A corp whose last train rusts while its treasury is empty can't buy even a sister corp's for ¥1, and the president's cash never buys from another corp, so an emptied treasury can force a bankruptcy that ¥1 prevents |
 
 - **Same-president flags.** These settle blueprint §4.4 and rules §12.11.
   18xx.games enforces no consent (`depot.rb:118-126`,

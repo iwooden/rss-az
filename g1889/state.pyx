@@ -366,7 +366,7 @@ cdef class GameState:
                   bint private_sale_same_president=False, bint train_sale_same_president=False,
                   int auction_pass_payout_cap=0, bint auction_no_self_raise=False,
                   bint auction_no_stalling=False, bint auction_minimum_bids=False,
-                  bint no_voluntary_bankruptcy=False):
+                  bint train_price_keep_one=False, bint no_voluntary_bankruptcy=False):
         max_players = _validate_storage_players(num_players, max_players)
         self.max_players = max_players
         self.private_sale_same_president = private_sale_same_president
@@ -375,6 +375,7 @@ cdef class GameState:
         self.auction_no_self_raise = auction_no_self_raise
         self.auction_no_stalling = auction_no_stalling
         self.auction_minimum_bids = auction_minimum_bids
+        self.train_price_keep_one = train_price_keep_one
         self.no_voluntary_bankruptcy = no_voluntary_bankruptcy
         if _alloc:
             _reset_storage(self, num_players, max_players)

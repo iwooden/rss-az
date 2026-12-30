@@ -9,6 +9,8 @@ import numpy as np
 import pytest
 
 import g1889.constants as K
+from g1889.actions import price_amount_py
+from g1889.entities.corp import CORPS
 from g1889.entities.player import PLAYERS
 from g1889.entities.private import PRIVATES
 from g1889.entities.turn import TURN
@@ -186,6 +188,49 @@ def test_a_side_with_minimum_bids_makes_no_choice_of_an_amount(config):
                         selected[i] = player, private, PRIVATES[private].min_bid(state)
                 env.send(g)
     assert min(seen.values()) > 20
+
+
+def _corp_cash(state) -> list[int]:
+    return [corp.cash(state) for corp in CORPS]
+
+
+def test_a_side_s_choice_of_a_train_s_price_is_paid_as_it_sees_it(config):
+    """Side 0's top price leaves the buyer ¥1, side 1's nothing: after each purchase the corps have the cash they
+    have in a game under the side's own options."""
+    options = [dict(train_price_keep_one=on) for on in (True, False)]
+    game_config = dataclasses.replace(config, **options[1])
+    games = [get_game(dataclasses.replace(config, **side)) for side in options]
+    roots = [game.new_game(MAX_PLAYERS, MAX_PLAYERS, 0) for game in games]
+    sides, rng = np.tile(np.array([0, 1, 0, 1, 0], np.uint8), (48, 1)), np.random.default_rng(5)
+    file = load_start_positions(DATA / "human_starts.npz")
+    rows = file.rows[file.decision_phase == K.DPHASE_TRAIN_PRICE]
+    top = games[0].policy.offsets[int(K.DPHASE_TRAIN_PRICE)] + K.TRAIN_PRICE_POINTS - 1
+    left: list[set[int]] = [set(), set()]
+    with VecEnv(game_config, num_envs=48, num_workers=3, sides=sides, side_options=options,
+                starts=[(rows, 1.0)], opening_weight=0.0) as env:
+        for _ in range(12):
+            for g in range(2):
+                env.wait(g)
+                s = env.slice(g)
+                env.actions[s] = random_actions(env.legal[s], rng)
+                expected = {}
+                for i in range(s.start, s.stop):
+                    if env.phase[i] != K.DPHASE_TRAIN_PRICE:
+                        continue
+                    if env.legal[i, top]:
+                        env.actions[i] = top
+                    side = sides[i, env.actor[i]]
+                    state = games[side].scratch_state(roots[side], env.states[i].copy())
+                    if env.legal[i, top]:
+                        cash = CORPS[TURN.operating_corp(state)].cash(state)
+                        left[side].add(cash - price_amount_py(state, K.TRAIN_PRICE_POINTS - 1))
+                    if not games[side].apply_action(state, int(env.actions[i] - top) + K.TRAIN_PRICE_POINTS - 1):
+                        expected[i] = _corp_cash(state)
+                env.send(g)
+                env.wait(g)
+                for i, cash in expected.items():
+                    assert _corp_cash(games[0].scratch_state(roots[0], env.states[i])) == cash
+    assert left == [{1}, {0}]
 
 
 def test_a_start_at_a_bid_s_amount_goes_on_past_it(config):

@@ -2,11 +2,12 @@
 
 ``SEAT_OPTIONS`` only take moves away from the player to act, so each
 checkpoint searches under its own, and the game itself drops only the moves
-that every checkpoint was trained without. The other engine options must match:
-a checkpoint free of the same-president limits could buy a rival's private or
-train without consent, and the pass cap is what ends an auction that players
-keep passing. ``EngineRules`` is a 1889 tournament's
-``train.tournament.GameRules``.
+that every checkpoint was trained without. ``train_price_keep_one`` also moves
+a price point by ¥1, so the game reads a seat's price under the seat's own. The
+other engine options must match: a checkpoint free of the same-president limits
+could buy a rival's private or train without consent, and the pass cap is what
+ends an auction that players keep passing. ``EngineRules`` is a 1889
+tournament's ``train.tournament.GameRules``.
 """
 
 from __future__ import annotations
@@ -22,7 +23,10 @@ from games.g1889_starts import engine_options
 if TYPE_CHECKING:
     from train.config import TrainingConfig
 
-SEAT_OPTIONS = ("auction_no_self_raise", "auction_no_stalling", "auction_minimum_bids", "no_voluntary_bankruptcy")
+SEAT_OPTIONS = (
+    "auction_no_self_raise", "auction_no_stalling", "auction_minimum_bids", "train_price_keep_one",
+    "no_voluntary_bankruptcy",
+)
 
 
 def _describe(options: dict[str, Any]) -> str:
@@ -54,6 +58,7 @@ class EngineRules:
         }
 
         def view(state: GameState) -> GameState:
+            state.train_price_keep_one = config.train_price_keep_one  # the price this seat's choice stands for
             if not own:
                 return state
             # The row doesn't depend on the options, so the view shares it.

@@ -84,6 +84,13 @@ def settled_bid(state: GameState) -> int:
     return K.BID_POINT if due else -1
 
 
+def follow_prices(states: list[GameState], seen: list[GameState]) -> None:
+    """Make each game read its actor's TRAIN_PRICE choice as the actor sees it,
+    under ``seen``'s ``train_price_keep_one``."""
+    for state, view in zip(states, seen):
+        state.train_price_keep_one = view.train_price_keep_one
+
+
 def withhold_probe(game: Game) -> tuple[int, int]:
     """DIVIDEND's decision phase, and its unified slot for withholding."""
     phase = int(K.DPHASE_DIVIDEND)

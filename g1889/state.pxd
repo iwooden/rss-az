@@ -162,6 +162,7 @@ cdef class GameState:
     cdef public bint auction_no_self_raise
     cdef public bint auction_no_stalling
     cdef public bint auction_minimum_bids
+    cdef public bint train_price_keep_one
     cdef public bint no_voluntary_bankruptcy
 
     cpdef void initialize_game(

@@ -1129,15 +1129,18 @@ cdef inline int _train_price_cash(GameState state) noexcept nogil:
 cdef void _train_price_points(GameState state, int* points) noexcept nogil:
     """TRAIN_PRICE's grid for the pending train (§5.2): ¥1, its list price,
     ⌈cash/3⌉, ⌈2·cash/3⌉, and the buyer's cash. A point outside ¥1 to the
-    cash (``spend_minmax``), or equal to an earlier one, is -1: not offered."""
+    cash (``spend_minmax``), or equal to an earlier one, is -1: not offered.
+    ``train_price_keep_one`` leaves the buyer ¥1 of more: with nothing, a corp
+    that loses its last train can't even buy one from a sister corp."""
     cdef int cash = _train_price_cash(state)
+    cdef int most = cash - 1 if state.train_price_keep_one and cash > 1 else cash
     cdef int train = turn_pending_train_type(state)
     points[0] = 1
     points[1] = TRAIN_PRICE[train] if train >= 0 else 0
     points[2] = (cash + 2) // 3
     points[3] = (2 * cash + 2) // 3
-    points[4] = cash
-    _offer_points(points, <int>TRAIN_PRICE_POINTS, 1, cash)
+    points[4] = most
+    _offer_points(points, <int>TRAIN_PRICE_POINTS, 1, most)
 
 
 cdef int _enumerate_train_price(GameState state, uint16_t* ids) noexcept nogil:

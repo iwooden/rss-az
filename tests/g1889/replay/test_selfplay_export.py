@@ -51,22 +51,24 @@ GAME = get_game(CONFIG)
 ACTION_PATTERN = re.compile(r"^[A-Z_]+ v=[+-]\d\.\d\d( \| \*?\S+( \S+)* p(\.\d\d|1\.00) n(\.\d\d|1\.00))+$")
 
 
-def random_game(num_players: int, seed: int) -> PlayedGame:
+def random_game(num_players: int, seed: int, config: TrainingConfig = CONFIG) -> PlayedGame:
     """A random playout at the self-play flags, with made-up evaluations of each returned decision."""
     rng, eval_rng = np.random.default_rng(seed), np.random.default_rng(seed + 1)
-    state = GAME.new_game(num_players, MAX_PLAYERS, seed)
+    state = get_game(config).new_game(num_players, MAX_PLAYERS, seed)
     scratch = np.empty(GAME.policy.max_action_size, dtype=np.uint16)
     actions: list[int] = []
     evals: list[dict[str, Any]] = []
     while True:
         legal = [int(a) for a in scratch[:GAME.enumerate_policy_actions(state, scratch)]]
         action = _choose(state, rng, True)
+        if config.train_price_keep_one and TURN.step(state) == K.STEP_TRAIN_PRICE:
+            action = legal[-1]
         priors = eval_rng.dirichlet(np.ones(len(legal)))
         actions.append(int(action))
         evals.append({"value": float(eval_rng.uniform(-1, 1)), "legal": legal, "priors": [float(p) for p in priors],
                       "visits": [int(v) for v in eval_rng.multinomial(8, priors)]})
         if DRIVER.apply_action(state, action) == STATUS_GAME_OVER:
-            return PlayedGame(CONFIG.to_json(), num_players, seed, actions, evals, [int(v) for v in state._array],
+            return PlayedGame(config.to_json(), num_players, seed, actions, evals, [int(v) for v in state._array],
                               GAME.final_scores(state), {})
 
 
@@ -81,6 +83,14 @@ def test_a_random_game_round_trips_through_ruby(games, key):
     played, log, notes = games[key]
     assert [note for note in notes if note["kind"] != "moved_exchange"] == []
     assert check_export(f"export-{key[0]}p-{key[1]}", log, played.net_worths, redrive(played)[1]) == []
+
+
+def test_a_price_that_keeps_one_yen_is_logged_as_it_was_paid():
+    """``train_price_keep_one``: Ruby's treasuries, and so its scores, follow the engine's."""
+    played = random_game(4, 33, replace(CONFIG, train_price_keep_one=True))
+    top = {e.searched for e in redrive(played)[0] if (e.phase, e.action) == (K.DPHASE_TRAIN_PRICE, K.TRAIN_PRICE_POINTS - 1)}
+    log, _ = compose(played, created_at=1)
+    assert top and check_export("export-keep-one", log, played.net_worths, redrive(played)[1]) == []
 
 
 def test_the_games_reach_the_rare_actions(games):

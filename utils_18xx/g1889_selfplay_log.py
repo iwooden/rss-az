@@ -476,8 +476,10 @@ def game_intents(played: PlayedGame, events: list[Event], max_players: int, incl
     """The game as intents in order: every decision of the driver's history that
     completes a Ruby action, each ROUTE step, and the evaluations' chat lines."""
     intents: list[Intent] = []
+    keep_one = TrainingConfig.from_json(played.config_json).train_price_keep_one
     for event in events:
         view = _view(event.row, played.num_players, max_players)
+        view.train_price_keep_one = keep_one  # the one option an action's meaning depends on
         if event.phase < 0:
             if event.action == K.STEP_ROUTE:
                 intents.append(route_intent(view))
