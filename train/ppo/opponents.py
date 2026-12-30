@@ -24,9 +24,10 @@ from train.ppo.vec_env import VecEnv, packed_layout
 Turns = tuple[torch.Tensor, torch.Tensor]  # an opponent's rows, and the temperature it plays each at
 
 
-def load_opponent(path: str, config: TrainingConfig, device: torch.device) -> torch.nn.Module:
-    """A checkpoint's network, refused unless it knows the games of ``config``'s run."""
-    from games.g1889_tournament import SEAT_OPTIONS, loosest, resolve_game_rules
+def load_opponent(path: str, config: TrainingConfig, device: torch.device) -> tuple[torch.nn.Module, dict[str, int]]:
+    """A checkpoint's network, refused unless it knows the games of ``config``'s run,
+    and the options it moves under: neither the run nor its own training allows more."""
+    from games.g1889_tournament import SEAT_OPTIONS, resolve_game_rules, strictest
 
     player = load_player(path, device)
     theirs = player.config
@@ -35,18 +36,18 @@ def load_opponent(path: str, config: TrainingConfig, device: torch.device) -> to
     if unknown := sorted(set(config.iter_player_counts()) - set(theirs.iter_player_counts())):
         raise ValueError(f"opponent {path} was not trained for games of {unknown} players")
     resolve_game_rules(["this run", path], [config, theirs])
-    # A limit that only this run has just takes some of the opponent's moves away.
-    if limits := [name for name in SEAT_OPTIONS
-                  if loosest(name, (getattr(theirs, name), getattr(config, name))) != getattr(theirs, name)]:
-        raise ValueError(f"opponent {path} was trained without moves this run allows: {', '.join(limits)}")
-    return player.model
+    return player.model, {name: strictest(name, (getattr(theirs, name), getattr(config, name))) for name in SEAT_OPTIONS}
 
 
 class Opponents:
     """The tables' seating, and their opponents' moves."""
 
     def __init__(self, config: TrainingConfig, ppo: PPOConfig, device: torch.device, seed: int | str) -> None:
-        self.models = [load_opponent(path, config, device) for path, _ in ppo.opponents]
+        loaded = [load_opponent(path, config, device) for path, _ in ppo.opponents]
+        self.models = [model for model, _ in loaded]
+        # What the run, side 0, and each opponent, sides 1 and up, move under; none if all alike.
+        own = {name: getattr(config, name) for name in loaded[0][1]}
+        self.side_options = [own, *(options for _, options in loaded)] if any(o != own for _, o in loaded) else []
         self.weights = [weight for _, weight in ppo.opponents]
         self.track_offers = any(cast(Any, model).cfg.track_offers for model in self.models)
         self.rng = random.Random(f"{seed}/opponents")
@@ -79,6 +80,9 @@ class Opponents:
             self.seat[i] = self.rng.randrange(int(env.num_players[i]))
             self.model[i] = self.rng.choices(range(len(self.models)), self.weights)[0]
             self.temperature[i] = math.exp(self.temperature_rng.uniform(*self.log_range))
+            if self.side_options:  # a game's first move, which is behind us, was offered under the run's
+                env.sides[i] = self.model[i] + 1
+                env.sides[i, self.seat[i]] = 0
         self.starting[s] = False
         theirs = self.tables[s] & (env.actor[s] != self.seat[s])
         rows = [np.flatnonzero(theirs & (self.model[s] == k)) for k in range(len(self.models))]

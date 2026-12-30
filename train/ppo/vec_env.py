@@ -107,7 +107,9 @@ class VecEnv:
         With ``sides`` (num_envs, max_players), the player to act in environment
         ``i`` chooses among the moves that ``side_options[sides[i, player]]``
         allow: ``games.g1889_tournament.SEAT_OPTIONS``, which only take moves
-        away or shift a train's top price by ¥1."""
+        away or shift a train's top price by ¥1. With ``side_options`` alone,
+        every game begins with side 0 in each seat, and the caller may then
+        write ``self.sides`` before a ``send``."""
         self.layout_version = packed_layout(config)
         self.game = game = get_game(config)
 
@@ -168,9 +170,10 @@ class VecEnv:
         self.done, self.terminal_values = arrays["done"], arrays["terminal_values"]
         self.net_worths, self.stats = arrays["net_worths"], arrays["stats"]
         self._timing = arrays["timing"]
+        self.sides = arrays["sides"]
         if sides is not None:
             assert sides.max() < len(side_options), "a side without options"
-            arrays["sides"][:] = sides
+            self.sides[:] = sides
 
         offsets = [0]
         for rows, _ in starts:
@@ -180,7 +183,7 @@ class VecEnv:
             config=config.to_json(), spec=spec, size=size, fd=fd, groups=groups, group_size=self.group_size,
             seed=seed, fill_options=get_model_input_spec(config).fill_options, player_counts=list(counts),
             player_count_weights=weights, source_weights=sources, start_offsets=offsets, side_options=list(side_options),
-            envs_per_start=envs_per_start,
+            fixed_sides=sides is not None, envs_per_start=envs_per_start,
         )
         environ = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
                    "CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
@@ -335,6 +338,8 @@ class _Worker:
             row = rng.randrange(last - first)
             arrays["states"][i] = arrays["start_rows"][first + row]
         arrays["start_kind"][i], arrays["start_row"][i], arrays["decisions"][i] = kind, row, 0
+        if not shared["fixed_sides"]:
+            arrays["sides"][i] = 0
         arrays["num_players"][i] = self.game.num_players_from_row(arrays["states"][i])
         self.stats[i].start(state, from_opening=kind == 0)
 

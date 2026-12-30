@@ -36,6 +36,11 @@ def loosest(option: str, values: Sequence[int]) -> int:
     return all(values)
 
 
+def strictest(option: str, values: Sequence[int]) -> int:
+    """The one that takes the most away."""
+    return min(values) if option == "auction_pass_limit" else any(values)
+
+
 def _describe(options: dict[str, Any]) -> str:
     return ", ".join(f"{name}={value}" for name, value in options.items())
 

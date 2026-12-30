@@ -11,16 +11,20 @@ import numpy as np
 import pytest
 import torch
 
+import g1889.constants as K
 import g1889.data.tables as D
+from g1889.entities.turn import TURN
 from g1889.token_data import InputOffset3, TokenWidth3
+from games import get_game
 from nn import create_model
 from train.checkpoint import save_checkpoint
 from train.config import TrainingConfig
 from train.ppo.__main__ import train
 from train.ppo.learner import Learner, Rollout, forward
 from train.ppo.opponents import Opponents
+from train.ppo.vec_env import VecEnv
 
-from tests.ppo.conftest import tiny_config, tiny_ppo
+from tests.ppo.conftest import random_actions, tiny_config, tiny_ppo
 from tests.ppo.test_learner import _fake_rollout
 
 CPU = torch.device("cpu")
@@ -172,21 +176,53 @@ def test_an_opponent_that_does_not_fit_is_refused(config, tmp_path):
         (dict(min_players=4), {}, r"games of \[3\] players"),
         (dict(auction_pass_payout_cap=2), {}, "auction_pass_payout_cap"),
         (dict(model_path="nn/transformer-1889-v1.py"), {}, "packed input layout"),
-        ({}, dict(auction_no_stalling=False), "without moves this run allows: auction_no_stalling"),
-        ({}, dict(auction_pass_limit=3), "without moves this run allows: auction_pass_limit"),
-        (dict(auction_pass_limit=3), {}, None),
-        (dict(auction_minimum_bids=True), {}, "without moves this run allows: auction_minimum_bids"),
-        ({}, dict(auction_minimum_bids=True), None),
-        (dict(auction_no_stalling=False), {}, None),  # the run only takes moves away
+        ({}, dict(auction_no_stalling=False), dict(auction_no_stalling=True)),  # the options it moves under
+        ({}, dict(auction_pass_limit=3), dict(auction_pass_limit=0)),
+        (dict(auction_pass_limit=3), dict(auction_pass_limit=5), dict(auction_pass_limit=3)),
+        (dict(auction_minimum_bids=True), {}, dict(auction_minimum_bids=True)),
+        ({}, dict(auction_minimum_bids=True), None),  # the run's own, which only take moves away
+        (dict(auction_no_stalling=False), {}, None),
     )):
         path = _checkpoint(tmp_path, dataclasses.replace(config, **changes), i)
         ppo = tiny_ppo(opponents=[[path, 1]], opponent_share=0.5)
         run_config = dataclasses.replace(config, **run)
-        if message is None:
-            Opponents(run_config, ppo, CPU, seed=0)
+        if not isinstance(message, str):
+            sides = Opponents(run_config, ppo, CPU, seed=0).side_options
+            assert sides == ([] if message is None else [sides[0], sides[0] | message])
+            assert not sides or all(getattr(run_config, name) == value for name, value in sides[0].items())
             continue
         with pytest.raises(ValueError, match=message):
             Rollout(run_config, ppo, CPU, seed=0)
+
+
+def test_an_opponent_moves_as_it_was_trained_to(tmp_path):
+    """The run may pass through three rounds of income in a row; its opponent, once
+    one has paid out, buys if it can. A game's first decision is offered as the run's."""
+    run = tiny_config(num_workers=2, min_players=3, max_players=5, auction_no_stalling=False, auction_minimum_bids=True,
+                      auction_pass_limit=3)
+    path = _checkpoint(tmp_path, dataclasses.replace(run, auction_no_stalling=True, auction_pass_limit=0))
+    opponents = Opponents(run, tiny_ppo(num_envs=64, opponents=[(path, 1)], opponent_share=0.5), CPU, seed=0)
+    passes, buys, rng, seen = int(K.AUCTION_PASS), int(K.AUCTION_BUY), np.random.default_rng(0), {True: 0, False: 0}
+    game = get_game(run)
+    root = game.new_game(5, 5, 0)
+    with VecEnv(run, num_envs=64, num_workers=2, seed=0, side_options=opponents.side_options) as env:
+        for _ in range(60):
+            for g in range(env.groups):
+                env.wait(g)
+                s = env.slice(g)
+                opponents.finish(env, s)
+                theirs, _ = opponents.turns(env, s)
+                for i in range(s.start, s.stop):
+                    state = game.scratch_state(root, env.states[i].copy())
+                    paid = TURN.auction_pass_payouts(state)
+                    if env.phase[i] == K.DPHASE_AUCTION and 0 < paid < 3 and env.legal[i, buys]:
+                        assert env.legal[i].sum() == 1 if theirs[i - s.start] else env.legal[i, passes]
+                        seen[bool(theirs[i - s.start])] += 1
+                actions = random_actions(env.legal[s], rng)
+                keen = (env.phase[s] == K.DPHASE_AUCTION) & env.legal[s, passes].astype(bool) & (rng.random(len(actions)) < 0.8)
+                env.actions[s] = np.where(keen, passes, actions)
+                env.send(g)
+    assert min(seen.values()) > 20, seen
 
 
 def test_a_run_with_opponents(tmp_path, capsys):

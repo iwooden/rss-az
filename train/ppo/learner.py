@@ -126,6 +126,7 @@ class Rollout:
             opening_weight=ppo.opening_weight,
             starts=starts,
             player_count_weights=ppo.player_count_weights or None,
+            side_options=self.opponents.side_options if self.opponents else (),
         )
         steps, envs, players = ppo.rollout_steps, ppo.num_envs, env.max_players
         self.steps, self.device, self.amp_dtype = steps, device, amp_dtype(ppo, device)

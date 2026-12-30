@@ -436,7 +436,9 @@ Notes below name RSS's implementations where they matter
   sampling from the raw policy at temperature 1. The exception is
   `opponent_share` of the environments, where one seat learns and one of
   `opponents`, other checkpoints, plays the rest (`train/ppo/opponents.py`), at
-  one temperature a game, drawn from `opponent_temperature`.
+  one temperature a game, drawn from `opponent_temperature`. An opponent moves
+  under its own training's limits as well as the run's (`games/g1889_tournament.py`,
+  `SEAT_OPTIONS`), but for a game's first decision, offered under the run's alone.
   Only the learner's decisions there train the policy and count in the KL; the
   critic learns from all of them. `games/result_against_opponents` is the learning
   seats' mean result, 0 being even; the other game statistics leave these games out.
