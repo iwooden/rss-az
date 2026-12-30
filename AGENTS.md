@@ -2,13 +2,13 @@
 
 ## Direction
 
-- The current branch (`az-1889`) adapts the engine and training pipeline to
-  Shikoku 1889, a standard 18xx game, alongside Rolling Stock Stars. Docs for
-  this work, including the rules spec and model blueprint, live in
-  [`1889/`](1889/). 1889's runs up to v2 trained by search (`python -m train`);
-  v3 trains by PPO self-play without it (`python -m train.ppo`,
-  [`1889/v3-design.md`](1889/v3-design.md)).
-- The RSS work on `main` develops and trains a successor to
+- The repo holds two games on one training pipeline: Rolling Stock Stars (RSS)
+  and, since `az-1889` was merged into `main` on 2026-12-30, Shikoku 1889, a
+  standard 18xx game with its own engine in `g1889/`. 1889's docs, including the
+  rules spec and model blueprint, live in [`1889/`](1889/). Its runs up to v2
+  trained by search (`python -m train`); v3 trains by PPO self-play without it
+  (`python -m train.ppo`, [`1889/v3-design.md`](1889/v3-design.md)).
+- The RSS work develops and trains a successor to
   `nn/transformer-v2.py` (`nn/transformer-v3.py`, currently trained with
   `train_configs/v3-09-20-26.json`). A v2 checkpoint performed well against
   top-level human players over summer 2026; use it as the baseline for
@@ -86,6 +86,21 @@ affected producers, consumers, tests, and documentation together.
 - When changing model/input/output contracts, follow the active path through
   `nn/__init__.py`, `nn/model_contract.py`, `mcts/evaluator.py`,
   `train/eval_server.py`, replay/trainer code, and `train/analyze_game.py`.
+
+## Remote machines
+
+- **Set `num_workers` for the machine a run is on.** The 12 or 14 in 1889's PPO
+  configs is no limit of the code: 14 suits the dev box, and 12 the first cloud
+  box, whose container had a quota of 12.75 cores. On a remote machine, raise it
+  to at least the number of logical processors, or to the container's quota if
+  that is lower (`/sys/fs/cgroup/cpu.max`, quota and period).
+- Count processors with `nproc --all` or `os.cpu_count()`. Plain `nproc` obeys
+  `OMP_NUM_THREADS`, so it says 8 where a script has set that to 8.
+- Don't reject an input for its CPU cost on timings from a few workers. On a cloud
+  box with 48 processors, stepping the games of one PPO iteration took 0.8 s with
+  12 workers and 0.7 s with 24 to 64; with build distance among the inputs, 1.8 s
+  with 12, 1.2 s with 24 and 1.0 s with 36 to 64
+  ([`1889/v3-design.md`](1889/v3-design.md), Section 4.1).
 
 ## Development loop
 

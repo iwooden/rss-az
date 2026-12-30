@@ -141,6 +141,7 @@ def train(
     opponents = load_opponents(learner) if ppo.eval_interval else []
     print(f"{sum(p.numel() for p in learner.model.parameters()):,} parameters; epochs {learner.epoch} to "
           f"{config.num_epochs} of {ppo.iterations_per_epoch} iterations")
+    print(f"{config.num_workers} environment workers on {os.cpu_count()} logical processors")
 
     stop = _start_shutdown_listener()
     print("Press q + Enter to save and quit")

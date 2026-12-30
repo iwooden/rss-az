@@ -6,6 +6,10 @@ options and player range, the model, ``terminal_*``, ``optimizer``,
 ``learning_rate``, ``weight_decay``, ``grad_clip``, ``value_loss_weight``,
 ``num_epochs``, ``num_workers``, ``seed``, and the checkpoint and TensorBoard
 directories. Its search settings are for tournaments and analysis later.
+
+``num_workers`` belongs to the machine, not to the recipe: on a remote one, at
+least the number of logical processors (AGENTS.md, "Remote machines"). The games'
+starts do not depend on it.
 """
 
 from __future__ import annotations

@@ -257,6 +257,9 @@ that checkpoint's weights:
 until .venv/bin/python -m train.ppo --config train_configs/1889-v3.json --resume latest; do sleep 5; done
 ```
 
+`num_workers` in the config fits the dev box: on a remote machine, raise it to at
+least the number of logical processors ([`AGENTS.md`](AGENTS.md), "Remote machines").
+
 The config's matches need `checkpoints/1889-v2/checkpoint_epoch_0057.pt`, which
 is not in the repo: copy it over first, or empty `eval_opponents`. The run's
 checkpoints work in tournaments and `utils_18xx.g1889_selfplay_log` like any

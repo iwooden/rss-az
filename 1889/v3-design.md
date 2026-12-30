@@ -1,6 +1,6 @@
 # Shikoku 1889 v3 Design: train by policy gradient, not by search
 
-Status: dated 2026-12-22; experiments continue. The user approved step 1 of Section 3, the trainer, which is built (`train/ppo/`); the later steps
+Status: dated 2026-12-22, last results 2026-12-30; experiments continue. The first long run, a day at each of two sizes, met its marks (4.1). The user approved step 1 of Section 3, the trainer, which is built (`train/ppo/`); the later steps
 are proposals. The experiments ran from `scratchpad/v3_experiments/` (gitignored) on the local 9070 XT.
 
 **Measured** marks a result from those experiments, **Inferred** a reading of them, and **Pending** a run still going. Match results are 2v2 at 4 players on the raw policy unless noted: the mean terminal
@@ -10,7 +10,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
 
 1. **Replace AlphaZero self-play with PPO self-play.** Search was not improving v2's policy, so training on it had little
    to teach (2.1). PPO on one local GPU passed v2@57 within minutes and kept improving (2.2).
-2. **Use a network about a third of v2's size for short runs:** d_model 192, 8 layers, 4.4M parameters (2.3, 2.13). Past about 5,000 iterations three times that size (d256, 15 layers) is stronger at equal games (section 4).
+2. **Use a network about a third of v2's size for short runs:** d_model 192, 8 layers, 4.4M parameters (2.3, 2.13). Past about 5,000 iterations three times that size (d256, 15 layers) is stronger at equal games (section 4). After a day's training the two are nearly level, since the small one had started ahead (4.1).
 3. **Train the critic on fresh games, and on their final results rather than GAE targets** (2.4, 2.13). It is the largest gain from one change so far, measured from trained
    networks. From random weights it hurts, so switch once play has settled (`value_targets`, `final_from`).
    Half the games start from varied positions; one early pair gained a little from it on human-like ones (2.8), a later one nothing (2.13).
@@ -26,6 +26,8 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
     The first form had payers only. At half the games (`mnd`) it does best alone among payers but falls behind self-play at even tables; at a fifth (`mqc`) it gains less there and gives nothing up. The fifth held in three pairs of runs, one of them from random weights.
 11. **Look-ahead by play-outs beats copies of the network by about 0.7 a game, but the same moves gain little or nothing against other networks** (2.14). Its verdicts, trained on, do not carry over to new positions either.
     So it is no stage of training. At play time it is as good as its model of the others: `scc` among three human-like networks gains 0.22 ± 0.06 a game with a near twin of them in its play-outs, and loses 0.17 ± 0.11 with itself there. In 48 whole games among three `cool2` it gained 0.15 ± 0.08, a tenth of what its play-outs promised. What it finds pays in the economy it plays in, not among networks of the other style.
+
+12. **A day of training pays at both sizes, and neither levels off** (4.1): each doubling of a network's iterations still adds about 0.1 a game against networks it never met.
 
 ## 2. Evidence
 
@@ -151,7 +153,7 @@ On-policy PPO sees each game once and then discards it, which removes the cause 
 
 ### 2.5 Inputs
 
-A prototype layout 4 (worktree `rss-az-cython2_v3exp`, tested against recomputed values) adds five groups. **Measured** offline:
+A prototype layout 4 (local branch `v3-layout4-prototype`, tested against recomputed values) adds five groups. **Measured** offline:
 d128, 6 layers, 1,000 steps, two seeds, error against v2's search targets on held-out games.
 
 | Added to layout 3 | TRACK | TOKEN | TILE | All decisions | Value |
@@ -187,6 +189,9 @@ and all three cut it to 414 (-20%), because it bids longer auctions than v2. At 
 
 So it loses nothing and gains nothing measurable in 75 minutes. The later starts are positions from human games. **Pending:** the inputs of 2.5
 in PPO.
+
+**`train_price_keep_one` (the user's idea; an option, off by default, for the next long run).** A corp that pays its whole treasury for a sister corp's train has ¥0, and then can't buy another corp's train when its own rusts: the president's money may not. In a game of `so_dayS256` that ended in a bankruptcy.
+With the option the top price is the treasury less ¥1. Over 64 whole-treasury purchases with 64 play-outs each way, keeping ¥1 is worth -0.005 ± 0.007 to the mover and lowers their own bankruptcies from 1.1% to 0.8%: free on average, and it rules out a rare disaster. Whole treasuries pay for 46% of a game's 11.8 train purchases that have a price to choose.
 
 ### 2.7 The economy
 
@@ -709,6 +714,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
   quarter 1. It is a short search for weaknesses, not proof that there are none.
 - **Build distance and the D trade-in as inputs gain little.** Against the control +0.041 from SR1, +0.020 and +0.019 in quarters 1 and 2 (one seed), nothing measurable for
   a lone seat, at 1.75 times the time. Lays that achieve nothing stay at 21% in phase 5 (humans 6%). On branch `v3-inputs`, not merged.
+  That was one pair of 480 iterations, before the critic trained on final results, and with 12 workers; with more it costs far less (4.1), so it is worth testing again.
 - **A lone outsider loses at the auction and at a table with another train economy.** From the opening nearly every network loses alone among three strangers
   (about -0.17 on average), so auction habits do not carry over. At tables of three networks trained with a bonus for good trains, `s1` scores -0.13 and -0.14 among `x1` (SR1,
   quarter 1) and -0.29 and -0.35 among `x2`; `x2` alone among three `s1` scores -0.16 and -0.14. Practice against a D player repairs it (`m2`, +0.08 among
@@ -888,6 +894,9 @@ The aim is one network that plays well whatever the others do: among payers, amo
   It settles on `payc`, the other network that never withholds: 18% of the weight by the 20th look-ahead decision, 62% by the 40th and 93% by the 80th. Its play-outs promised +0.78. With human-leaning networks in the play-outs, see below.
   **It gains among stand-ins that withhold as people do, too.** `look9` seats `scc` among three `whum`, 32 games from SR1, guessing among itself, `payc`, `rlc`, `hum` and `cloneB`, none of them from `whum`'s line: +0.720 ± 0.040 and first in 84% of the games, where plain play from the same positions gets +0.544, a gain of 0.177 ± 0.041 (95%: 0.09 to 0.25). No game ended below zero.
   The play-outs promised +0.20, so the promise is kept. The weight goes to the clone of the other half of the human games: 47% by the 10th look-ahead decision, 74% by the 40th, 90% by the 80th, the rest to `hum`. The limit of this test: `whum` leans on a clone too, so a clone predicts it better than it would a person.
+  **A stronger network gains more among copies and no more among strangers (December 30).** Both tests have 32 games from SR1. Among three copies of itself, known exactly, `so_dayS256` (4.1) gains 0.793 ± 0.045 on plain play from the same positions (`look11`; earlier networks 0.63 ± 0.07 and 0.69 ± 0.05) and is first in 91%.
+  Among three `humX`, which it never met, guessing among itself, `payc`, `rlc`, `zhum` and `cloneB`, it gains 0.178 ± 0.075 (promised 0.23 ± 0.05), scores +0.484 ± 0.078 and is first in 62% (`look12`). Stock rounds make the difference, 0.44 a game among copies and 0.09 here; trains (0.07) and dividends (0.03 and 0.06) pay about the same at both.
+  After 80 decisions `zhum` has 73% of the weight.
   **The gain is larger at the harder table.** `look10` seats `so_go`, the mean of three late networks, among three `hum`, guessing among itself, `payc`, `rlc`, `zhum` and `cloneB`: +0.397 ± 0.070, first in 47% of 32 games, 0.26 ± 0.06 more than plain play
   from the same positions (promised +0.32). Most of it is trains (+0.12 a game) and stock (+0.08). The weight goes to `zhum`, which like `hum` leans on human play, so this guess is closer than one about people would be.
 - **A strong network can play much more like people.** `hum` is `mnc` after an hour of self-play (235 iterations) with a penalty for leaving the clone of human play (2.12) that never fades (KL weight 0.05). On the 44 games neither it nor the clone saw,
@@ -1160,7 +1169,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
    a watchdog and tests. Its checkpoints are in `train/checkpoint.py`'s format, so tournaments and `g1889_selfplay_log` load them unchanged
    (live play, `utils_18xx/live.py`, supports only RSS).
    `train/PIPELINE.md` ("PPO") has the details. D12 is the engine option `auction_no_stalling`. RSS and its v2 lock are not touched.
-2. **Inputs and actions together (D6, D7),** since each breaks checkpoints. Bring layout 4 over from the worktree without the hex rows
+2. **Inputs and actions together (D6, D7),** since each breaks checkpoints. Bring layout 4 over from its branch without the hex rows
    and TRACK's misleading slots 24-25. The engine keeps the full legal set for replay and live play.
 3. **A local run,** overnight on the 9070 XT, before paying for anything. It costs nothing, and these results came from runs of 20 to 45 minutes.
 4. **A cloud run** only if the local one passes Section 4.
@@ -1340,7 +1349,7 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   close together to rank the designs by slope, so the best designs have to be carried on, with the control, before one is dropped or chosen.
   **A fresh payer does not break it.** `gr` is the second half with `pagc`, a payer made from the pilot's own middle, in `payc`'s place: +0.008 / +0.001 on the middle at the nine tables, and two against two level with `go1`'s end. `pagc` is no stronger than `payc` (-0.014 / +0.011).
 - In the trainer: the whole schedule in the config, no option that exists only in scratch code, and milestones kept.
-- **Speed (December 29, branch `v3-speed`).** On a 5090, `torch.compile`, Muon's steps batched by matrix shape, the attention bias as one product, and copies to the GPU made before the networks run take an iteration with opponents from 4.95 to 2.7 seconds for the
+- **Speed (December 29).** On a 5090, `torch.compile`, Muon's steps batched by matrix shape, the attention bias as one product, and copies to the GPU made before the networks run take an iteration with opponents from 4.95 to 2.7 seconds for the
   small network and from 9.5 to 5.6-5.7 for the larger one: about 32,000 and 15,000 iterations a day, one run to a card. It computes the same up to rounding. Two large runs of 240 iterations on the new code beat two on the old from the opening, two against two (+0.04 to +0.10 in all four pairings,
   level after the auction), but alone among eight kinds of table they are level: +0.012 ± 0.013 from the opening.
 
@@ -1350,6 +1359,42 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 - **Warnings:** fewer kinds of auction, float order or price; fewer games that reach the 6s. Less agreement with human moves in stock rounds is a reason to look at games, not a warning by itself (section 5, on what the human games can tell).
 - **Judge strength from the opening and after the auction,** one seat alone against three, with the tables of its practice opponents read apart from the others. Two against two between a payer and a withholder shows whose economy a half-and-half table suits, and the opening shows one auction (2.13, 2.14).
 - **Before live play:** you read a few games, since every number here is a model playing other models.
+
+### 4.1 The one-day run (December 29 and 30)
+
+**Set up.** `dayL` (d256, 15 layers, 13.7M parameters) goes on from `so_gqL36` and `dayS` (d192, 8 layers, 4.5M) from `so_gp63`, 15,360 iterations each: 24 and 12 hours on a 5090. Steps of 5e-5 throughout, minimum bids (2.10), the lays on offer as inputs (`track_offers`), and in half the environments one learning seat among
+three `payc`, `hum`, `rlc` or `humS`, drawn evenly. The results are for `so_dayL256` and `so_dayS256`, the means of the weights of the last 36 epochs (2,160 iterations).
+
+**Both are clearly stronger than where they started.** One seat alone among three others, opening / SR1 / quarter 1. After the auction the errors are about 0.005 for the groups of eight and nine tables and 0.008 for the human-leaning three:
+
+| Tables | Larger, on its start | Small, on its start | Larger on small |
+|---|---|---|---|
+| Nine, 4 players | +0.207 ± 0.026 / +0.181 / +0.132 | +0.164 ± 0.041 / +0.117 / +0.085 | -0.002 ± 0.026 / +0.022 / +0.010 |
+| Eight never met in training, 4 players | +0.170 ± 0.035 / +0.148 / +0.119 | +0.108 ± 0.024 / +0.106 / +0.080 | +0.010 ± 0.025 / +0.014 / +0.013 |
+| Human-leaning three of the nine | +0.175 ± 0.046 / +0.148 / +0.107 | +0.143 ± 0.053 / +0.077 / +0.073 | -0.031 ± 0.020 / +0.012 / +0.017 |
+| 3 players | +0.105 ± 0.028 / +0.205 / +0.150 | +0.115 ± 0.055 / +0.148 / +0.112 | +0.012 ± 0.025 / +0.022 / +0.007 |
+| 5 players | +0.197 ± 0.052 / +0.120 / +0.095 | +0.191 ± 0.042 / +0.070 / +0.063 | +0.001 ± 0.025 / -0.009 / -0.004 |
+
+- **The larger one met its marks,** set before the run for tables it never met. Mean of payers, withholders, human-leaning and mixed tables, SR1 and quarter 1 together: +0.140 (mark +0.07). Human-leaning alone: +0.107 (+0.02). From the opening: +0.170 (-0.03).
+- **Played directly, the two are level.** Half the difference between one seat of A among three of B and one of B among three of A: the larger beats the small by -0.001 / -0.018 / -0.002 (± about 0.009 after the auction). It beats its own start by +0.300 / +0.294 / +0.208, and the small one beats its start by +0.261 / +0.152 / +0.115.
+- **Neither levels off.** The mean of the four groups on the start, by the iterations in a network's whole line:
+
+  | | | | | A doubling |
+  |---|---|---|---|---|
+  | Larger, at 17,100 / 21,600 / 26,160 | +0.066 | +0.110 | +0.140 | 0.10 to 0.11 |
+  | Small, at 20,900 / 25,400 / 30,000 | +0.046 | +0.076 | +0.098 | 0.09 |
+
+  A week holds about 2.3 doublings of the larger one and 3 of the small, which would be +0.26 and +0.28 at the same rate. That is a straight line drawn on, not a forecast. At equal iterations the larger learns more.
+- **All of it is against our own networks.** How either does against people is not known.
+
+**Workers.** The run had 12 environment workers on boxes with 48 processors, a number carried over from the first cloud box and its quota of 12.75 cores. Seconds to step the games of one iteration, nothing else running in them, on such a box (while another run used 12 workers):
+
+| Workers | 12 | 24 | 36 | 48 | 64 |
+|---|---|---|---|---|---|
+| Today's inputs | 0.80 | 0.69 | 0.67 | 0.66 | 0.66 |
+| With build distance and the D trade-in (`v3-inputs`) | 1.76 | 1.17 | 1.01 | 1.03 | 1.01 |
+
+So with today's inputs 12 cost little: an iteration takes 2.8 and 5.7 s, and part of the stepping overlaps with the network's work. An input as dear as build distance needs more, and with 36 or more it adds at most 0.35 s an iteration.
 
 ## 5. Not tested, and risks
 
