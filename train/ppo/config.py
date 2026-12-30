@@ -63,11 +63,20 @@ class PPOConfig:
     # choice (0 = off). Withholding loses on average, so a policy left alone
     # drops it within minutes, and then never sees the cases where it pays.
     withhold_floor: float = 0.0
+    # The loss on a chance below the floor is this times ln(floor / chance).
+    withhold_floor_weight: float = 0.5
     # N: at every choice, keep at least 1 in N for the moves other than the likeliest
     # (100: it gets at most 99%; 0 = off), as a floor under each legal move, an equal
     # share of that. A move that is all but ruled out is never tried, so the policy
     # can't learn that it was wrong about it.
     certainty_cap: int = 0
+    # The loss on each move below its floor is this times ln(floor / chance). It holds a
+    # move at its floor unless the others are better by more than this / floor, in
+    # standard deviations of the advantage: 6 for 0.02 at 1 in 300. Most decisions have
+    # some three moves below theirs, so 0.02 pushes roughly as hard in all as withholding's
+    # 0.5, which acts at 7% of the decisions. A floor on selling shares with a weight of
+    # 0.5, at a third of them, broke play within 45 iterations.
+    certainty_cap_weight: float = 0.02
     # The learning rate is scaled up or down, within lr_scale_range, to keep the
     # KL from the policy that played to the updated one near target_kl.
     target_kl: float = 0.02
@@ -130,6 +139,9 @@ class PPOConfig:
         require(0 <= self.withhold_floor < 0.5, f"withhold_floor must be in [0, 0.5), got {self.withhold_floor}")
         require(isinstance(self.certainty_cap, int) and (self.certainty_cap == 0 or self.certainty_cap > 2),
                 f"certainty_cap must be 0 or an integer above 2 (1 in N), got {self.certainty_cap!r}")
+        for name in ("withhold_floor_weight", "certainty_cap_weight"):
+            value = getattr(self, name)
+            require(0 < value < float("inf"), f"{name} must be finite and above 0, got {value}")
         low, high = self.lr_scale_range
         require(0 < low <= 1 <= high, f"lr_scale_range must hold 1, got {self.lr_scale_range}")
         require(0 < self.keep_floor <= self.keep_fraction <= 1,

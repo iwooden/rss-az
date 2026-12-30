@@ -29,14 +29,6 @@ from train.ppo.vec_env import ROOT, VecEnv
 # A rare move's probability moves by large factors without mattering, so the KL
 # that sets the learning rate leaves out moves likelier than this to be noise.
 _KL_MIN_LOG_PROB = -6.0
-# Weight of the loss on how far log P(withhold) lies below the floor's log.
-_FLOOR_WEIGHT = 0.5
-# The same for each move's floor under certainty_cap. Most decisions have some three
-# moves below theirs, so together these push about as hard as withholding's, at 7% of
-# the decisions, does; ten times that broke play within 45 iterations. It holds a move
-# at its floor against an advantage of up to this over the floor: 6 standard
-# deviations at 1 in 300.
-_CAP_WEIGHT = 0.02
 
 
 def forward(
@@ -408,12 +400,12 @@ class Learner:
             if ppo.withhold_floor:
                 withhold = log_probs[:, rollout.withhold_slot].where(legal[i, rollout.withhold_slot], 0.0)
                 shortfall = (math.log(ppo.withhold_floor) - withhold).clamp_min(0)
-                loss = loss + _FLOOR_WEIGHT * (shortfall * decided).sum()
+                loss = loss + ppo.withhold_floor_weight * (shortfall * decided).sum()
             if ppo.certainty_cap:
                 moves = legal[i].sum(1, keepdim=True)
                 floors = -(ppo.certainty_cap * (moves - 1).clamp_min(1)).log()
                 shortfall = (floors - log_probs.where(legal[i], 0.0)).clamp_min(0).sum(1)
-                loss = loss + _CAP_WEIGHT * (shortfall * decided).sum()
+                loss = loss + ppo.certainty_cap_weight * (shortfall * decided).sum()
             norm = self._step(loss)
             with torch.no_grad():
                 likely = old_log_probs[i] > _KL_MIN_LOG_PROB

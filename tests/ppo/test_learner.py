@@ -237,6 +237,35 @@ def test_the_certainty_cap_brings_back_a_move_ruled_out(config, cap):
     assert 0.0001 < after < 0.03 if cap else after < 0.00005
 
 
+def test_a_floor_s_loss_is_its_weight_times_the_log_of_the_shortfall(config, monkeypatch):
+    """Both floors at 1 in 5, and one of two moves below them, at 1 in 1 + e^5."""
+    ppo = tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64)
+    learner = Learner(config, ppo, CPU)
+    rollout, _ = _fake_rollout(8, learner)
+
+    def rarely_withholds(model, inputs, legal, amp_dtype):
+        logits = torch.zeros(legal.shape).where(legal, -1e9)
+        logits[:, rollout.withhold_slot] = -5
+        return logits, torch.zeros(len(inputs), config.effective_max_players)
+
+    losses = []
+    monkeypatch.setattr(learner, "forward", rarely_withholds)
+    monkeypatch.setattr(learner, "_step", lambda loss: losses.append(float(loss)) or torch.zeros(()))
+
+    def first_loss(**changes):
+        torch.manual_seed(0)
+        losses.clear()
+        learner.ppo = dataclasses.replace(ppo, **changes)
+        learner.update(rollout)
+        return losses[0]
+
+    without = first_loss()
+    for weight in (0.5, 0.02):
+        want = pytest.approx(weight * np.log(0.2 * (1 + np.exp(5))), rel=1e-3)
+        assert first_loss(withhold_floor=0.2, withhold_floor_weight=weight) - without == want
+        assert first_loss(certainty_cap=5, certainty_cap_weight=weight) - without == want
+
+
 def test_the_critic_switches_to_final_results(config):
     """Before final_from, a run is the one on GAE targets."""
     options = dict(num_envs=64, rollout_steps=8, minibatch_size=64, keep_fraction=0.5)
@@ -281,6 +310,10 @@ def test_config_checks():
         (dict(final_from=300), "needs value_targets"), (dict(value_targets="final", final_from=-1), ">= 0"),
         (dict(withhold_floor=0.5), "withhold_floor"),
         (dict(certainty_cap=0.99), "certainty_cap"),
+        (dict(withhold_floor_weight=0), "withhold_floor_weight"),
+        (dict(certainty_cap_weight=-0.02), "certainty_cap_weight"),
+        (dict(certainty_cap_weight=float("inf")), "certainty_cap_weight"),
+        (dict(certainty_cap_weight=float("nan")), "certainty_cap_weight"),
         (dict(opponent_share=0.5), "opponents need"), (dict(opponents=[["a.pt", 1]]), "opponents need"),
         (dict(opponents=[["a.pt", 0]], opponent_share=0.5), "not all 0"),
         (dict(opponents=[["a.pt", 1]], opponent_share=1e-4), "no environment"),

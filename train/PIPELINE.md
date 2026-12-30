@@ -471,6 +471,7 @@ Notes below name RSS's implementations where they matter
   `certainty_cap` does the same for every legal move: a loss on each whose chance
   is below an equal share of 1 in `certainty_cap` (with four moves and a cap of
   100, 1 in 300), which, unlike the entropy bonus, doesn't fade as the chance goes to zero.
+  Each loss is ln(floor / chance), times `withhold_floor_weight` or `certainty_cap_weight`.
 - **Overflow.** With fp16, a step whose gradient is not finite is skipped for
   both optimizers (`ppo/skipped_steps`).
 - **Games run on** from one iteration to the next: a rollout stops them anywhere,
