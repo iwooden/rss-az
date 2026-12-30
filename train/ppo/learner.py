@@ -185,7 +185,7 @@ class Rollout:
                     dividend = (env.phase[s] == self.dividend_phase) & self_play[s]
                     dividends += int(dividend.sum())
                     dividend = torch.from_numpy(dividend).to(self.device)
-                    turns: list[torch.Tensor] = []
+                    turns: list[tuple[torch.Tensor, torch.Tensor]] = []
                     if opponents:
                         theirs, turns = opponents.turns(env, s)
                         self._put(self.own[t, s], ~theirs)

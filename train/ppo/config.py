@@ -37,6 +37,9 @@ class PPOConfig:
     # learns, and one of opponents (checkpoint path, weight) plays all others.
     opponents: list[tuple[str, float]] = field(default_factory=list)
     opponent_share: float = 0.0
+    # The temperature of their moves, drawn for each game between these two, evenly
+    # in its logarithm. The learner always plays at 1.
+    opponent_temperature: tuple[float, float] = (1.0, 1.0)
 
     # --- Update ---
     iterations_per_epoch: int = 60
@@ -105,6 +108,8 @@ class PPOConfig:
                 f"opponents need an opponent_share in (0, 1], and it needs opponents, got {self.opponent_share}")
         require(not weights or round(self.opponent_share * (self.num_envs // 2)) > 0,
                 "opponent_share gives no environment")
+        require(0 < self.opponent_temperature[0] <= self.opponent_temperature[1],
+                f"opponent_temperature must be a range above 0, got {self.opponent_temperature}")
         require(0 <= self.gae_lambda <= 1, f"gae_lambda must be in [0, 1], got {self.gae_lambda}")
         require(self.value_targets in VALUE_TARGETS, f"value_targets must be one of {VALUE_TARGETS}")
         require(0 < self.final_share <= self.keep_fraction, "final_share must be in (0, keep_fraction]")
@@ -134,9 +139,9 @@ class PPOConfig:
         values = dict(values)
         for name in {"starts", "opponents"} & set(values):
             values[name] = [(str(path), float(weight)) for path, weight in values[name]]
-        if "lr_scale_range" in values:
-            low, high = values["lr_scale_range"]
-            values["lr_scale_range"] = (float(low), float(high))
+        for name in {"lr_scale_range", "opponent_temperature"} & set(values):
+            low, high = values[name]
+            values[name] = (float(low), float(high))
         return cls(**values)
 
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -82,6 +84,37 @@ def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
     assert played == {0, 1} and seats >= {0, 1, 2} and len(results) >= 12
     assert metrics["result_against_opponents"] == pytest.approx(np.mean(results))
     assert len(finished) == int(rollout.done[:, ~tables].sum()) > 0
+
+
+def test_each_game_s_opponents_play_at_a_temperature_of_their_own(config, tmp_path):
+    """Drawn when the game is seated, within the range and evenly in its logarithm;
+    the seating is that of a run at temperature 1."""
+    paths = [[_checkpoint(tmp_path, config, i), 1.0] for i in range(2)]
+    plain, varied = (Opponents(config, tiny_ppo(num_envs=4096, opponents=paths, opponent_share=1.0, **extra), CPU, seed=3)
+                     for extra in ({}, {"opponent_temperature": (0.5, 2.0)}))
+    s = slice(2048, 4096)
+    env: Any = SimpleNamespace(num_players=np.full(4096, 4), actor=np.random.default_rng(0).integers(0, 4, 4096))
+    turns = [opponents.turns(env, s)[1] for opponents in (plain, varied)]
+    np.testing.assert_array_equal(plain.seat, varied.seat)
+    np.testing.assert_array_equal(plain.model, varied.model)
+    assert (plain.temperature == 1).all() and all((heat == 1).all() for _, heat in turns[0])
+    drawn = varied.temperature[s].copy()
+    assert 0.5 <= drawn.min() < 0.51 and 1.96 < drawn.max() <= 2 and abs((drawn < 1).mean() - 0.5) < 0.05
+    varied.starting[2048:2058] = True
+    varied.turns(env, s)
+    assert ((varied.temperature[s] != drawn).nonzero()[0] < 10).all() and varied.temperature[2048] != drawn[0]
+
+    logits = torch.tensor([0.0, 1.0, -torch.inf])
+    varied.forward = lambda model, inputs, legal, amp: (logits.expand(len(inputs), 3), None)  # type: ignore[assignment]
+    actions = torch.full((2048, 1), -1)
+    torch.manual_seed(0)
+    varied.play(turns[1], torch.zeros(2048, 1), torch.ones(2048, 3), actions, None)
+    for rows, heat in turns[1]:
+        assert (heat == torch.from_numpy(drawn)[rows]).all() and set(actions[rows].flatten().tolist()) == {0, 1}
+        for part in (heat < 1, heat >= 1):
+            want = torch.sigmoid(1 / heat[part]).mean()
+            assert abs(actions[rows][part].float().mean() - want) < 0.07
+    assert (actions >= 0).sum() == sum(len(rows) for rows, _ in turns[1])
 
 
 def test_only_the_learner_s_decisions_train_the_policy(config):
