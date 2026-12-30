@@ -300,6 +300,20 @@ def test_the_learning_rate_follows_the_kl(config):
         scales.append(learner.lr_scale)
     assert scales == pytest.approx([1, 1.1, 1.2, 1.2 / 1.3, 1.2 / 1.69, 1.2 / 2.197, 0.5])
     assert learner.learning_rate == pytest.approx(config.learning_rate / 2)
+    learner.ppo = tiny_ppo(target_kl=0.02, target_kl_band=1.0, lr_scale_up=1.5, lr_scale_down=2.0)
+    for kl, scale in ((0.019, 0.75), (0.02, 0.75), (0.021, 0.375)):
+        learner._adapt_learning_rate(kl)
+        assert learner.lr_scale == pytest.approx(scale)
+
+
+def test_the_kl_leaves_out_moves_that_were_rare(config):
+    """The move that loses had a chance of e^-5 when played, and now has about a half."""
+    learner = Learner(config, tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64), CPU)
+    rollout, good = _fake_rollout(8, learner)
+    rollout.log_probs[rollout.actions != good] = -5
+    for least, counts in ((-6, True), (-4, False)):
+        learner.ppo = dataclasses.replace(learner.ppo, kl_min_log_prob=least)
+        assert (learner.update(rollout)["ppo/kl"] > 1) == counts
 
 
 def test_config_checks():
@@ -314,6 +328,9 @@ def test_config_checks():
         (dict(certainty_cap_weight=-0.02), "certainty_cap_weight"),
         (dict(certainty_cap_weight=float("inf")), "certainty_cap_weight"),
         (dict(certainty_cap_weight=float("nan")), "certainty_cap_weight"),
+        (dict(kl_min_log_prob=0), "kl_min_log_prob"), (dict(kl_min_log_prob=float("-inf")), "kl_min_log_prob"),
+        (dict(target_kl_band=0.9), "target_kl_band"), (dict(target_kl_band=float("nan")), "target_kl_band"),
+        (dict(lr_scale_up=0.9), "lr_scale_up"), (dict(lr_scale_down=float("inf")), "lr_scale_down"),
         (dict(opponent_share=0.5), "opponents need"), (dict(opponents=[["a.pt", 1]]), "opponents need"),
         (dict(opponents=[["a.pt", 0]], opponent_share=0.5), "not all 0"),
         (dict(opponents=[["a.pt", 1]], opponent_share=1e-4), "no environment"),

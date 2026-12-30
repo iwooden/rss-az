@@ -78,9 +78,20 @@ class PPOConfig:
     # 0.5, at a third of them, broke play within 45 iterations.
     certainty_cap_weight: float = 0.02
     # The learning rate is scaled up or down, within lr_scale_range, to keep the
-    # KL from the policy that played to the updated one near target_kl.
+    # KL from the policy that played to the updated one near target_kl: times
+    # lr_scale_up after an iteration whose KL is below target_kl / target_kl_band, and
+    # divided by lr_scale_down after one above target_kl * target_kl_band. At 1 the
+    # first never raises it, and the second never lowers it.
     target_kl: float = 0.02
+    target_kl_band: float = 1.5
+    lr_scale_up: float = 1.1
+    lr_scale_down: float = 1.3
     lr_scale_range: tuple[float, float] = (0.1, 3.0)
+    # That KL counts only moves whose chance, when played, had a logarithm above this:
+    # e^-6 is 1 in 403. A rarer move's chance changes by large factors without mattering.
+    # So a move held at certainty_cap's floor doesn't count where that floor is lower: at
+    # 100 with six or more legal moves, at 500 always.
+    kl_min_log_prob: float = -6.0
     warmup_iterations: int = 5
     # Train on this share of the decisions, drawn by the size of their policy
     # gradient, each with at least keep_floor's chance (0 if it can train nothing),
@@ -142,6 +153,11 @@ class PPOConfig:
         for name in ("withhold_floor_weight", "certainty_cap_weight"):
             value = getattr(self, name)
             require(0 < value < float("inf"), f"{name} must be finite and above 0, got {value}")
+        require(float("-inf") < self.kl_min_log_prob < 0,
+                f"kl_min_log_prob must be finite and below 0, got {self.kl_min_log_prob}")
+        for name in ("target_kl_band", "lr_scale_up", "lr_scale_down"):
+            value = getattr(self, name)
+            require(1 <= value < float("inf"), f"{name} must be finite and at least 1, got {value}")
         low, high = self.lr_scale_range
         require(0 < low <= 1 <= high, f"lr_scale_range must hold 1, got {self.lr_scale_range}")
         require(0 < self.keep_floor <= self.keep_fraction <= 1,

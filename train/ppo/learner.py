@@ -26,10 +26,6 @@ from train.optimizers import BatchedMuon, make_optimizers
 from train.ppo.config import PPOConfig
 from train.ppo.vec_env import ROOT, VecEnv
 
-# A rare move's probability moves by large factors without mattering, so the KL
-# that sets the learning rate leaves out moves likelier than this to be noise.
-_KL_MIN_LOG_PROB = -6.0
-
 
 def forward(
     model: torch.nn.Module, inputs: torch.Tensor, legal: torch.Tensor, amp_dtype: torch.dtype | None,
@@ -408,7 +404,7 @@ class Learner:
                 loss = loss + ppo.certainty_cap_weight * (shortfall * decided).sum()
             norm = self._step(loss)
             with torch.no_grad():
-                likely = old_log_probs[i] > _KL_MIN_LOG_PROB
+                likely = old_log_probs[i] > ppo.kl_min_log_prob
                 kl = ((ratio - 1 - log_ratio) * decided * likely).sum()
                 history.append(torch.stack([policy_loss, value_loss, entropy, kl, norm]))
         steps_taken = torch.stack(history)
@@ -450,11 +446,12 @@ class Learner:
         return norm
 
     def _adapt_learning_rate(self, kl: float) -> None:
-        low, high = self.ppo.lr_scale_range
-        if kl < self.ppo.target_kl / 1.5:
-            self.lr_scale = min(high, self.lr_scale * 1.1)
-        elif kl > self.ppo.target_kl * 1.5:
-            self.lr_scale = max(low, self.lr_scale / 1.3)
+        ppo = self.ppo
+        low, high = ppo.lr_scale_range
+        if kl < ppo.target_kl / ppo.target_kl_band:
+            self.lr_scale = min(high, self.lr_scale * ppo.lr_scale_up)
+        elif kl > ppo.target_kl * ppo.target_kl_band:
+            self.lr_scale = max(low, self.lr_scale / ppo.lr_scale_down)
 
     def _update_average(self) -> None:
         # Early on, a shorter average forgets the untrained weights.

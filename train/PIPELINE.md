@@ -452,12 +452,12 @@ Notes below name RSS's implementations where they matter
   and its loss is weighted by 1 / chance, so the expected gradient is all rows'.
   With `value_targets: "final"` the critic has rows of its own, so decisions that
   can't train the policy, such as the opponents', have no chance.
-- **Learning rate.** No schedule: a warmup, then a factor that rises 10% after an
-  iteration whose KL ended below `target_kl` / 1.5 and falls by 1.3 above
-  `target_kl` × 1.5, within `lr_scale_range`. `1889-v3.json` lets it only lower
-  the rate: at up to 3 times, one of three runs from random weights got stuck.
-  The KL is measured in the pass's last quarter, over moves
-  that had a probability above e^-6.
+- **Learning rate.** No schedule: a warmup, then a factor that is multiplied by
+  `lr_scale_up` after an iteration whose KL ended below `target_kl` / `target_kl_band`
+  and divided by `lr_scale_down` above `target_kl` × `target_kl_band`, within
+  `lr_scale_range`. `1889-v3.json` lets it only lower the rate: at up to 3 times,
+  one of three runs from random weights got stuck. The KL is measured in the pass's
+  last quarter, over moves whose log-probability was above `kl_min_log_prob`.
 - **Averaged weights.** Checkpoints' `model_state_dict` and the matches use a
   moving average over iterations. The trained weights are in `trainer_state`.
 - **Losses.** The value loss is the mean squared error on the GAE targets, over
