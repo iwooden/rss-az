@@ -166,6 +166,8 @@ d128, 6 layers, 1,000 steps, two seeds, error against v2's search targets on hel
   - *New information:* whose income a token takes. TOKEN 0-3 pool the actor's other companies with rivals'; of 400 token decisions 71 have a token that hurts another company, and in 38 of those it hurts one of the actor's own. The network can only infer it from who runs through the city.
   - *Worked out from what is there:* the train finances, log scales, the largest rival's gain from a lay, and own and rival reach.
   - *Missing from both:* the D trade-in (`v3-inputs`). At 48 of 411 dividends with Ds on sale the company is at its limit with a 4, 5 or 6 to trade in, and nothing shows what that would earn.
+- **Built December 30, as one option: `planning_inputs`** ([`token-data-1889.md`](../token-data-1889.md), "The planning inputs"). A token's losses split into rivals' and the actor's own; the D trade-in; how many ORs of withholding a company's next train takes, and what it earns back;
+  and build distance (2.13) with the price of each route, free on pure mountains for the company that owns Sumitomo. Either final network converted to it plays the same until it trains. **Not tested in training,** and not to be judged by a short run: what build distance should help with, joining the parts of the map, is learned late (4.1).
 - **Take the four cheap groups. Leave the hex rows out:** they add about 60% to the forward cost (on CPU) for 2 to 3 more points.
 - The targets come from a search that never saw these inputs, so this understates or misstates their worth in play. **The groups
   were not tested in PPO.**
@@ -731,7 +733,7 @@ Matches from here on seat every position all ways round: six seatings for 2v2, f
 - **A network trained only to beat `fin2` found its auction, not its play.** After 45 minutes alone among three `fin2` it scores +0.405 from the opening, but -0.021 from SR1 and -0.034 in
   quarter 1. It is a short search for weaknesses, not proof that there are none.
 - **Build distance and the D trade-in as inputs gain little.** Against the control +0.041 from SR1, +0.020 and +0.019 in quarters 1 and 2 (one seed), nothing measurable for
-  a lone seat, at 1.75 times the time. Lays that achieve nothing stay at 21% in phase 5 (humans 6%). On branch `v3-inputs`, not merged.
+  a lone seat, at 1.75 times the time. Lays that achieve nothing stay at 21% in phase 5 (humans 6%). On branch `v3-inputs`; rebuilt on `main` since, in `planning_inputs` (2.5).
   That was one pair of 480 iterations, before the critic trained on final results, and with 12 workers; with more it costs far less (4.1), so it is worth testing again.
 - **A lone outsider loses at the auction and at a table with another train economy.** From the opening nearly every network loses alone among three strangers
   (about -0.17 on average), so auction habits do not carry over. At tables of three networks trained with a bonus for good trains, `s1` scores -0.13 and -0.14 among `x1` (SR1,
@@ -1180,6 +1182,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 | D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must; every bid the minimum and one open bid a private (`auction_minimum_bids`). From December 30: a limit of three rounds of income in a row (`auction_pass_limit`) in place of the first two | 2.10 | high; the minimum bids medium: level in one pair of strong runs, on for what they rule out; the limit of three is untested in training |
 | D13 | Train on a third of the decisions, drawn by the size of their policy gradient and reweighted | 2.11 | high that it loses nothing and halves the cost of a game; medium that it gains strength, a little in both of two runs |
 | D14 | Reward as it is: three quarters places, evenly spaced, one quarter share of the money; not weighted towards first place | the user, December 28 | decided: the bot plays for the best finish it can get, not all or nothing for first. In second place of four it takes a gamble between first and last only at a chance of first of two thirds or more (one half with three players, three quarters with five) |
+| D15 | `certainty_cap` 100: the likeliest move gets at most 99%, and each other legal move is pushed back up to an equal share of the rest | 4.1: moves the network is all but sure of stay as they are, right or wrong | open: two runs under way on December 30, one with it throughout and one for the first half only |
 
 **Order of work.** Each step ends with something that runs.
 
@@ -1403,7 +1406,29 @@ three `payc`, `hum`, `rlc` or `humS`, drawn evenly. The results are for `so_dayL
   | Small, at 20,900 / 25,400 / 30,000 | +0.046 | +0.076 | +0.098 | 0.09 |
 
   A week holds about 2.3 doublings of the larger one and 3 of the small, which would be +0.26 and +0.28 at the same rate. That is a straight line drawn on, not a forecast. At equal iterations the larger learns more.
+- **At 3 and 5 players too, among the human-leaning tables never met in training.** The larger on its start: +0.190 ± 0.037 / +0.148 / +0.121 at 3 players and +0.177 ± 0.054 / +0.094 / +0.077 at 5. The larger on the small: within 0.03 everywhere.
+- **Three alike beat either one alone.** One larger among three small ones scores -0.193 / -0.106 / -0.045, and one small among three larger ones -0.192 / -0.070 / -0.040.
 - **All of it is against our own networks.** How either does against people is not known.
+
+**Joining the map is learned late.** How often Kouchi (F9) is joined, within 7 tiles, to a city in the north or east about 51 decisions before the end; 96 games of four copies each, ± 3 to 5 points. Humans: 90%.
+
+| Iterations into the run | Start | 2,040 | 6,300 | 10,800 | 15,360 |
+|---|---|---|---|---|---|
+| Small | 35% | 14% | 32% | 50% | 68% |
+| Larger | 26% | | 28% | 59% | 60% |
+
+The links still missing are mostly 2 or 3 lays long. Of those of 2 lays 50% cost ¥80, 33% ¥160 and 17% nothing; for a company that owns Sumitomo 81% are free.
+
+**Moves the network is sure of get stuck.** 3,000 decisions from the small network early in the run (epoch 33), and whether it has another favorite 13,300 iterations later:
+
+| The favorite's chance then | 50-95% | 95-99% | 99-99.9% | 99.9-99.99% | above 99.99% (63% of decisions) |
+|---|---|---|---|---|---|
+| Another favorite later | 38% | 36% | 17% | 20% | 4% |
+
+- **Some of the sure moves look wrong.** In one game with look-ahead in every seat, look-ahead changed 98 moves that the network gave 95% or more, each for a gain above two standard errors. The network's median chance for the better move was 4 in a million, so self-play almost never tries it.
+- **1,920 more iterations don't free them,** nor does more entropy: look-ahead's move becomes the favorite in 0 to 3 of the 98 in each of six runs, one of them with four times the entropy bonus for the first half.
+- *Caveat:* everyone in that game was a copy. Changes like these have gained against copies before and not against other networks (2.14), so how many of the 98 are real mistakes is open.
+- **`certainty_cap`** (D15) is the answer being tried. At 100 a 4-player game has about 5.4 odd moves in 734 decisions; at 1,000 it would have 0.5.
 
 **Workers.** The run had 12 environment workers on boxes with 48 processors, a number carried over from the first cloud box and its quota of 12.75 cores. Seconds to step the games of one iteration, nothing else running in them, on such a box (while another run used 12 workers):
 
