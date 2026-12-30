@@ -10,7 +10,7 @@ do (``part/city.rb``: ``get_slot``, ``tokenable?``). A reservation keeps the
 slot from other corps' tokens but never blocks a route (``City#blocks?``).
 """
 
-from libc.stdint cimport uint8_t, uint32_t
+from libc.stdint cimport int16_t, uint8_t, uint32_t, uint64_t
 
 from g1889.data.tables cimport RC_CITY, TILE_RC, TILE_SLOTS
 from g1889.state cimport GameState
@@ -21,6 +21,15 @@ cdef int hex_tokens(GameState state, int hex) noexcept nogil
 cdef uint32_t hex_paths(GameState state, int hex) noexcept nogil
 cdef int supply_count(GameState state, int tile) noexcept nogil
 cdef void invalidate_connectivity(GameState state) noexcept nogil
+
+
+# The map as a cache's key (cache.pxd). ``map_key`` writes it and returns its hash.
+cdef struct MapKey:
+    int16_t hexes[156]              # NUM_HEXES * 3: tiles, rotations, and tokens
+    uint64_t supply                 # the tiles in supply, a bit each; in a game the hexes' tiles determine them
+    uint64_t blocked                # privates_blocking
+
+cdef uint64_t map_key(GameState state, MapKey* key) noexcept nogil
 
 # The corps whose connectivity or routes may depend on the hex, as a corp mask.
 cdef int map_touch_mask(GameState state, int hex) noexcept nogil
@@ -44,6 +53,7 @@ cdef int map_free_slots(GameState state, int hex) noexcept nogil
 cdef bint map_has_slot_for(GameState state, int hex, int corp) noexcept nogil
 cdef bint map_blocked_for(GameState state, int hex, int corp) noexcept nogil
 cdef int map_revenue(GameState state, int hex, int phase, bint is_d) noexcept nogil
+cdef int tile_lay_cost(int tile, bint smr) noexcept nogil
 cdef int map_lay_cost(GameState state, int hex, int corp) noexcept nogil
 
 

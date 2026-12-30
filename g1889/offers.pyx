@@ -1,20 +1,20 @@
 """OFFERS; see offers.pxd."""
 
-from libc.stdint cimport int16_t, uint32_t, uint64_t
-from libc.stdlib cimport abort, calloc
-from libc.string cimport memcmp, memcpy, memset
+from libc.stdint cimport int16_t, uint64_t
+from libc.string cimport memcpy, memset
 
 from g1889.actions cimport LayCandidate, lay_follows_rule, loose_lay_candidates
+from g1889.cache cimport CACHE_OFFERS, cache_value, mixed
 from g1889.constants cimport OWNER_CORP
 from g1889.data.tables cimport (
-    HEX_BLOCKER, MAX_LAY_CANDIDATES, NUM_CORPS, NUM_HEXES, NUM_SUPPLY_TILES, NUM_TRACK_HEXES, NUM_TRAIN_TYPES,
+    MAX_LAY_CANDIDATES, NUM_CORPS, NUM_HEXES, NUM_SUPPLY_TILES, NUM_TRACK_HEXES, NUM_TRAIN_TYPES,
     PRIVATE_SMR, SMR_DISCOUNT, TILE_COST,
 )
 from g1889.entities.corp cimport corp_cash, corp_floated, corp_president
 from g1889.entities.graph cimport graph_node, graph_sides
-from g1889.entities.hexmap cimport map_lay_cost, map_put_tile, supply_count
+from g1889.entities.hexmap cimport MapKey, map_key, map_lay_cost, map_put_tile
 from g1889.entities.phase cimport game_phase, phase_on_train_bought
-from g1889.entities.private cimport private_blocks_hex, private_owner
+from g1889.entities.private cimport private_owner
 from g1889.entities.trains cimport corp_train_count, corp_train_total, trains_cheapest_type, trains_limit, trains_set_count
 from g1889.entities.turn cimport turn_num_players
 from g1889.routes.solver cimport (
@@ -24,87 +24,26 @@ from g1889.routes.solver cimport (
 from g1889.state cimport CORP_FIELDS, LAYOUT, GameState, copy_row
 
 
-cdef enum:
-    HEXES_SIZE = 156                # the hexes block: NUM_HEXES tiles, rotations, and token masks
-    CACHE_SETS = 2048               # a set holds the WAYS offers last used of those that hash to it
-    CACHE_WAYS = 4
-
-
-cdef struct _Map:                   # what every corp's offer depends on
-    int16_t hexes[156]              # HEXES_SIZE
-    uint64_t supply                 # the tiles in supply; in a game the hexes' tiles determine them
-
-
-cdef struct _Entry:
-    uint64_t hash                   # of the rest of the key
-    uint64_t corp                   # what this corp's offer depends on (_corp_key); 0 for none
-    _Map map
-    Offer offer
-
-
-cdef extern from *:
-    """
-    static __thread void* _tls_offers = 0;
-    static inline void** _get_tls_offers(void) { return &_tls_offers; }
-    """
-    void** _get_tls_offers() noexcept nogil
-
-
-cdef inline _Entry* _entries() noexcept nogil:
-    """The thread's cache."""
-    cdef void** slot = _get_tls_offers()
-    if slot[0] == NULL:
-        slot[0] = calloc(<int>CACHE_SETS * <int>CACHE_WAYS, sizeof(_Entry))
-        if slot[0] == NULL:
-            abort()
-    return <_Entry*>slot[0]
+cdef struct _Key:                   # what a corp's offer depends on
+    MapKey map
+    uint64_t corp                   # _corp_key
 
 
 cdef int LAY_COST = max(TILE_COST[t] for t in range(<int>NUM_SUPPLY_TILES + <int>NUM_HEXES))
-cdef int BLOCKED_HEXES[8]           # by private: the hex it blocks while a player owns it, or -1
-for _i in range(8):
-    BLOCKED_HEXES[_i] = -1
-for _i in range(<int>NUM_HEXES):
-    if HEX_BLOCKER[_i] >= 0:
-        assert BLOCKED_HEXES[HEX_BLOCKER[_i]] < 0
-        BLOCKED_HEXES[HEX_BLOCKER[_i]] = _i
-
-
-cdef inline uint64_t _mixed(uint64_t word) noexcept nogil:
-    word *= 0x9E3779B97F4A7C15ULL
-    return word ^ word >> 32
-
-
-cdef uint64_t _load_map(GameState state, _Map* m) noexcept nogil:
-    """The map's key, and its hash."""
-    cdef const uint64_t* words = <const uint64_t*>m
-    cdef uint64_t hash_ = 0
-    cdef size_t i
-    cdef int t
-    memcpy(m.hexes, &state._data[LAYOUT.hexes_offset], sizeof(m.hexes))
-    m.supply = 0
-    for t in range(<int>NUM_SUPPLY_TILES):
-        m.supply |= (<uint64_t>(supply_count(state, t) > 0)) << t
-    for i in range(sizeof(_Map) // sizeof(uint64_t)):
-        hash_ = _mixed(hash_ ^ words[i])
-    return hash_
 
 
 cdef uint64_t _corp_key(GameState state, int corp, int next_type) noexcept nogil:
-    """The rest of what the corp's offer depends on, never 0; ``next_type`` is
+    """What the corp's offer depends on besides the map; ``next_type`` is
     -1 without room for one more train. Of its cash, that is whether it can pay
     for a lay that costs."""
-    cdef uint64_t key = 1
+    cdef uint64_t key = corp
     cdef int i
-    key = key << 3 | corp
     key = key << 3 | game_phase(state)
     key = key << 3 | (next_type + 1)
     for i in range(<int>NUM_TRAIN_TYPES):
         key = key << 3 | corp_train_count(state, corp, i)
     key = key << 1 | (corp_cash(state, corp) >= LAY_COST)
     key = key << 1 | (private_owner(state, PRIVATE_SMR) == <int>OWNER_CORP + corp)
-    for i in range(8):
-        key = key << 1 | (BLOCKED_HEXES[i] >= 0 and private_blocks_hex(state, BLOCKED_HEXES[i]))
     return key
 
 
@@ -237,41 +176,28 @@ cdef void corp_offers(GameState state, GameState scratch, Offer* out) noexcept n
 
 
 cdef void _corp_offers(GameState state, GameState scratch, Offer* out, bint cached) noexcept nogil:
-    cdef _Map key
+    cdef _Key key
     cdef LayMap segments
-    cdef _Entry entry
-    cdef _Entry* ways
-    cdef uint64_t map_hash = _load_map(state, &key)
-    cdef uint64_t corp_key, hash_
-    cdef int c, i
+    cdef Offer* offer
+    cdef uint64_t map_hash = map_key(state, &key.map)
+    cdef int c
     cdef bint loaded = False
+    cdef bint found = False
     memset(out, 0, <int>NUM_CORPS * sizeof(Offer))
     for c in range(<int>NUM_CORPS):
         if not corp_floated(state, c):
             continue
-        corp_key = _corp_key(state, c, _next_type(state, c))
-        hash_ = _mixed(map_hash ^ corp_key)
-        ways = _entries() + (hash_ % <int>CACHE_SETS) * <int>CACHE_WAYS
-        i = 0
-        while cached and i < <int>CACHE_WAYS and not (
-                ways[i].hash == hash_ and ways[i].corp == corp_key and memcmp(&ways[i].map, &key, sizeof(_Map)) == 0):
-            i += 1
-        if cached and i < <int>CACHE_WAYS:
-            out[c] = ways[i].offer
-            if i > 0:               # the last used comes first, and the last way goes next
-                entry = ways[i]
-                ways[i] = ways[i - 1]
-                ways[i - 1] = entry
-            continue
-        if not loaded:
-            lay_map(state, &segments)
-            loaded = True
-        entry.hash, entry.corp, entry.map = hash_, corp_key, key
-        entry.offer = out[c] = _find_offer(state, scratch, &segments, c)
+        offer = &out[c]
         if cached:
-            for i in range(<int>CACHE_WAYS - 1, 0, -1):
-                ways[i] = ways[i - 1]
-            ways[0] = entry
+            key.corp = _corp_key(state, c, _next_type(state, c))
+            offer = <Offer*>cache_value(CACHE_OFFERS, mixed(map_hash ^ key.corp), &key, sizeof(_Key), sizeof(Offer),
+                                        &found)
+        if not found:
+            if not loaded:
+                lay_map(state, &segments)
+                loaded = True
+            offer[0] = _find_offer(state, scratch, &segments, c)
+        out[c] = offer[0]
 
 
 cpdef list corp_offers_py(GameState state, bint cached=True):
@@ -287,8 +213,7 @@ cpdef list corp_offers_py(GameState state, bint cached=True):
 
 
 # The arrays and keys are sized with literals, and a lay is free or costs LAY_COST.
-assert <int>HEXES_SIZE == 3 * <int>NUM_HEXES and sizeof(_Map) == 2 * <int>HEXES_SIZE + 8
 assert <int>MAX_LAYS == <int>NUM_TRACK_HEXES * <int>MAX_LAY_CANDIDATES == 675
-assert <int>NUM_SUPPLY_TILES <= 64 and <int>NUM_CORPS <= 7 and <int>NUM_TRAIN_TYPES == 6
+assert <int>NUM_CORPS <= 7 and <int>NUM_TRAIN_TYPES == 6
 assert all(TILE_COST[t] in (0, LAY_COST) for t in range(<int>NUM_SUPPLY_TILES + <int>NUM_HEXES))
 assert <int>SMR_DISCOUNT >= LAY_COST

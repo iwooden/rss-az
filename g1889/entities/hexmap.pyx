@@ -1,8 +1,9 @@
 """MAP entity; see hexmap.pxd."""
 
-from libc.stdint cimport int16_t, uint8_t, uint32_t
-from libc.string cimport memset
+from libc.stdint cimport int16_t, uint8_t, uint32_t, uint64_t
+from libc.string cimport memcpy, memset
 
+from g1889.cache cimport mixed
 from g1889.constants cimport OWNER_CORP
 from g1889.data.tables cimport (
     HEX_EXIT_MASK, HEX_HOME_CORP, HEX_NEIGHBOR, HEX_RC, MAX_TILE_PATHS, NODE, NUM_CORPS, NUM_HEXES, NUM_RCS, NUM_SIDES,
@@ -12,7 +13,7 @@ from g1889.data.tables cimport (
 )
 from g1889.entities.bank cimport BANK_ACCOUNT, Bank
 from g1889.entities.corp cimport corp_token_price, corp_tokens_left, invalidate_all_routes, invalidate_routes
-from g1889.entities.private cimport private_owner
+from g1889.entities.private cimport private_owner, privates_blocking
 from g1889.state cimport CORP_FIELDS, GLOBALS, HEX_FIELDS, LAYOUT, GameState
 
 from g1889.entities import bank as _bank
@@ -43,6 +44,21 @@ cdef uint32_t hex_paths(GameState state, int hex) noexcept nogil:
 
 cdef int supply_count(GameState state, int tile) noexcept nogil:
     return <int>state._data[LAYOUT.supply_offset + tile]
+
+
+cdef uint64_t map_key(GameState state, MapKey* key) noexcept nogil:
+    cdef const uint64_t* words = <const uint64_t*>key
+    cdef uint64_t hash_ = 0
+    cdef size_t i
+    cdef int t
+    memcpy(key.hexes, &state._data[LAYOUT.hexes_offset], sizeof(key.hexes))
+    key.supply = 0
+    key.blocked = privates_blocking(state)
+    for t in range(<int>NUM_SUPPLY_TILES):
+        key.supply |= (<uint64_t>(supply_count(state, t) > 0)) << t
+    for i in range(sizeof(MapKey) // sizeof(uint64_t)):
+        hash_ = mixed(hash_ ^ words[i])
+    return hash_
 
 
 cdef void invalidate_connectivity(GameState state) noexcept nogil:
@@ -280,15 +296,19 @@ cdef int map_revenue(GameState state, int hex, int phase, bint is_d) noexcept no
     return RC_D_REVENUE[HEX_RC[hex]] if is_d else RC_REVENUE[HEX_RC[hex]][phase]
 
 
-cdef int map_lay_cost(GameState state, int hex, int corp) noexcept nogil:
-    """What the corp pays to lay on the hex: the replaced tile's terrain or
-    upgrade cost, less SMR's ¥80 on pure-mountain terrain when the corp owns
-    SMR (``Game::Base#upgrade_cost``, ``TileDiscount#discounts_tile?``)."""
-    cdef int tile = hex_tile(state, hex)
+cdef int tile_lay_cost(int tile, bint smr) noexcept nogil:
+    """What a lay that replaces the tile costs: its terrain or upgrade cost,
+    less, for the corp that owns SMR, ¥80 on pure-mountain terrain
+    (``Game::Base#upgrade_cost``, ``TileDiscount#discounts_tile?``)."""
     cdef int cost = TILE_COST[tile]
-    if TILE_TERRAIN[tile] == <int>TERRAIN_MOUNTAIN and private_owner(state, PRIVATE_SMR) == <int>OWNER_CORP + corp:
+    if smr and TILE_TERRAIN[tile] == <int>TERRAIN_MOUNTAIN:
         cost -= min(cost, <int>SMR_DISCOUNT)
     return cost
+
+
+cdef int map_lay_cost(GameState state, int hex, int corp) noexcept nogil:
+    """What the corp pays to lay on the hex."""
+    return tile_lay_cost(hex_tile(state, hex), private_owner(state, PRIVATE_SMR) == <int>OWNER_CORP + corp)
 
 
 cdef inline int _check_hex(int hex) except -1:
@@ -443,5 +463,7 @@ assert all(not (TILE_MASK[k // <int>NUM_SIDES][k % <int>NUM_SIDES] & ~TILE_MASK[
 # corp masks are 8 bits.
 assert <int>NUM_HEXES == 52 and <int>MAX_TILE_PATHS == 6 and <int>NUM_CORPS <= 8
 assert <int>NUM_HEXES * <int>MAX_TILE_PATHS < 512
+# MapKey, too.
+assert sizeof(MapKey) == 6 * <int>NUM_HEXES + 16 and HEX_FIELDS.size == 3 and <int>NUM_SUPPLY_TILES <= 64
 
 MAP = HexMap()

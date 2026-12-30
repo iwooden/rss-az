@@ -4,8 +4,8 @@ from libc.stdint cimport int16_t
 
 from g1889.constants cimport OWNER_CLOSED, OWNER_CORP, OWNER_NOT_IN_PLAY, OWNER_PLAYER, OWNER_UNSOLD
 from g1889.data.tables cimport (
-    DR_EXCHANGE_CORP, HEX_BLOCKER, MIN_BID_INCREMENT, NUM_CORPS, NUM_PRIVATES, PRIVATE_DR, PRIVATE_REVENUE,
-    PRIVATE_TR, PRIVATE_UTF, PRIVATE_VALUE, UTF_LATE_PHASE, UTF_LATE_REVENUE,
+    DR_EXCHANGE_CORP, HEX_BLOCKER, MIN_BID_INCREMENT, NUM_CORPS, NUM_HEXES, NUM_PRIVATES, PRIVATE_DR,
+    PRIVATE_REVENUE, PRIVATE_TR, PRIVATE_UTF, PRIVATE_VALUE, UTF_LATE_PHASE, UTF_LATE_REVENUE,
 )
 from g1889.entities.bank cimport BANK_ACCOUNT, Bank
 from g1889.entities.corp cimport Corporation
@@ -19,6 +19,14 @@ from g1889.entities import bank as _bank, corp as _corp, player as _player
 cdef Bank BANK = _bank.BANK
 cdef list CORPS = _corp.CORPS
 cdef list PLAYERS = _player.PLAYERS
+
+cdef int BLOCKED_HEX[7]             # NUM_PRIVATES: the hex the private blocks while a player owns it, or -1
+for _p in range(<int>NUM_PRIVATES):
+    BLOCKED_HEX[_p] = -1
+for _h in range(<int>NUM_HEXES):
+    if HEX_BLOCKER[_h] >= 0:
+        assert BLOCKED_HEX[HEX_BLOCKER[_h]] < 0
+        BLOCKED_HEX[HEX_BLOCKER[_h]] = _h
 
 
 cdef inline int _slot(int private, int field) noexcept nogil:
@@ -52,6 +60,15 @@ cdef bint private_blocks_hex(GameState state, int hex) noexcept nogil:
         return False
     owner = private_owner(state, private)
     return <int>OWNER_PLAYER <= owner < <int>OWNER_CORP
+
+
+cdef int privates_blocking(GameState state) noexcept nogil:
+    cdef int mask = 0
+    cdef int p
+    for p in range(<int>NUM_PRIVATES):
+        if BLOCKED_HEX[p] >= 0 and private_blocks_hex(state, BLOCKED_HEX[p]):
+            mask |= 1 << p
+    return mask
 
 
 cdef void private_close(GameState state, int private) noexcept nogil:
