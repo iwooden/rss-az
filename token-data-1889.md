@@ -1261,6 +1261,43 @@ time: with no such network at the table nothing asks. `python -m train.ppo
   (99% below 1.5, 3.2, 0.5, and 1.2), and TRACK 41, 42, and 45 2.5, 3.5, and
   5.0. The rest stay within 1.
 
+### Repeated slots, layout 3
+
+Some slots say what another one already does, exactly or up to a constant
+factor, and some are always zero. The fill still writes them all, for the
+networks that read them. A network with `skip_repeats` (`train/config.py`)
+leaves them out, and has no weights for them. `python -m train.ppo --init` can
+start such a network from one without it: a repeated slot's weights are added
+to those of the slot it repeats, so it plays the same.
+
+| Where | Left out | Because |
+|---|---|---|
+| GLOBAL | 93 | = 92: the depot sells 2s, and they are the cheapest on sale |
+| | 95, 110; 103; 117; 102, 124; 109, 131 | = 24; 23; 25; 26; 27, the game phase: which train rusts next, and which purchase starts the next phase |
+| | 108; 127 | = 28, phase D; = 101: Ds go on sale as the 3s rust |
+| | 91, 96, 115, 116, 122, 123, 125, 126, 129, 130 | always 0 (GLOBAL, above) |
+| CENTER | 6, 7 | always 0: no revenue center has terrain |
+| PLAYER | 1 | = 2, the actor's own seat after itself |
+| BID | S6 | slot 0, the price |
+| STOCK | S6 | −S0: the player pays the price |
+| PAR | S0, S6, 2 | slot 0, the par |
+| BUY_PRIVATE_PRE and _POST | 1 | half of slot 2, the face |
+| PRIVATE_PRICE | S1, S6; 1 | slot 0, the price; half of slot 2 |
+| TRACK | 7 | = 6 where the hex has a lay |
+| | 18, 19, 21, 22 | = 41, 42, 44, 45, with `track_offers` only: a hex's best numbers are its best lay's own but for about 1 row in 2,000 |
+| | 30-36 | always 0 |
+| TILE, TOKEN | S1 | −S6: the corp pays the cost |
+| SELECT_TRAIN | 6 | = S6 |
+| TRAIN_PRICE | S1, 6; 7 | −S6, S6; S4 |
+| every decision | S4, S5 | always 0 but at the decisions that change routes (**Point 24**) |
+| | the phase block past the phase's width | always 0 |
+
+- **What stays:** sums of other slots (a corp's zones and "parred"), logs of
+  other slots, and build distance's reserved slots, which are zero until it is
+  filled.
+- **Size.** It takes 136,000 of 4.46M parameters off the network of d192 × 8,
+  and 182,000 of 13.74M off d256 × 15. Nearly all of them multiplied a zero.
+
 ### Model buffers, layout 3
 
 What is static per action slot never crosses the wire (v2-design §5.1):

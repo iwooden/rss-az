@@ -72,6 +72,8 @@ if TYPE_CHECKING:
 
 INPUT_LAYOUT_VERSION = 3
 
+_PLAYER = "PLAYER"
+_CHOICES = "CHOICES"
 _GELU_APPROX = "tanh"
 
 # Slot meanings (token-data-1889.md, "Layout 3"). Slot 0 of every row is the
@@ -103,11 +105,50 @@ _DIVIDEND_RECORD = {"CORP": range(76, 78), "PLAYER": range(20, 22)}
 # The slots of the lays on offer: each corp's, and the track phases' last ones.
 _TRACK_OFFERS = {"CORP": range(78, 82)}
 _TRACK_OFFER_PHASE_SLOTS = range(37, 46)
+
+# Repeated slots (token-data-1889.md, "Repeated slots"), which ``skip_repeats``
+# leaves out: {slot: (the slot it repeats, factor)}, and those that are always
+# zero. In the choice table by phase, where slots count from the shared block's
+# S0, so slot i of the phase block is _BLOCK + i.
+_REPEATS = {
+    "GLOBAL": {93: (92, 1.0), 95: (24, 1.0), 102: (26, 1.0), 103: (23, 1.0), 108: (28, 1.0), 109: (27, 1.0),
+               110: (24, 1.0), 117: (25, 1.0), 124: (26, 1.0), 127: (101, 1.0), 131: (27, 1.0)},
+    _PLAYER: {_PLAYER_ACTOR: (_PLAYER_SEATS.start, 1.0)},
+}
+_ALWAYS_ZERO = {"GLOBAL": (91, 96, 115, 116, 122, 123, 125, 126, 129, 130), "CENTER": (6, 7)}
+_BLOCK = 7
+_CHOICE_REPEATS: dict[int, dict[int, tuple[int, float]]] = {
+    int(K.DPHASE_BID): {6: (_BLOCK, 0.1)},
+    int(K.DPHASE_STOCK): {6: (0, -1.0)},
+    int(K.DPHASE_PAR): {0: (_BLOCK, -0.2), 6: (_BLOCK, 0.2), _BLOCK + 2: (_BLOCK, 1.0)},
+    int(K.DPHASE_BUY_PRIVATE_PRE): {_BLOCK + 1: (_BLOCK + 2, 0.5)},
+    int(K.DPHASE_BUY_PRIVATE_POST): {_BLOCK + 1: (_BLOCK + 2, 0.5)},
+    int(K.DPHASE_PRIVATE_PRICE): {1: (_BLOCK, -0.1), 6: (_BLOCK, 0.1), _BLOCK + 1: (_BLOCK + 2, 0.5)},
+    int(K.DPHASE_TRACK): {_BLOCK + 7: (_BLOCK + 6, 1.0)},
+    int(K.DPHASE_TILE): {1: (6, -1.0)},
+    int(K.DPHASE_TOKEN): {1: (6, -1.0)},
+    int(K.DPHASE_SELECT_TRAIN): {_BLOCK + 6: (6, 1.0)},
+    int(K.DPHASE_TRAIN_PRICE): {1: (6, -1.0), _BLOCK + 6: (6, 1.0), _BLOCK + 7: (4, 1.0)},
+}
+# With the lays on offer: a hex's best numbers over its lays, which its best lay's
+# own (TRACK 41, 42, 44, 45) nearly always equal.
+_OFFER_REPEATS = {_BLOCK + old: (_BLOCK + new, 1.0) for old, new in ((18, 41), (19, 42), (21, 44), (22, 45))}
+# Each decision phase's slots of the phase block; past them it is zero.
+_BLOCK_WIDTHS = {
+    int(phase): width for width, phases in (
+        (4, (K.DPHASE_AUCTION, K.DPHASE_BID, K.DPHASE_SELL_AMOUNT, K.DPHASE_EMERGENCY_SELL_AMOUNT)),
+        (9, (K.DPHASE_STOCK,)), (3, (K.DPHASE_PAR,)), (46, (K.DPHASE_TRACK,)), (14, (K.DPHASE_TOKEN,)),
+        (5, (K.DPHASE_BUY_PRIVATE_PRE, K.DPHASE_BUY_PRIVATE_POST, K.DPHASE_PRIVATE_PRICE)),
+        (41, (K.DPHASE_TILE, K.DPHASE_ER_BONUS)), (7, (K.DPHASE_DIVIDEND,)), (0, (K.DPHASE_DISCARD, K.DPHASE_PORT)),
+        (16, (K.DPHASE_BUY_TRAIN, K.DPHASE_SELECT_TRAIN, K.DPHASE_TRAIN_PRICE)),
+    ) for phase in phases
+}
+_TRACK_UNUSED = range(_BLOCK + 30, _BLOCK + 37)
+# S4 and S5, a corp's Δ route max, are filled at these decisions only.
+_ROUTE_PHASES = tuple(int(p) for p in (K.DPHASE_TILE, K.DPHASE_ER_BONUS, K.DPHASE_TOKEN, K.DPHASE_DISCARD,
+                                       K.DPHASE_SELECT_TRAIN, K.DPHASE_TRAIN_PRICE, K.DPHASE_PORT))
 _CLOSENESS_LAYS = 6  # closeness is (6 - d)/6 for a distance of d <= 5 lays
 _DISTANCE_BUCKETS = ((0, 0), (1, 1), (2, 2), (3, 3), (4, 5))  # (nearest, farthest) lays
-
-_PLAYER = "PLAYER"
-_CHOICES = "CHOICES"
 
 
 def _round_up_to_multiple(value: int, multiple: int) -> int:
@@ -118,6 +159,22 @@ def _round_up_to_multiple(value: int, multiple: int) -> int:
 def _match(tensor: torch.Tensor, ref: torch.Tensor) -> torch.Tensor:
     """Move small buffers/raw slices to the current runtime dtype and device."""
     return tensor.to(device=ref.device, dtype=ref.dtype)
+
+
+def choice_repeats(track_offers: bool) -> dict[int, dict[int, tuple[int, float]]]:
+    """``_CHOICE_REPEATS``, with the lays on offer's."""
+    track = int(K.DPHASE_TRACK)
+    return _CHOICE_REPEATS | ({track: _CHOICE_REPEATS[track] | _OFFER_REPEATS} if track_offers else {})
+
+
+def choice_slots_read(phase: int, num_features: int, track_offers: bool) -> list[int]:
+    """The choice table's slots, from S0, that ``skip_repeats`` reads at ``phase``."""
+    skipped = set(choice_repeats(track_offers).get(phase, ()))
+    if phase == K.DPHASE_TRACK:
+        skipped |= set(_TRACK_UNUSED)
+    if phase not in _ROUTE_PHASES:
+        skipped |= {4, 5}
+    return [slot for slot in range(min(_BLOCK + _BLOCK_WIDTHS[phase], num_features)) if slot not in skipped]
 
 
 def distance_buckets(closeness: torch.Tensor) -> torch.Tensor:
@@ -153,6 +210,8 @@ class TransformerConfig:
     # Read the lays on offer, which the inputs hold only if asked for
     # (ModelInputSpec.track_offers).
     track_offers: bool = False
+    # Leave out the slots that repeat another or are always zero.
+    skip_repeats: bool = False
     # Training-only auxiliary head predicting normalized zero-sum net-worth
     # margins from player tokens. Off by default so existing checkpoints load
     # with strict=True.
@@ -171,6 +230,9 @@ class TransformerConfig:
         )
         assert isinstance(self.track_offers, bool), (
             f"track_offers must be bool, got {self.track_offers!r}"
+        )
+        assert isinstance(self.skip_repeats, bool), (
+            f"skip_repeats must be bool, got {self.skip_repeats!r}"
         )
         assert isinstance(self.aux_nw_head, bool), (
             f"aux_nw_head must be bool, got {self.aux_nw_head!r}"
@@ -348,6 +410,7 @@ class G1889TransformerNet(nn.Module):
     _tile_table: torch.Tensor
     _choice_slot_index: torch.Tensor
     _choice_slot_valid: torch.Tensor
+    _choice_read: torch.Tensor
     _named_static: torch.Tensor
     _named_static_index: torch.Tensor
     _named_static_valid: torch.Tensor
@@ -364,16 +427,7 @@ class G1889TransformerNet(nn.Module):
         parts = layout.parts
 
         # --- Each row type's features: its own slots, then its pair slices ---
-        # Slot 0 is the key mask; CENTER's tile slots are looked up instead, and
-        # the dividend record and the lays on offer are optional.
-        unread = [slots for slots, read in ((_DIVIDEND_RECORD, cfg.dividend_record), (_TRACK_OFFERS, cfg.track_offers))
-                  if not read]
-        self._own_slots = {
-            name: [s for s in range(1, parts[name].shape[1])
-                   if not (name == "CENTER" and s in (_CENTER_TILE, _CENTER_ROTATION))
-                   and not any(s in slots.get(name, ()) for slots in unread)]
-            for name in layout.row_types
-        }
+        self._own_slots = self._slots_read(cfg.skip_repeats)
         # Contiguous slice views matching _own_slots without fancy-indexing copies.
         self._own_slices: dict[str, tuple[slice, ...]] = {}
         for name, slots in self._own_slots.items():
@@ -500,8 +554,17 @@ class G1889TransformerNet(nn.Module):
         self.register_buffer("_slot_row", row_of[order].clone(), persistent=False)
 
         self.slot_embed = nn.Embedding(POLICY_LAYOUT.unified_dim, d)
-        # W[phase]: the first layer over the shared and phase blocks.
-        self.choice_phase_weight = nn.Parameter(torch.empty(self._num_phases, self._num_features, d))
+        # W[phase]: the first layer over the shared and phase blocks. With
+        # skip_repeats, only its rows for the slots read, of all phases in turn.
+        self._choice_slots_read = [
+            choice_slots_read(p, self._num_features, cfg.track_offers) if cfg.skip_repeats
+            else list(range(self._num_features)) for p in range(self._num_phases)
+        ]
+        read = [p * self._num_features + s for p, slots in enumerate(self._choice_slots_read) for s in slots]
+        self.register_buffer("_choice_read", torch.tensor(read), persistent=False)
+        self.choice_phase_weight = nn.Parameter(
+            torch.empty(1, len(read), d) if cfg.skip_repeats else torch.empty(self._num_phases, self._num_features, d)
+        )
         self.named_proj = nn.Linear(d, d)
         self.hex_embed = nn.Embedding(int(D.NUM_HEXES) + 1, d, padding_idx=0)  # code 0: no hex
         # The MLP over [g, a, c, s, h_k]: one GELU hidden layer of the trunk's width.
@@ -533,6 +596,20 @@ class G1889TransformerNet(nn.Module):
             self.aux_nw_head = None
 
         self._init_weights()
+
+    def _slots_read(self, skip_repeats: bool) -> dict[str, list[int]]:
+        """Each row type's own slots that enter its projection: not slot 0, the key
+        mask, nor CENTER's tile slots, which are looked up, nor optional ones."""
+        unread = [slots for slots, read in ((_DIVIDEND_RECORD, self.cfg.dividend_record),
+                                            (_TRACK_OFFERS, self.cfg.track_offers)) if not read]
+        if skip_repeats:
+            unread += [_REPEATS, _ALWAYS_ZERO]
+        return {
+            name: [s for s in range(1, self._layout.parts[name].shape[1])
+                   if not (name == "CENTER" and s in (_CENTER_TILE, _CENTER_ROTATION))
+                   and not any(s in slots.get(name, ()) for slots in unread)]
+            for name in self._layout.row_types
+        }
 
     def _validate_policy_layout(self, choice_slots: torch.Tensor, named_rows: torch.Tensor, num_rows: int) -> None:
         """Choice row k of phase p is unified slot ``offsets[p] + k``, every
@@ -765,9 +842,12 @@ class G1889TransformerNet(nn.Module):
             F.embedding(self._choice_slot_index[phase_idx], _match(self.slot_embed.weight, tokens))
             * _match(self._choice_slot_valid[phase_idx], tokens)
         )
-        weight = F.embedding(
-            phase_idx, _match(self.choice_phase_weight.flatten(1), tokens),
-        ).unflatten(1, (self._num_features, -1))
+        weight = self.choice_phase_weight
+        if self.cfg.skip_repeats:
+            size = self._num_phases * self._num_features
+            weight = weight.new_zeros(size, weight.shape[2]).index_copy(0, self._choice_read, weight[0])
+            weight = weight.unflatten(0, (self._num_phases, self._num_features))
+        weight = F.embedding(phase_idx, _match(weight.flatten(1), tokens)).unflatten(1, (self._num_features, -1))
         feat_term = torch.bmm(_match(choices[..., self._features], tokens), weight)
 
         named_tokens = self.named_proj(tokens)
@@ -934,8 +1014,8 @@ class G1889TransformerNet(nn.Module):
         Muon targets hidden-layer matrices, so the trainer keeps these on
         AdamW. ``named_proj``, which reads the trunk's final rows, and the
         heads' hidden layers stay Muon-eligible. ``choice_phase_weight`` (W)
-        reads raw choice features; it is 3-D, which the trainer keeps on AdamW
-        with decay whatever this list holds.
+        reads raw choice features; it is 3-D, with ``skip_repeats`` too, which the
+        trainer keeps on AdamW with decay whatever this list holds.
         """
         layers: list[nn.Module] = [
             *self.row_proj.values(), self.tile_proj,
@@ -977,7 +1057,11 @@ class G1889TransformerNet(nn.Module):
             cast(nn.Linear, self.row_proj[name]).weight[:, columns] = 0
         self.relation_bias_mult[:, :, self._build_distance_bias] = 0
         for phase, rows in self._build_distance_choice_rows.items():
-            self.choice_phase_weight[phase, rows] = 0
+            if self.cfg.skip_repeats:
+                flat = self._choice_read.new_tensor([phase * self._num_features + s for s in rows])
+                self.choice_phase_weight[0, torch.isin(self._choice_read, flat)] = 0
+            else:
+                self.choice_phase_weight[phase, rows] = 0
         self.hex_embed.weight[0] = 0
 
     def add_dividend_record(self, weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -1004,6 +1088,24 @@ class G1889TransformerNet(nn.Module):
             weights[f"row_proj.{name}.weight"] = torch.cat([own, own.new_zeros(len(own), len(slots)), rest], 1)
         return weights
 
+    def drop_repeats(self, weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        """The same for a network without ``skip_repeats``, after the others: a
+        repeated slot's weights join those of the slot it repeats."""
+        assert self.cfg.skip_repeats, "this network reads the repeated slots"
+        weights = dict(weights)
+        for name, slots in self._slots_read(False).items():
+            weight = weights[f"row_proj.{name}.weight"].clone()
+            for slot, (other, factor) in _REPEATS.get(name, {}).items():
+                weight[:, slots.index(other)] += factor * weight[:, slots.index(slot)]
+            read = [slots.index(s) for s in self._own_slots[name]]
+            weights[f"row_proj.{name}.weight"] = weight[:, read + list(range(len(slots), weight.shape[1]))]
+        weight = weights["choice_phase_weight"].clone()
+        for phase, repeats in choice_repeats(self.cfg.track_offers).items():
+            for slot, (other, factor) in repeats.items():
+                weight[phase, other] += factor * weight[phase, slot]
+        weights["choice_phase_weight"] = weight.flatten(0, 1)[self._choice_read.to(weight.device)].unsqueeze(0)
+        return weights
+
 
 def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889TransformerNet:
     """The loader's entry point: the model of ``config``'s sizes for ``spec``."""
@@ -1026,5 +1128,6 @@ def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889Transforme
         zero_sum_values=config.zero_sum_values,
         dividend_record=config.dividend_record,
         track_offers=config.track_offers,
+        skip_repeats=config.skip_repeats,
         aux_nw_head=bool(getattr(config, "aux_nw_loss_weight", 0.0) > 0.0),
     ))

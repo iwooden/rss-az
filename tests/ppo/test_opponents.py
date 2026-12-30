@@ -190,8 +190,8 @@ def test_an_opponent_that_does_not_fit_is_refused(config, tmp_path):
 def test_a_run_with_opponents(tmp_path, capsys):
     """End to end, reading the dividend record and the lays on offer, from a network that does not and against it."""
     config = tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1, dividend_record=True, track_offers=True,
-                         checkpoint_dir=str(tmp_path / "run"), tensorboard_dir=str(tmp_path / "runs"))
-    path = _checkpoint(tmp_path, dataclasses.replace(config, dividend_record=False, track_offers=False))
+                         skip_repeats=True, checkpoint_dir=str(tmp_path / "run"), tensorboard_dir=str(tmp_path / "runs"))
+    path = _checkpoint(tmp_path, dataclasses.replace(config, dividend_record=False, track_offers=False, skip_repeats=False))
     ppo = tiny_ppo(num_envs=16, rollout_steps=50, minibatch_size=64, iterations_per_epoch=4, value_targets="final",
                    opening_weight=0, starts=[("g1889/data/human_starts_v3_train.npz", 1)],
                    opponents=[(path, 1)], opponent_share=0.5)
@@ -201,3 +201,6 @@ def test_a_run_with_opponents(tmp_path, capsys):
     # It has begun to read them: CORP 76-81, the last of its own slots, from 1.
     read = learner.model.get_parameter("row_proj.CORP.weight")[:, 75:81].detach().abs().amax(0)
     assert 0 < float(read.min()) and float(read.max()) < 0.1
+    refused = dataclasses.replace(config, skip_repeats=False, checkpoint_dir=str(tmp_path / "other"))
+    with pytest.raises(ValueError, match="this run needs skip_repeats too"):
+        train(refused, ppo, CPU, init=str(tmp_path / "run" / "checkpoint_epoch_0000.pt"))

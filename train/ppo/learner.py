@@ -467,6 +467,10 @@ class Learner:
             raise ValueError("the starting weights read the lays on offer: this run needs track_offers too")
         if self.config.track_offers and not config.track_offers:
             weights = cast(Any, self.model).add_track_offers(weights)
+        if config.skip_repeats and not self.config.skip_repeats:
+            raise ValueError("the starting weights skip the repeated inputs: this run needs skip_repeats too")
+        if self.config.skip_repeats and not config.skip_repeats:
+            weights = cast(Any, self.model).drop_repeats(weights)
         self.model.load_state_dict(weights)
         self.average.load_state_dict(weights)
 

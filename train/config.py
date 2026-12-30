@@ -240,6 +240,9 @@ class TrainingConfig:
     # reload multiple model sizes from the same implementation module.
     d_model: int = 256
     # V2 policy projection width; filtered out of the v3 model config.
+    # nn/transformer-1889-v2.py skips the input slots that repeat another or are
+    # always zero (token-data-1889.md, "Repeated slots"). Off, it reads them all.
+    skip_repeats: bool = False
     d_proj: int = 64
     num_heads: int = 4
     num_layers: int = 15
@@ -544,6 +547,10 @@ class TrainingConfig:
         if self.d_proj < 1:
             raise ValueError(f"d_proj must be >= 1, got {self.d_proj}")
         if self.num_heads < 1:
+        if not isinstance(self.skip_repeats, bool) or self.skip_repeats and self.game != "1889":
+            raise ValueError(
+                f"skip_repeats must be bool, and off but for game '1889', got {self.skip_repeats!r}"
+            )
             raise ValueError(f"num_heads must be >= 1, got {self.num_heads}")
         if self.num_layers < 1:
             raise ValueError(f"num_layers must be >= 1, got {self.num_layers}")
