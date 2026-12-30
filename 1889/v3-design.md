@@ -1428,6 +1428,18 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   **Placing more tokens is not the cure:** one seat of `go1` or `so_all` made to place a token whenever it could scored 0.03 lower on average over three tables and three stages (± about 0.01),
   though `so_all`, with every seat made to, leaves as few as humans (0.41);
   a mild push changed nothing, and never placing cost 0.09. The network chose the places, and its opponents were networks, so better places and opponents who block are untested.
+- **Kouchi's direct link to the north is mostly missing from our maps, and building it doesn't pay the company that would have to (December 29).** `scratchpad/v3_experiments/loop/`. About 50 decisions before
+  the end of 4-player games, Kouchi is within 7 tiles of Saijou, Niihama or Kotohira in 86% of 29 human games, 12% of the small network's (`so_dayS123`) and 23% of the larger one's (`so_dayL33`; 48 games each).
+  The hexes left out all cost ¥80 (F7: 62% against 6 and 12%). On these maps one D-train could earn the best three companies ¥564 on average for humans, ¥440 and ¥388 for ours.
+  Then the company with the most to gain laid the missing tiles on its own turns with its own money, and the game was played on 12 times with and without. The change in its president's value:
+
+  | Plan | Small, 4 players | Larger, 4 players | Small, 3 players | Small, 5 players |
+  |---|---|---|---|---|
+  | Up to 2 tiles, from phase 4 on | +0.007 ± 0.018 | -0.022 ± 0.023 | -0.027 ± 0.038 | -0.107 ± 0.035 |
+  | 3 tiles, from phase 3 on | -0.089 ± 0.020 | -0.013 ± 0.021 | +0.043 ± 0.037 | -0.037 ± 0.031 |
+
+  A first 95 positions of the upper row gave +0.045 ± 0.020; all 372 give -0.007 ± 0.011. Added for free in phase 5 the tiles were worth 0.20 ± 0.04 and 0.08 ± 0.05 to whoever gained most: from phase 4 on, over half of the
+  added D-train income goes to other companies. Our networks play both sides, on maps they made, so a link they would use badly is undervalued here. No change to training follows from this.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
   dropped, like withholding, are effectively gone. **Inferred:** this also weakens search on top of it.
 - **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
