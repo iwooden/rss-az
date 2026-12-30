@@ -97,18 +97,17 @@ def refuse_later_checkpoints(directory: Path, resumed: Path | None) -> None:
                          "checkpoints away, or set another checkpoint_dir")
 
 
-def load_opponents(learner: Learner) -> list[Player]:
-    """The evaluation's opponents, checked now rather than after an epoch."""
+def check_evaluation(learner: Learner, opponents: list[Player]) -> None:
+    """Raises if ``evaluate`` could not play them: now rather than after an epoch."""
     from games.g1889_ppo import human_positions
 
-    ppo, opponents = learner.ppo, [load_player(path, learner.device) for path in learner.ppo.eval_opponents]
+    ppo = learner.ppo
     for opponent in opponents:
         match_config(Player("this run", learner.average, learner.config), opponent)
     for position in ppo.eval_positions:
         if opponents and position != "opening" and not len(human_positions(
                 ROOT / ppo.eval_positions_path, position, PLAYERS, learner.config.effective_max_players)):
             raise ValueError(f"{ppo.eval_positions_path} has no {PLAYERS}-player positions for {position}")
-    return opponents
 
 
 def train(
@@ -138,7 +137,8 @@ def train(
         saved = load_checkpoint(Path(init), device)
         learner.start_from(saved["model_state_dict"], TrainingConfig.from_json(saved["config_json"]))
         print(f"Starting from the weights of {init}")
-    opponents = load_opponents(learner) if ppo.eval_interval else []
+    opponents = [load_player(path, device) for path in ppo.eval_opponents] if ppo.eval_interval else []
+    check_evaluation(learner, opponents)
     print(f"{sum(p.numel() for p in learner.model.parameters()):,} parameters; epochs {learner.epoch} to "
           f"{config.num_epochs} of {ppo.iterations_per_epoch} iterations")
     print(f"{config.num_workers} environment workers on {os.cpu_count()} logical processors")

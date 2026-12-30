@@ -257,6 +257,14 @@ that checkpoint's weights:
 until .venv/bin/python -m train.ppo --config train_configs/1889-v3.json --resume latest; do sleep 5; done
 ```
 
+To start from a strong network but with other inputs or another size, first train a
+new network to copy it, under the PPO run's own config, and give that run the last
+checkpoint as `--init` ([`train/PIPELINE.md`](train/PIPELINE.md), "Copying a network"):
+
+```bash
+.venv/bin/python -m train.ppo.distill --config CONFIG.json --teacher CHECKPOINT.pt --out checkpoints/STUDENT
+```
+
 `num_workers` in the config fits the dev box: on a remote machine, raise it to at
 least the number of logical processors ([`AGENTS.md`](AGENTS.md), "Remote machines").
 

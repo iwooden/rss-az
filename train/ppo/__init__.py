@@ -4,6 +4,7 @@
 - ``vec_env``: thousands of games stepped in parallel by worker processes
 - ``learner``: rollouts, advantages, and the update
 - ``match``: raw-policy matches between two models, for evaluation
+- ``distill``: training a new network to copy a strong one, for a run to start from
 - ``__main__``: the training loop, checkpoints, and resuming
 
 The design and its evidence are in ``1889/v3-design.md``; ``train/PIPELINE.md``

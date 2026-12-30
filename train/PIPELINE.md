@@ -499,3 +499,35 @@ Notes below name RSS's implementations where they matter
 - **Checkpoints** are numbered by epoch. A run refuses to start, or to resume an
   older checkpoint, beside later ones, which `--resume latest` would prefer.
   Settings such as the weight decay are the config's, not the checkpoint's.
+
+### Copying a network (`train/ppo/distill.py`)
+
+`python -m train.ppo.distill` trains a network of random weights, the student, to
+answer as a strong one does, the teacher. A PPO run with other inputs or another
+size can then start from it by `--init`, under the same config. `--help` lists the
+options.
+
+- **Games** are the config's: its rules, starts, and `opponents`. The teacher plays
+  the learning seats at temperature 1. From `--student-from` on, the student plays
+  them in every second rollout, so that it is also taught in the positions its own
+  mistakes lead to. Games run on from rollout to rollout, so from then on both play
+  parts of every game. Every decision trains, once, the opponents' too.
+- **Targets.** The KL from the teacher's policy to the student's, over the decisions
+  with a choice, plus `value_loss_weight` times the squared error to the teacher's
+  values. They are the teacher's own but in one place: with `certainty_cap`, its
+  policy is first raised to the cap's floors, and the moves above them pay for it, the
+  favorite nearly all. Otherwise the student would copy moves the teacher has all but
+  ruled out.
+- **A teacher trained under other options** still judges the moves of the student's
+  games, some of which it may never have been offered, and by its own training's
+  reward. The start prints where the two differ.
+- **Optional inputs.** The run stops if a group of them that either network reads
+  (`dividend_record`, `track_offers`, `planning_inputs`) is zero in the whole first
+  rollout, and else prints how many of its slots are filled.
+- **Learning rate and end.** The rate is held while the KL on decisions not yet
+  trained on keeps falling, then cut a few times, and then the run ends (`Rate`).
+- **Reports.** Each iteration first measures the student on some of the new rollout's
+  decisions, before it trains on them, under `distill/teacher_games/` or
+  `distill/student_games/` by who played the rollout.
+- **Checkpoints** hold averaged weights, as PPO's do, and are numbered by iteration.
+  The matches against the teacher are the trainer's evaluation.

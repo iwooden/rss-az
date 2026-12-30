@@ -45,7 +45,7 @@ optimizer routing are v1's. The file stands alone, as v1's does beside v0's.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 import torch
@@ -1166,6 +1166,31 @@ class G1889TransformerNet(nn.Module):
                     new[index[to]] += factor * weight
             weights[name] = new.view_as(self.choice_phase_weight) if of_choices else new.movedim(0, -1).contiguous()
         return weights
+
+    @torch.no_grad()
+    def optional_inputs_filled(self, inputs: torch.Tensor) -> dict[str, tuple[int, int]]:
+        """Of each option's inputs that this network reads, how many are nonzero
+        somewhere in these rows, and how many there are. A slot counts once for all
+        its row type's rows, a pair block's channel once, and a choice slot at each
+        phase that has it, over that phase's decisions."""
+        parts = self._parts_of(inputs)
+        phase = parts["GLOBAL"][:, 0, _GLOBAL_PHASE:_GLOBAL_PHASE + self._num_phases].argmax(1)
+        cfg = replace(self.cfg, skip_repeats=True)  # else it has places of planning_inputs without the option
+        reads, filled = _reads(self._layout, cfg), {}
+        for option in ("dividend_record", *OPTIONAL_INPUTS):
+            if not getattr(cfg, option):
+                continue
+            without = _reads(self._layout, replace(cfg, **{option: False}))
+            values = [parts[name][..., s] for name, slots in reads.slots.items() for s in slots
+                      if s not in without.slots[name]]
+            values += [parts[block][..., c] for block, count in reads.channels.items()
+                       for c in range(without.channels[block], count)]
+            for p, slots in enumerate(reads.choices):
+                if added := sorted(set(slots) - set(without.choices[p])):
+                    choices = parts[_CHOICES][phase == p][..., self._features]
+                    values += [choices[..., s] for s in added]
+            filled[option] = sum(bool(v.any()) for v in values), len(values)
+        return filled
 
     def _repeated(self, place: tuple[str | int, ...]) -> dict[tuple[str | int, ...], float]:
         """The places that a slot this network leaves out repeats, and their

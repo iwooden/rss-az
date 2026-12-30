@@ -17,14 +17,14 @@ from torch.nn import functional as F
 from train.config import TrainingConfig
 from train.ppo.config import PPOConfig
 from train.ppo.learner import compiles, make_forward
-from train.ppo.match import load_player
+from train.ppo.match import Player, load_player
 from train.ppo.vec_env import VecEnv, packed_layout
 
 Turns = tuple[torch.Tensor, torch.Tensor]  # an opponent's rows, and the temperature it plays each at
 
 
-def load_opponent(path: str, config: TrainingConfig, device: torch.device) -> tuple[torch.nn.Module, dict[str, int]]:
-    """A checkpoint's network, refused unless it knows the games of ``config``'s run,
+def load_opponent(path: str, config: TrainingConfig, device: torch.device) -> tuple[Player, dict[str, int]]:
+    """A checkpoint's player, refused unless it knows the games of ``config``'s run,
     and the options it moves under: neither the run nor its own training allows more."""
     from games.g1889_tournament import SEAT_OPTIONS, resolve_game_rules, strictest
 
@@ -35,7 +35,7 @@ def load_opponent(path: str, config: TrainingConfig, device: torch.device) -> tu
     if unknown := sorted(set(config.iter_player_counts()) - set(theirs.iter_player_counts())):
         raise ValueError(f"opponent {path} was not trained for games of {unknown} players")
     resolve_game_rules(["this run", path], [config, theirs])
-    return player.model, {name: strictest(name, (getattr(theirs, name), getattr(config, name))) for name in SEAT_OPTIONS}
+    return player, {name: strictest(name, (getattr(theirs, name), getattr(config, name))) for name in SEAT_OPTIONS}
 
 
 class Opponents:
@@ -43,7 +43,7 @@ class Opponents:
 
     def __init__(self, config: TrainingConfig, ppo: PPOConfig, device: torch.device, seed: int | str) -> None:
         loaded = [load_opponent(path, config, device) for path, _ in ppo.opponents]
-        self.models = [model for model, _ in loaded]
+        self.models = [player.model for player, _ in loaded]
         # What the run, side 0, and each opponent, sides 1 and up, move under; none if all alike.
         own = {name: getattr(config, name) for name in loaded[0][1]}
         self.side_options = [own, *(options for _, options in loaded)] if any(o != own for _, o in loaded) else []
