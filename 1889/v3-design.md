@@ -1182,7 +1182,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 | D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must; every bid the minimum and one open bid a private (`auction_minimum_bids`). From December 30: a limit of three rounds of income in a row (`auction_pass_limit`) in place of the first two | 2.10 | high; the minimum bids medium: level in one pair of strong runs, on for what they rule out; the limit of three is untested in training |
 | D13 | Train on a third of the decisions, drawn by the size of their policy gradient and reweighted | 2.11 | high that it loses nothing and halves the cost of a game; medium that it gains strength, a little in both of two runs |
 | D14 | Reward as it is: three quarters places, evenly spaced, one quarter share of the money; not weighted towards first place | the user, December 28 | decided: the bot plays for the best finish it can get, not all or nothing for first. In second place of four it takes a gamble between first and last only at a chance of first of two thirds or more (one half with three players, three quarters with five) |
-| D15 | `certainty_cap` 100: the likeliest move gets at most 99%, and each other legal move is pushed back up to an equal share of the rest | 4.1: moves the network is all but sure of stay as they are, right or wrong | open: two runs under way on December 30, one with it throughout and one for the first half only |
+| D15 | `certainty_cap` 500: the likeliest move gets at most 99.8%, and each other legal move is pushed back up to an equal share of the rest | 4.1: moves the network is all but sure of stay as they are, right or wrong | open: two runs under way on December 30, one with it throughout and one for the first half only |
 
 **Order of work.** Each step ends with something that runs.
 
@@ -1428,7 +1428,7 @@ The links still missing are mostly 2 or 3 lays long. Of those of 2 lays 50% cost
 - **Some of the sure moves look wrong.** In one game with look-ahead in every seat, look-ahead changed 98 moves that the network gave 95% or more, each for a gain above two standard errors. The network's median chance for the better move was 4 in a million, so self-play almost never tries it.
 - **1,920 more iterations don't free them,** nor does more entropy: look-ahead's move becomes the favorite in 0 to 3 of the 98 in each of six runs, one of them with four times the entropy bonus for the first half.
 - *Caveat:* everyone in that game was a copy. Changes like these have gained against copies before and not against other networks (2.14), so how many of the 98 are real mistakes is open.
-- **`certainty_cap`** (D15) is the answer being tried. At 100 a 4-player game has about 5.4 odd moves in 734 decisions; at 1,000 it would have 0.5.
+- **`certainty_cap`** (D15) is the answer being tried. At 100 a 4-player game would have about 5.4 odd moves in 734 decisions, at 1,000 0.5, so about 1.1 at the 500 being tried. Pushes at 3% to 5% of the decisions they acted on made play weaker (2.14), but for the one towards withholding (2.7).
 
 **Workers.** The run had 12 environment workers on boxes with 48 processors, a number carried over from the first cloud box and its quota of 12.75 cores. Seconds to step the games of one iteration, nothing else running in them, on such a box (while another run used 12 workers):
 
