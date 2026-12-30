@@ -492,6 +492,21 @@ main policy prefers.
   What the rule takes from a bidder is small. Unable to size a raise, it may find another at its own price and have to go ¥5 over or let go. Our strong networks never use what it removes except repeat bids: of 6,375 open bids among copies (`so_all`, `so_gq36`, `so_gq2_36`, `so_gqL36`, `so_gp36`, 128 auctions each) none was over the minimum.
   They hardly contest closed auctions either: 3 raises against 1,524 drops, so the highest standing bid nearly always wins, and all their competing is done in the open auction.
   A tie counts for the rule: it rules out raising one's own bids, which the recipe learns or not by the luck of the seed.
+  **Networks trained under it cope with bids it never shows them (December 29).** One seat from the opening among three of `hum`, `payc`, `zhum` or `rlc` whose bidding is changed: every open bid 2 to 6 steps (¥10 to ¥30) over the minimum, or a raise in 3 of 4 closed auctions. Mean of the four tables:
+
+  | | As they are | Overbidding | Contesting |
+  |---|---|---|---|
+  | `so_gqA36`, minimum bids | +0.391 | +0.459 | +0.435 |
+  | `so_gq36`, `so_gq2_36`, without | +0.397, +0.368 | +0.446, +0.448 | +0.416, +0.368 |
+  | `so_dayS33`, minimum bids for its last 1,980 iterations | +0.423 | +0.462 | +0.450 |
+  | `so_gp63`, its start, without | +0.411 | +0.469 | +0.423 |
+  | `so_dayL33`, as `so_dayS33` but the larger network | +0.446 | +0.443 | +0.412 |
+
+  Under the rule the change is no worse than without it: +0.004 ± 0.021 and -0.019 ± 0.046 among overbidders, +0.035 ± 0.026 and +0.014 ± 0.014 among contesters. The lowest of the 48 scores among changed bidders is +0.23. Only `payc` gains by overbidding, about 0.13 on average against all six networks, with the rule or without; it still loses to each by a wide margin.
+  Nor does size matter for it: the matched pair `so_gqL36` and `so_gqC36` (10,800 iterations each) change by +0.083 and -0.002 among overbidders, -0.017 and -0.034 among contesters, the larger one's gain ahead by +0.085 ± 0.034 and +0.017 ± 0.028.
+  So no big bidder joins the training opponents. Not tested: one that picks its private with a purpose, or a single one among ordinary bidders.
+- **The larger network does not play another style (December 29).** At the same decisions of 128 games among `hum` or `payc`, `so_gqL36` and `so_gqC36` differ on 12.1% of the probability at temperature 0.5 and in 12.8% of their first choices. Two small networks trained apart (`so_Ca`, `so_nCa`, 4,320 iterations) differ on 10.8% and in 11.4%,
+  and most in the same phases: track 28% and 26% of first choices, shares 12% and 10%, trains 7% and 8%, dividends 3% each. In half of these differences both give their own move at least 80%.
 
 - **The auction habit wanders during a run** (found by the December 28 review, extended since). Players who can float a company alone, in 48 to 64 auctions among copies:
 
@@ -517,6 +532,14 @@ main policy prefers.
   So the bot has no weakness that `humX` found in 720 iterations, and half its lead over `hum` was `hum`'s lack of practice. Refreshing a human-leaning opponent takes only more self-play under the pull. The larger network leads the practiced ones by the least:
   0.08 to 0.10 behind `so_gqA36` at SR1 and 0.04 at quarter 1, against 0.06 and 0.02 among `hum`. It trained without the minimum-bid rule, which could explain a gap at the opening but not one after the auction.
   Both copies still play like people: they pick the human move at 64.8% (`humS`) and 63.5% (`humX`) of the human games' decisions, against 66.8% for `hum` and 54 to 56% for our networks. One run each.
+
+- **Longer practice among opponents still gains** (December 28). `gp` went on from 36 to 63 epochs (3,840 iterations). The mean of its epochs 36 to 62 against that of 0 to 35, about 1,900 iterations earlier on average, opening / SR1 / quarter 1:
+  +0.04 / +0.030 / +0.020 at the nine tables, +0.04 / +0.030 / +0.008 at the human-leaning ones, +0.04 / +0.019 / +0.012 at 3 players and +0.05 / +0.025 / +0.019 at 5 (after the auction ± about 0.006). `so_gp63` is our best small network, 0.02 ahead of `so_gqA36` on the nine after the auction. One run.
+- **Knowing the table for certain is worth nothing after the auction against the human-leaning, and about 0.05 against payers.** `so_gqA36` trained 720 iterations more with nearly every game among three `hum`, or among three `payc`. At home, opening / SR1 / quarter 1: +0.08 / -0.02 / 0.00 and +0.11 / +0.06 / +0.04.
+  Everywhere but among relatives of its own table each loses, up to 0.29. So failing to recognize human-leaning opponents is not what limits our networks among them after the auction, as far as 720 iterations can show.
+
+- **A whole run from random weights repeats within about 0.01 after the auction.** `so_nCa` is the control (`so_Ca`, 4,320 iterations) again with another seed. Opening / SR1 / quarter 1: nine tables +0.02 ± 0.02 / -0.003 / +0.009, 3 players -0.06 ± 0.05 / +0.006 / +0.002, 5 players 0.00 ± 0.03 / +0.003 / -0.010;
+  no group's mean differs by more than 0.02 after the auction. From the opening, groups differ by up to 0.06, within their errors. So the differences of 0.05 and more between our designs are not luck.
 
 ### 2.11 Training on a third of the decisions
 
@@ -550,6 +573,9 @@ time training on all of them alike.
   | v2@57 | +0.431 | +0.395 | +0.290 / +0.110 |
 
   Two seeds and two implementations end level. Over the four cells the gain on `g1` averages +0.045 for `s1` and +0.027 for `p75`, ± 0.008 each.
+- **Minibatches four times as large, or half, are no better (December 29).** `gqB4` is `gqA` with minibatches of 4,096 at twice the learning rate, so 10 steps an iteration instead of 42, and without the decisions that train nothing.
+  `so_gqB4` minus `so_gqA36`, opening / SR1 / quarter 1: -0.024 ± 0.017 / -0.012 / -0.004 at the nine tables, +0.044 ± 0.027 / -0.015 / -0.010 at 3 players and -0.014 ± 0.015 / -0.008 / -0.004 at 5. One pair, and all of it
+  within the luck of a run. `gqBs`, minibatches of 512 at 0.7 times the rate, 84 steps an iteration: -0.034 ± 0.020 / 0.000 / -0.006, +0.010 ± 0.039 / -0.015 / -0.009 and -0.051 ± 0.022 / -0.013 / -0.016. Minibatches stay at 1,024.
 
 ### 2.12 Starting from human play
 
@@ -1277,6 +1303,25 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
 
   `nP` changes two things: its per-decision readout weights are 3-D tensors, which Muon leaves to AdamW (`train/optimizers.py`), where the control's single readout layer is trained by Muon.
 
+  **`nLP` never took off, so it says nothing about its design (December 29).** Its mean is 0.55 behind `so_La` at every kind of table. After stage 1 its entropy was 0.10 and it bought one 5-train a game; the control (0.145 and 0.8) looks no better there, but reached late trains in stage 2,
+  and `nLP` ended stage 2 with 2.2 5-trains and no Ds, and all 2,880 iterations of stage 4 with no Ds and 380 decisions a game for the usual 620. One seed. A run from random weights can get stuck like this, so look at the end of stage 2 before going on: near 3 5-trains a game and some Ds.
+
+  **From random weights, start with ten times the entropy bonus and let it fall (December 29).** `eC` is the control's whole recipe (`nC`, the same seed) with an entropy bonus of 0.05, 0.02, 0.01 and 0.005 in its four stages, for 0.005 throughout. After 960 iterations it leads by +0.151 / +0.136 / +0.145
+  (opening / SR1 / quarter 1, mean of five tables); a start at 0.15 and 0.05 (`eD`) by +0.111 / +0.036 / +0.032. At the end, 4,320 iterations, `so_eCa` against both controls:
+
+  | `so_eCa` minus | Tables | Opening | SR1 | Quarter 1 |
+  |---|---|---|---|---|
+  | `so_nCa` | nine | +0.016 ± 0.038 | +0.035 ± 0.006 | +0.020 ± 0.005 |
+  | | 3 players | +0.007 ± 0.047 | +0.035 ± 0.008 | +0.041 ± 0.006 |
+  | | 5 players | +0.015 ± 0.032 | +0.018 ± 0.005 | +0.031 ± 0.005 |
+  | `so_Ca` | nine | +0.032 ± 0.022 | +0.032 ± 0.006 | +0.028 ± 0.005 |
+  | | 3 players | -0.049 ± 0.049 | +0.041 ± 0.007 | +0.043 ± 0.006 |
+  | | 5 players | +0.015 ± 0.020 | +0.021 ± 0.005 | +0.021 ± 0.005 |
+
+  The head start repeats with another seed (`eF` against `nF`, seed 97, 960 iterations): +0.114 / +0.129 / +0.086 on the same five tables, ahead at each of them after the auction. Two runs of one recipe differ by 0.01 to 0.07 at that length.
+
+  At the end it is about +0.03 after the auction, where the two controls differ by 0.01 or less, and nothing established from the opening. One full run. At +0.12 for each doubling of the iterations it is worth a fifth more training at this length, and the lead shrinks as both go on. It bears on runs from random weights alone.
+
   Fixed before any result: they are compared at equal iterations, so equal decisions played (131,072 an iteration, 566 million in all), **not at equal time**. The measure is a lone seat on the 512 fresh positions, the mean of the nine
   tables from SR1 and quarter 1, for the mean weights of stage 4's last 2,160 iterations; the human-like tables beside it. A change's effect is the mean of its four paired differences (with and without it, all else equal), which halves
   the luck of single runs; one pair below 0.03 says nothing. The same lone seat is also scored at 3 and at 5 players, on 512 fresh games each, since the network has to serve all three counts. The means over stage 4's two halves show whether a design is still rising at the end.
@@ -1294,7 +1339,10 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   **So this test measures how fast a design climbs, not where it ends.** The averaged networks of all our lines lie close to one curve, about +0.12 / +0.11 for each doubling of the iterations (from 2,160 to 16,200, residuals up to 0.02), and the control is on it. The two halves of stage 4 are too
   close together to rank the designs by slope, so the best designs have to be carried on, with the control, before one is dropped or chosen.
   **A fresh payer does not break it.** `gr` is the second half with `pagc`, a payer made from the pilot's own middle, in `payc`'s place: +0.008 / +0.001 on the middle at the nine tables, and two against two level with `go1`'s end. `pagc` is no stronger than `payc` (-0.014 / +0.011).
-- In the trainer: the whole schedule in the config, no rows that train nothing, no option that exists only in scratch code, and milestones kept.
+- In the trainer: the whole schedule in the config, no option that exists only in scratch code, and milestones kept.
+- **Speed (December 29, branch `v3-speed`).** On a 5090, `torch.compile`, Muon's steps batched by matrix shape, the attention bias as one product, and copies to the GPU made before the networks run take an iteration with opponents from 4.95 to 2.7 seconds for the
+  small network and from 9.5 to 5.6-5.7 for the larger one: about 32,000 and 15,000 iterations a day, one run to a card. It computes the same up to rounding. Two large runs of 240 iterations on the new code beat two on the old from the opening, two against two (+0.04 to +0.10 in all four pairings,
+  level after the auction), but alone among eight kinds of table they are level: +0.012 ± 0.013 from the opening.
 
 **While it runs:** a day first, the week only if the day still gains. Measure every 2,000 iterations or so (4 hours): the run itself if it takes small steps throughout (2.14), else a branch of 240 small-step iterations.
 
@@ -1372,10 +1420,26 @@ The longest line will have 8,640 iterations when its current run (`sc1`) ends. A
   that says little about whether a trained network could use such a preview, since the rest of its play doesn't follow it up.
   Faults in what the inputs say: the TRACK row takes each number's best over different tiles (2 to 3% of the rows with a choice for the company's own numbers, 8 to 13% with the rivals' slots); "others helped" counts reach, not runs, and misses 50 to 67% of the lays that raise another company's run, and counts the president's own companies as others.
   The critic doesn't see what lays a company has on offer: the president's value rises by 0.021 ± 0.004 for each ¥100 on offer by its next track turn. It stays with controls for all the company's row shows (+0.023 ± 0.005), but it is 0.2% of the variance of those changes, so mending it can gain little by itself.
+- **The lays on offer as inputs: the critic reads them, and its error hardly changes.** `track_offers` (branch `v3-track-inputs`) gives each company's best lay (its gain now and with the next train, its cost), each hex's best single lay beside the old mixed row, and what a lay does to the runs of rivals and of the president's other companies.
+  The critic of `so_gqA36` refitted with and without them on the same self-play, on 4,000 held-out games: the slope above falls from 0.0122 to 0.0086 per ¥100, a free lay earns 0.0057 ± 0.0010 for each ¥100 it adds to the next offer instead of 0.0004, and the squared error to the results goes from 0.15319 to 0.15315.
+  Training with them costs no time, since the environments wait for the GPU. **In play they gain about 0.01, no more than the luck between runs:** `gqT` against `gqA`, one run each, opening / SR1 / quarter 1:
+  nine tables +0.01 ± 0.02 / +0.016 / +0.015, 3 players +0.04 ± 0.03 / +0.002 / +0.003, 5 players +0.01 ± 0.02 / +0.006 / +0.004 (after the auction ± 0.005); over all 29 opening tables +0.021 ± 0.013. They go into the long run, since they cost nothing.
   **Inferred:** the network needs to see what a city will be worth once upgraded, and what a token takes from rivals (D6 has the rivals' route gains).
   **Placing more tokens is not the cure:** one seat of `go1` or `so_all` made to place a token whenever it could scored 0.03 lower on average over three tables and three stages (± about 0.01),
   though `so_all`, with every seat made to, leaves as few as humans (0.41);
   a mild push changed nothing, and never placing cost 0.09. The network chose the places, and its opponents were networks, so better places and opponents who block are untested.
+- **Kouchi's direct link to the north is mostly missing from our maps, and building it doesn't pay the company that would have to (December 29).** `scratchpad/v3_experiments/loop/`. About 50 decisions before
+  the end of 4-player games, Kouchi is within 7 tiles of Saijou, Niihama or Kotohira in 86% of 29 human games, 12% of the small network's (`so_dayS123`) and 23% of the larger one's (`so_dayL33`; 48 games each).
+  The hexes left out all cost ¥80 (F7: 62% against 6 and 12%). On these maps one D-train could earn the best three companies ¥564 on average for humans, ¥440 and ¥388 for ours.
+  Then the company with the most to gain laid the missing tiles on its own turns with its own money, and the game was played on 12 times with and without. The change in its president's value:
+
+  | Plan | Small, 4 players | Larger, 4 players | Small, 3 players | Small, 5 players |
+  |---|---|---|---|---|
+  | Up to 2 tiles, from phase 4 on | +0.007 ± 0.018 | -0.022 ± 0.023 | -0.027 ± 0.038 | -0.107 ± 0.035 |
+  | 3 tiles, from phase 3 on | -0.089 ± 0.020 | -0.013 ± 0.021 | +0.043 ± 0.037 | -0.037 ± 0.031 |
+
+  A first 95 positions of the upper row gave +0.045 ± 0.020; all 372 give -0.007 ± 0.011. Added for free in phase 5 the tiles were worth 0.20 ± 0.04 and 0.08 ± 0.05 to whoever gained most: from phase 4 on, over half of the
+  added D-train income goes to other companies. Our networks play both sides, on maps they made, so a link they would use badly is undervalued here. No change to training follows from this.
 - **Over-sure policies.** PPO's move probabilities fit human moves worse than v2's (2.38 against 1.31 nats a move), and moves it has
   dropped, like withholding, are effectively gone. **Inferred:** this also weakens search on top of it.
 - **Cycling.** Strength is not fully transitive: `p1` iteration 20 beat iteration 10 by +0.122 while scoring lower against v2.
