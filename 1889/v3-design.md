@@ -473,6 +473,20 @@ main policy prefers.
   4 such bids a player in random play, against 12 to 26 without the rule. It makes `auction_no_self_raise` redundant. Of `auction_no_stalling`, the limit of twice face then acts only in closed auctions, which otherwise stop only at the players' cash.
   A game with human players must run with it off, as for the other policy options; a bot still sees the position under its own rule.
 
+- **The pass cap itself, not the stalling, forces bad purchases (December 30, the user's point).** Under a cap of 1, whoever is to act after the first round of income must buy the topmost private if they can,
+  so the turn order can stick a player with UTF. `auction_no_stalling` closes the last way out. Without any cap nothing ends the auction, since the price only falls for the first private. **Measured,** `so_dayS256`'s auctions, 48 a cell at T 1,
+  with minimum bids and without `auction_no_stalling`:
+
+  | Rounds of income in a row allowed | Decisions, 4 players | Rounds of income | Decisions, 5 players | Rounds of income |
+  |---|---|---|---|---|
+  | 1, with `auction_no_stalling` (as trained) | 13 | 1 | 30 | 1 |
+  | 3 | 24 | 3 | 48 | 3 |
+  | 10 | 24 | 3 (at most 6) | 76 | 10 |
+  | no cap | 24 | 3 (at most 6) | 356 | 65 (at most 114) |
+
+  With 3 players no round of income came up. Random moves take 16 to 20 decisions under every cap, so untrained networks don't stretch the auction; the ones that have learned to pass do. **`auction_pass_limit` 3 takes over in `1889-v3.json`,** without
+  `auction_no_stalling`. This network never trained with a pass at such a moment, so what it does there says how long auctions can get, not how well they go. No network has been trained under the limit yet.
+
 - **Scores that start at SR1 hide a bad auction (December 28).** The user saw it in one game of `so_gp36`: 13 of its 29 bids before the closed auctions raise the bidder's own high bid, and one player of four can float a company alone in SR1.
   `auction_no_self_raise` only bars raising a bid nobody else has bid against. **Measured,** each network's own auctions at 4 players, 96 to 192 each at T 0.5, beside 33 human ones:
 
@@ -1163,7 +1177,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 | D9 | At play time, the raw policy at a low temperature for now. Look-ahead only if its play-outs have opponents who play like those at the table | 2.14: it gains 0.7 a game against copies of the network, but its changes are worth -0.04 to +0.05 each against other networks; 64 simulations of the old search add +0.036 ± 0.034 (2.1) | medium: 32 games a test, against networks only; no live play until the network is strong, by choice |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
-| D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must; every bid the minimum and one open bid a private (`auction_minimum_bids`) | 2.10 | high; the minimum bids medium: level in one pair of strong runs, on for what they rule out |
+| D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must; every bid the minimum and one open bid a private (`auction_minimum_bids`). From December 30: a limit of three rounds of income in a row (`auction_pass_limit`) in place of the first two | 2.10 | high; the minimum bids medium: level in one pair of strong runs, on for what they rule out; the limit of three is untested in training |
 | D13 | Train on a third of the decisions, drawn by the size of their policy gradient and reweighted | 2.11 | high that it loses nothing and halves the cost of a game; medium that it gains strength, a little in both of two runs |
 | D14 | Reward as it is: three quarters places, evenly spaced, one quarter share of the money; not weighted towards first place | the user, December 28 | decided: the bot plays for the best finish it can get, not all or nothing for first. In second place of four it takes a gamble between first and last only at a chance of first of two thirds or more (one half with three players, three quarters with five) |
 

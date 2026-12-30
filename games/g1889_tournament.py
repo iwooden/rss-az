@@ -2,7 +2,7 @@
 
 ``SEAT_OPTIONS`` only take moves away from the player to act, so each
 checkpoint searches under its own, and the game itself drops only the moves
-that every checkpoint was trained without. ``train_price_keep_one`` also moves
+that every checkpoint was trained without (``loosest``). ``train_price_keep_one`` also moves
 a price point by ¥1, so the game reads a seat's price under the seat's own. The
 other engine options must match: a checkpoint free of the same-president limits
 could buy a rival's private or train without consent, and the pass cap is what
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from g1889.state import GameState
 from games.g1889 import _scratch_state
@@ -25,8 +25,15 @@ if TYPE_CHECKING:
 
 SEAT_OPTIONS = (
     "auction_no_self_raise", "auction_no_stalling", "auction_minimum_bids", "train_price_keep_one",
-    "no_voluntary_bankruptcy",
+    "no_voluntary_bankruptcy", "auction_pass_limit",
 )
+
+
+def loosest(option: str, values: Sequence[int]) -> int:
+    """The one of these settings of a seat option that takes the fewest moves away."""
+    if option == "auction_pass_limit":  # 0 leaves auction_pass_payout_cap, which every checkpoint has alike
+        return max(values)
+    return all(values)
 
 
 def _describe(options: dict[str, Any]) -> str:
@@ -84,5 +91,5 @@ def resolve_game_rules(names: list[str], configs: list[TrainingConfig]) -> Engin
             f"which a tournament does not mix: {'; '.join(differences)}"
         )
     return EngineRules({
-        **trained[0], **{option: all(t[option] for t in trained) for option in SEAT_OPTIONS},
+        **trained[0], **{option: loosest(option, [t[option] for t in trained]) for option in SEAT_OPTIONS},
     })

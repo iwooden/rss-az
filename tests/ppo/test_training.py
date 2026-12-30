@@ -38,7 +38,7 @@ HUMANS = DATA / "human_starts_v2b.npz"
 
 def test_the_v3_config_loads_and_its_files_exist():
     config, ppo = load_config(CONFIGS / "1889-v3.json")
-    assert config.auction_no_stalling and config.aux_nw_loss_weight == 0
+    assert config.auction_minimum_bids and config.auction_pass_limit == 3 and config.aux_nw_loss_weight == 0
     for path, _ in ppo.starts:
         assert load_start_positions(ROOT / path, config.effective_max_players).rows.shape[1] == get_layout(5).total_size
     tested = load_start_positions(ROOT / ppo.eval_positions_path, 5)

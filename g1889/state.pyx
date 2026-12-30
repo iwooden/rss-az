@@ -366,7 +366,8 @@ cdef class GameState:
                   bint private_sale_same_president=False, bint train_sale_same_president=False,
                   int auction_pass_payout_cap=0, bint auction_no_self_raise=False,
                   bint auction_no_stalling=False, bint auction_minimum_bids=False,
-                  bint train_price_keep_one=False, bint no_voluntary_bankruptcy=False):
+                  bint train_price_keep_one=False, bint no_voluntary_bankruptcy=False,
+                  int auction_pass_limit=0):
         max_players = _validate_storage_players(num_players, max_players)
         self.max_players = max_players
         self.private_sale_same_president = private_sale_same_president
@@ -377,6 +378,7 @@ cdef class GameState:
         self.auction_minimum_bids = auction_minimum_bids
         self.train_price_keep_one = train_price_keep_one
         self.no_voluntary_bankruptcy = no_voluntary_bankruptcy
+        self.auction_pass_limit = auction_pass_limit
         if _alloc:
             _reset_storage(self, num_players, max_players)
 
@@ -409,6 +411,18 @@ cdef class GameState:
     def auction_pass_payout_cap(self, int value):
         assert value >= 0, f"auction_pass_payout_cap must be >= 0, got {value}"
         self._auction_pass_payout_cap = value
+
+    @property
+    def auction_pass_limit(self):
+        """The same, for the all-pass payouts since a private was last sold, in
+        place of ``auction_pass_payout_cap``; 0 leaves that one. While it is on,
+        a sale sets the row's count of payouts back to 0."""
+        return self._auction_pass_limit
+
+    @auction_pass_limit.setter
+    def auction_pass_limit(self, int value):
+        assert value >= 0, f"auction_pass_limit must be >= 0, got {value}"
+        self._auction_pass_limit = value
 
     cpdef void initialize_game(self, int num_players, int seed=-1, int max_players=0,
                                int priority_player=-1):

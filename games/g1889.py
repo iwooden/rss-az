@@ -96,6 +96,7 @@ def _scratch_state(root: GameState, row: np.ndarray) -> GameState:
     scratch.auction_pass_payout_cap = root.auction_pass_payout_cap
     scratch.auction_no_self_raise = root.auction_no_self_raise
     scratch.auction_no_stalling = root.auction_no_stalling
+    scratch.auction_pass_limit = root.auction_pass_limit
     scratch.auction_minimum_bids = root.auction_minimum_bids
     scratch.train_price_keep_one = root.train_price_keep_one
     scratch.no_voluntary_bankruptcy = root.no_voluntary_bankruptcy
@@ -135,6 +136,7 @@ def make_game(config: TrainingConfig) -> Game:
     auction_pass_payout_cap = config.auction_pass_payout_cap
     auction_no_self_raise = config.auction_no_self_raise
     auction_no_stalling = config.auction_no_stalling
+    auction_pass_limit = config.auction_pass_limit
     auction_minimum_bids = config.auction_minimum_bids
     train_price_keep_one = config.train_price_keep_one
     no_voluntary_bankruptcy = config.no_voluntary_bankruptcy
@@ -147,6 +149,7 @@ def make_game(config: TrainingConfig) -> Game:
             auction_pass_payout_cap=auction_pass_payout_cap,
             auction_no_self_raise=auction_no_self_raise,
             auction_no_stalling=auction_no_stalling,
+            auction_pass_limit=auction_pass_limit,
             auction_minimum_bids=auction_minimum_bids,
             train_price_keep_one=train_price_keep_one,
             no_voluntary_bankruptcy=no_voluntary_bankruptcy,

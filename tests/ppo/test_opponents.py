@@ -173,6 +173,8 @@ def test_an_opponent_that_does_not_fit_is_refused(config, tmp_path):
         (dict(auction_pass_payout_cap=2), {}, "auction_pass_payout_cap"),
         (dict(model_path="nn/transformer-1889-v1.py"), {}, "packed input layout"),
         ({}, dict(auction_no_stalling=False), "without moves this run allows: auction_no_stalling"),
+        ({}, dict(auction_pass_limit=3), "without moves this run allows: auction_pass_limit"),
+        (dict(auction_pass_limit=3), {}, None),
         (dict(auction_minimum_bids=True), {}, "without moves this run allows: auction_minimum_bids"),
         ({}, dict(auction_minimum_bids=True), None),
         (dict(auction_no_stalling=False), {}, None),  # the run only takes moves away

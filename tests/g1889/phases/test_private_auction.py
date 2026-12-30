@@ -556,6 +556,43 @@ class TestPassCap:
             assert policy_ids(state) == [K.AUCTION_PASS, K.AUCTION_BUY]
 
 
+class TestPassLimit:
+    """``auction_pass_limit``: the cap, on the payouts since the last sale."""
+
+    @staticmethod
+    def _started(limit, payouts=0):
+        state = new_game(3, auction_pass_payout_cap=1)
+        state.auction_pass_limit = limit
+        buy(state)
+        passes(state, 3 * payouts)
+        return state
+
+    def test_it_takes_the_cap_s_place(self):
+        for payouts in range(4):
+            state = self._started(3, payouts)
+            assert TURN.auction_pass_payouts(state) == payouts
+            assert (K.AUCTION_PASS in policy_ids(state)) == (payouts < 3) and K.AUCTION_PASS in legal_ids(state)
+
+    def test_a_sale_starts_the_count_anew(self):
+        """Each way to sell a private: a purchase, a sole bid, and a closed auction."""
+        state = self._started(2, 2)  # player 1's turn
+        bid(state, ER, 45)
+        bid(state, SMR, 55)
+        bid(state, SMR, 60)
+        assert TURN.auction_pass_payouts(state) == 2 and K.AUCTION_PASS not in policy_ids(state)
+        buy(state)  # MF, and ER with it; SMR's two bids close its auction
+        assert TURN.auction_private(state) == SMR and TURN.auction_pass_payouts(state) == 0
+        TURN.set_auction_pass_payouts(state, 2)
+        apply_and_verify(state, K.BID_DROP)
+        assert owner(state, SMR) == K.OWNER_PLAYER + 0 and TURN.auction_pass_payouts(state) == 0
+        assert K.AUCTION_PASS in policy_ids(state)
+
+    def test_without_it_the_count_is_the_whole_auction_s(self):
+        state = _after_payouts(1, 1)
+        buy(state)
+        assert TURN.auction_pass_payouts(state) == 1 and K.AUCTION_PASS not in policy_ids(state)
+
+
 # =============================================================================
 # POLICY AND ENGINE SETS
 # =============================================================================

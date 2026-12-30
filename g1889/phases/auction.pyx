@@ -56,6 +56,13 @@ cdef inline Private _private_at(int private):
 # RESOLUTION
 # =============================================================================
 
+cdef void _sell(GameState state, int private, int player, int price) except *:
+    """Sell ``private``; ``auction_pass_limit`` then counts the payouts anew (§7)."""
+    _private_at(private).sell_to_player(state, player, price)
+    if state._auction_pass_limit > 0:
+        TURN.set_auction_pass_payouts(state, 0)
+
+
 cdef void _end_auction(GameState state) except *:
     """Every private is sold: the turn player takes priority and opens the
     first SR, and the round's passes clear (``process_single_action``)."""
@@ -79,7 +86,7 @@ cdef void _resolve(GameState state) except *:
         if count != 1:
             break
         bidder = private_lowest_bidder(state, p)
-        _private_at(p).sell_to_player(state, bidder, player_bid(state, bidder, p))
+        _sell(state, p, bidder, player_bid(state, bidder, p))
     if count == 0:
         TURN.set_auction_private(state, -1)
         TURN.set_step(state, STEP_AUCTION)
@@ -99,7 +106,7 @@ cdef void _end_turn(GameState state) except *:
 cdef void _buy(GameState state, int player, int private, int price) except *:
     """The turn player buys the topmost private (``placement_bid`` on it)."""
     _player_at(player).set_passed(state, False)
-    _private_at(private).sell_to_player(state, player, price)
+    _sell(state, private, player, price)
     TURN.set_priority_player(state, TURN.next_player(state, player))   # last_to_act
     _end_turn(state)
 
@@ -112,7 +119,7 @@ cdef void _all_passed(GameState state) except *:
         TURN.set_auction_discount(state, TURN.auction_discount(state) + <int>AUCTION_DISCOUNT_STEP)
         if private_price(state, PRIVATE_TR) <= 0:
             TURN.set_auction_turn(state, TURN.next_player(state, TURN.auction_turn(state)))
-            _private_at(PRIVATE_TR).sell_to_player(state, TURN.auction_turn(state), 0)
+            _sell(state, PRIVATE_TR, TURN.auction_turn(state), 0)
     else:
         pay_revenue(state)
         TURN.set_auction_pass_payouts(state, TURN.auction_pass_payouts(state) + 1)

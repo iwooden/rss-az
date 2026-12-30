@@ -378,7 +378,7 @@ Notes below name RSS's implementations where they matter
   terminal value settings, and under the engine rules it was trained with. RSS
   checkpoints may differ in any of them (`games/rss_tournament.py`), 1889 ones
   only in `auction_no_self_raise`, `auction_no_stalling`, `auction_minimum_bids`,
-  `train_price_keep_one`, and `no_voluntary_bankruptcy` (`games/g1889_tournament.py`): the game drops a move
+  `auction_pass_limit`, `train_price_keep_one`, and `no_voluntary_bankruptcy` (`games/g1889_tournament.py`): the game drops a move
   only if every checkpoint was trained without it, and no search expects a move
   its own checkpoint can't make.
 

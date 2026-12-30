@@ -26,7 +26,7 @@ Turns = tuple[torch.Tensor, torch.Tensor]  # an opponent's rows, and the tempera
 
 def load_opponent(path: str, config: TrainingConfig, device: torch.device) -> torch.nn.Module:
     """A checkpoint's network, refused unless it knows the games of ``config``'s run."""
-    from games.g1889_tournament import SEAT_OPTIONS, resolve_game_rules
+    from games.g1889_tournament import SEAT_OPTIONS, loosest, resolve_game_rules
 
     player = load_player(path, device)
     theirs = player.config
@@ -36,7 +36,8 @@ def load_opponent(path: str, config: TrainingConfig, device: torch.device) -> to
         raise ValueError(f"opponent {path} was not trained for games of {unknown} players")
     resolve_game_rules(["this run", path], [config, theirs])
     # A limit that only this run has just takes some of the opponent's moves away.
-    if limits := [name for name in SEAT_OPTIONS if getattr(theirs, name) and not getattr(config, name)]:
+    if limits := [name for name in SEAT_OPTIONS
+                  if loosest(name, (getattr(theirs, name), getattr(config, name))) != getattr(theirs, name)]:
         raise ValueError(f"opponent {path} was trained without moves this run allows: {', '.join(limits)}")
     return player.model
 

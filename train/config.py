@@ -26,6 +26,7 @@ _ENGINE_OPTIONS = {
         "auction_minimum_bids",
         "train_price_keep_one",
         "no_voluntary_bankruptcy",
+        "auction_pass_limit",
     ),
 }
 
@@ -197,6 +198,9 @@ class TrainingConfig:
     # topmost private may neither pass nor bid themselves out of buying it.
     # 0 = off.
     auction_pass_payout_cap: int = 1
+    # The same, counting only the payouts since a private was last sold, in
+    # place of auction_pass_payout_cap. 0 = off, which leaves that one.
+    auction_pass_limit: int = 0
     # Mask raising one's own sole bid in DPHASE_AUCTION (policy only).
     auction_no_self_raise: bool = False
     # Once the pass cap applies, a player who can buy the topmost private buys it
@@ -236,13 +240,13 @@ class TrainingConfig:
     # offer, and what each lay does to every corp's run (token-data-1889.md,
     # "The lays on offer"). Off, the inputs' slots for it stay zero.
     track_offers: bool = False
+    # nn/transformer-1889-v2.py skips the input slots that repeat another or are
+    # always zero (token-data-1889.md, "Repeated slots"). Off, it reads them all.
+    skip_repeats: bool = False
     # Transformer model hyperparameters. These are checkpointed so runs can
     # reload multiple model sizes from the same implementation module.
     d_model: int = 256
     # V2 policy projection width; filtered out of the v3 model config.
-    # nn/transformer-1889-v2.py skips the input slots that repeat another or are
-    # always zero (token-data-1889.md, "Repeated slots"). Off, it reads them all.
-    skip_repeats: bool = False
     d_proj: int = 64
     num_heads: int = 4
     num_layers: int = 15
@@ -499,9 +503,10 @@ class TrainingConfig:
         ):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be bool, got {getattr(self, name)!r}")
-        cap = self.auction_pass_payout_cap
-        if not isinstance(cap, int) or isinstance(cap, bool) or cap < 0:
-            raise ValueError(f"auction_pass_payout_cap must be an integer >= 0, got {cap!r}")
+        for name in ("auction_pass_payout_cap", "auction_pass_limit"):
+            cap = getattr(self, name)
+            if not isinstance(cap, int) or isinstance(cap, bool) or cap < 0:
+                raise ValueError(f"{name} must be an integer >= 0, got {cap!r}")
         for game, names in _ENGINE_OPTIONS.items():
             changed = [name for name in names if getattr(self, name) != self.__dataclass_fields__[name].default]
             if changed and self.game != game:
@@ -542,15 +547,15 @@ class TrainingConfig:
             raise ValueError(
                 f"track_offers must be bool, and off but for game '1889', got {self.track_offers!r}"
             )
+        if not isinstance(self.skip_repeats, bool) or self.skip_repeats and self.game != "1889":
+            raise ValueError(
+                f"skip_repeats must be bool, and off but for game '1889', got {self.skip_repeats!r}"
+            )
         if self.d_model < 1:
             raise ValueError(f"d_model must be >= 1, got {self.d_model}")
         if self.d_proj < 1:
             raise ValueError(f"d_proj must be >= 1, got {self.d_proj}")
         if self.num_heads < 1:
-        if not isinstance(self.skip_repeats, bool) or self.skip_repeats and self.game != "1889":
-            raise ValueError(
-                f"skip_repeats must be bool, and off but for game '1889', got {self.skip_repeats!r}"
-            )
             raise ValueError(f"num_heads must be >= 1, got {self.num_heads}")
         if self.num_layers < 1:
             raise ValueError(f"num_layers must be >= 1, got {self.num_layers}")

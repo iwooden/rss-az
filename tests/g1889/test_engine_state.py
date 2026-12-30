@@ -106,7 +106,7 @@ def test_rebind_validates_and_keeps_flags():
     scratch = GameState(
         3, private_sale_same_president=True, auction_pass_payout_cap=1,
         auction_no_self_raise=True, auction_no_stalling=True, auction_minimum_bids=True, train_price_keep_one=True,
-        no_voluntary_bankruptcy=True,
+        no_voluntary_bankruptcy=True, auction_pass_limit=3,
     )
     scratch.rebind(state._array, 4, max_players=5)
     assert (
@@ -117,6 +117,7 @@ def test_rebind_validates_and_keeps_flags():
         and scratch.auction_minimum_bids
         and scratch.train_price_keep_one
         and scratch.no_voluntary_bankruptcy
+        and scratch.auction_pass_limit == 3
     )
     with pytest.raises(AssertionError):
         scratch.rebind(state._array, 4)  # exact width expected
@@ -157,12 +158,14 @@ def test_runtime_flags_default_off_and_validate():
         state.private_sale_same_president, state.train_sale_same_president,
         state.auction_pass_payout_cap, state.auction_no_self_raise,
         state.auction_no_stalling, state.auction_minimum_bids, state.train_price_keep_one,
-        state.no_voluntary_bankruptcy,
-    ) == (False, False, 0, False, False, False, False, False)
+        state.no_voluntary_bankruptcy, state.auction_pass_limit,
+    ) == (False, False, 0, False, False, False, False, False, 0)
     state.auction_pass_payout_cap = 2
     assert state.auction_pass_payout_cap == 2
     with pytest.raises(AssertionError):
         state.auction_pass_payout_cap = -1
+    with pytest.raises(AssertionError):
+        state.auction_pass_limit = -1
     assert not GameState.from_array(new_game(4)._array, 4).private_sale_same_president
 
 

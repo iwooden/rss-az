@@ -466,7 +466,8 @@ cdef bint override_bid_legal(GameState state) noexcept nogil:
 # good: without it, players who outbid themselves on later privates never
 # afford the topmost, so the cap never binds and payouts go on forever. Once
 # capped, a player who cannot buy may only pass, and one who can must buy
-# within finitely many bids.
+# within finitely many bids. ``auction_pass_limit`` takes the cap's place, and
+# counts only the rounds since a private was last sold.
 #
 # Those bids can still be many: self-play learned to put the purchase off by
 # raising another private ¥5 at a time to five times its value, which ruins
@@ -481,7 +482,7 @@ cdef bint override_bid_legal(GameState state) noexcept nogil:
 # that put a purchase off, and AUCTION's choice of a private settles its BID.
 
 cdef inline bint _capped(GameState state) noexcept nogil:
-    cdef int cap = state._auction_pass_payout_cap
+    cdef int cap = state._auction_pass_limit or state._auction_pass_payout_cap
     return cap > 0 and turn_auction_pass_payouts(state) >= cap
 
 

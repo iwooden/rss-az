@@ -753,7 +753,7 @@ table's fills do (**Point 22**).
 
 | Slots | Feature | Layout 2 |
 |---|---|---|
-| 1-89 | as layout 2 | GLOBAL 1-89 |
+| 1-89 | as layout 2; under `auction_pass_limit`, 39 counts the all-pass payouts since a private was last sold | GLOBAL 1-89 |
 | 90-131 | per train type t (2, 3, 4, 5, 6, D), at 90 + 7t + i: i = 0, depot copies /6 (0 for D); 1, pool copies /4; 2, the depot sells it now; 3, the cheapest train on sale; 4, rusted; 5, rusts when the next phase starts; 6, its next depot purchase starts a new phase | TRAIN 3, 5, 6, 7, 8, 9, 14 |
 | 132 | reference /1000: the private's face at BID and PRIVATE_PRICE; the pending train's list price at TRAIN_PRICE; 0 elsewhere | PRICE 22 |
 | 133 | payer's funds /1000: the actor's `player_available` for the bid private at BID; the actor's cash at PAR; the decision corp's cash at TRAIN_PRICE and PRIVATE_PRICE; 0 elsewhere | PRICE 23 |

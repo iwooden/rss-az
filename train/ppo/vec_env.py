@@ -34,7 +34,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -94,7 +94,7 @@ class VecEnv:
         inputs_dtype: str = "float16",
         envs_per_start: int = 1,
         sides: np.ndarray | None = None,
-        side_options: Sequence[dict[str, bool]] = (),
+        side_options: Sequence[Mapping[str, int]] = (),
     ) -> None:
         """A finished game's environment draws its next start from the opening or
         a set of ``starts`` (state rows, weight), in proportion to
@@ -416,7 +416,7 @@ class _Worker:
         legal[env, self.phase_offsets[phases[env]] + self.ids[env, k]] = 1
         arrays["phase"][block] = phases
         enumerated = time.perf_counter()
-        fill, options = self.game.fill_inputs_batch, self.shared["fill_options"]
+        fill, options = self.game.fill_inputs_batch, dict(self.shared["fill_options"])
         assert fill is not None
         keep_one = np.array([state.train_price_keep_one for state in states], np.uint8)  # each actor's own
         if self.scratch is None:

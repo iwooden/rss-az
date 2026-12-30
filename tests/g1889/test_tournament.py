@@ -303,13 +303,13 @@ def test_checkpoints_of_two_games_or_unlike_engine_options_are_refused(
         for name in (
             "private_sale_same_president", "train_sale_same_president", "auction_pass_payout_cap",
             "auction_no_self_raise", "auction_no_stalling", "auction_minimum_bids", "train_price_keep_one",
-            "no_voluntary_bankruptcy",
+            "no_voluntary_bankruptcy", "auction_pass_limit",
         )
     })
     assert rules.describe() == (
         "private_sale_same_president=True, train_sale_same_president=True, auction_pass_payout_cap=1, "
         "auction_no_self_raise=False, auction_no_stalling=False, auction_minimum_bids=False, "
-        "train_price_keep_one=False, no_voluntary_bankruptcy=False"
+        "train_price_keep_one=False, no_voluntary_bankruptcy=False, auction_pass_limit=0"
     )
     with pytest.raises(ValueError, match="different games: a.pt 1889, rss.pt rss"):
         _resolve_game_rules([a, entry("rss.pt", TrainingConfig())])
@@ -327,6 +327,11 @@ def test_checkpoints_of_two_games_or_unlike_engine_options_are_refused(
     with pytest.raises(SystemExit):
         _tournament(monkeypatch, capsys, f"{checkpoints['a']},{checkpoints['uncapped']}", "--device", "cpu")
     assert "auction_pass_payout_cap: a.pt 1, uncapped.pt 0" in capsys.readouterr().out
+    entries = [entry(f"{limit}.pt", dataclasses.replace(CONFIG, auction_pass_limit=limit)) for limit in (0, 3, 2)]
+    rules = _resolve_game_rules(entries)
+    assert isinstance(rules, EngineRules) and rules.options["auction_pass_limit"] == 3  # a seat's is its own
+    state = get_game(rules.game_config(CONFIG)).new_game(4, 5, 0)
+    assert [rules.seat(e.config, None, 4, 5)[1](state).auction_pass_limit for e in entries] == [0, 3, 2]
 
 
 def test_a_game_drops_only_the_moves_every_checkpoint_was_trained_without():
@@ -343,8 +348,8 @@ def test_a_game_drops_only_the_moves_every_checkpoint_was_trained_without():
         assert isinstance(resolved, EngineRules)
         return tuple(resolved.options[name] for name in SEAT_OPTIONS)
 
-    assert rules("v1", "v2", "v2b") == rules("v2b", "v2") == (False,) * 5
-    assert rules("v2b", "v2b") == (True, False, False, False, True)
+    assert rules("v1", "v2", "v2b") == rules("v2b", "v2") == (False,) * 6
+    assert rules("v2b", "v2b") == (True, False, False, False, True, False)
     mixed = _resolve_game_rules([entries["v2"], entries["v2b"]])
     assert [mixed.seat(entries[name].config, None, 4, 5)[2] for name in ("v2", "v2b")] == [
         "", "searches with auction_no_self_raise=True, no_voluntary_bankruptcy=True",
@@ -480,5 +485,5 @@ def test_v2b_plays_v1_and_v2(checkpoints, monkeypatch, capsys, workers):
     )
     assert "All 6 games completed" in out
     assert ("auction_no_self_raise=False, auction_no_stalling=False, auction_minimum_bids=False, "
-            "train_price_keep_one=False, no_voluntary_bankruptcy=False") in out
+            "train_price_keep_one=False, no_voluntary_bankruptcy=False, auction_pass_limit=0") in out
     assert out.count("; searches with auction_no_self_raise=True, no_voluntary_bankruptcy=True") == 1
