@@ -714,8 +714,8 @@ From `g1889.token_data`; `layout_version` is keyword-only and must be 3
 
 | Export | What it gives |
 |---|---|
-| `fill_inputs(state, buffer, max_players=0, *, layout_version, track_offers=False)` | fills a float32 `buffer` of exactly `get_input_size(max_players)` values; `max_players` 0 is the state's player count; writes the refreshed caches back into the state's row, as the token fills do, and changes nothing else in it; releases the GIL but for the choices of a few decisions (below); `track_offers` fills the slots of "The lays on offer", else zero |
-| `fill_inputs_batch(state_arrays, buffer, max_players=0, *, layout_version, track_offers=False)` | fills `buffer[i]`, a float32 `(n, size)` array, from raw row `state_arrays[i]`; rows may mix player counts; `max_players` 0 takes the capacity from the buffer's width |
+| `fill_inputs(state, buffer, max_players=0, *, layout_version, track_offers=False, train_price_keep_one=False)` | fills a float32 `buffer` of exactly `get_input_size(max_players)` values; `max_players` 0 is the state's player count; writes the refreshed caches back into the state's row, as the token fills do, and changes nothing else in it; releases the GIL but for the choices of a few decisions (below); `track_offers` fills the slots of "The lays on offer", else zero; `train_price_keep_one`, on here or in the state, is the engine option under which TRAIN_PRICE's rows show their prices |
+| `fill_inputs_batch(state_arrays, buffer, max_players=0, *, layout_version, track_offers=False, train_price_keep_one=False)` | fills `buffer[i]`, a float32 `(n, size)` array, from raw row `state_arrays[i]`; rows may mix player counts; `max_players` 0 takes the capacity from the buffer's width; raw rows hold no engine options, so `train_price_keep_one` is given, one for all rows or a sequence of one for each |
 | `get_input_size(max_players, *, layout_version)` | the vector's length, 5,289 + 57 × max_players |
 | `get_input_parts(max_players, *, layout_version)` | the parts in order, each an `InputPart(name, offset, shape, rows)`: `rows` gives each leading axis's trunk rows as `(first, count)`, one for a row part, two for a pair block, none for `CHOICES` |
 | `get_num_trunk_rows(max_players, *, layout_version)` | 40 + max_players |
@@ -1209,9 +1209,8 @@ and 58.
   applied: 0-12 from the applied state or closed forms, 7 equal to S4. From
   a corp, its rows preview TRAIN_PRICE: 6, 8-10, and 12 are 0.
 - **TRAIN_PRICE** is applied; 7 and 11 are one solve each for the decision,
-  the same on every row (v2-design §5.3). The fill doesn't know the engine's
-  options: under `train_price_keep_one` the last row still shows the whole
-  treasury, ¥1 more than it pays.
+  the same on every row (v2-design §5.3). Its prices are the ones the points
+  pay, under `train_price_keep_one` too.
 - **BUY_TRAIN's** source rows (1-9) preview slots 0-12 (**Point 6**); its sale
   rows (10-16) fill 13-15; pass and bankruptcy are zero, and bankruptcy's
   shared block is its applied Δ.

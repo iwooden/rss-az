@@ -2930,29 +2930,37 @@ def get_input_parts(int max_players, *, int layout_version):
 
 
 def fill_inputs(GameState state, float[::1] buffer, int max_players=0, *, int layout_version,
-                bint track_offers=False):
+                bint track_offers=False, bint train_price_keep_one=False):
     """Fill ``buffer``, exactly ``get_input_size(max_players)`` long, with
     ``state``'s packed vector; ``max_players`` 0 is the state's player count.
     ``track_offers`` fills the slots that only networks with it read, which
-    are otherwise zero.
+    are otherwise zero. ``train_price_keep_one``, on here or in ``state``,
+    is the engine option the prices of a train are offered under.
     The refreshed caches are written into the state's row, as the token
     fills write them."""
     cdef int num_players = turn_num_players(state)
+    cdef bint own = state.train_price_keep_one
     cdef tuple pair
     _check_input_layout(layout_version)
     max_players = resolve_max_players(num_players, max_players, "fill_inputs")
     assert buffer.shape[0] == input_size3(max_players), \
         f"fill_inputs: buffer of {buffer.shape[0]} for {input_size3(max_players)} values"
     pair = _scratch3_pair(state)
-    _fill_inputs3(state, <GameState>pair[0], <GameState>pair[1], &buffer[0], num_players, max_players, track_offers)
+    state.train_price_keep_one = own or train_price_keep_one
+    try:
+        _fill_inputs3(state, <GameState>pair[0], <GameState>pair[1], &buffer[0], num_players, max_players, track_offers)
+    finally:
+        state.train_price_keep_one = own
 
 
 def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0, *, int layout_version,
-                      bint track_offers=False):
+                      bint track_offers=False, train_price_keep_one=False):
     """Fill ``buffer[i]`` from ``state_arrays[i]``: writable raw rows, which
     may mix player counts. ``max_players`` 0 takes the capacity the buffer's
-    width gives. One view is rebound across the rows and a per-batch scratch
-    pair serves them, releasing the GIL across contiguous runs of nogil rows."""
+    width gives. Raw rows hold no engine options: ``train_price_keep_one`` is
+    theirs, one for all or one for each. One view is rebound across the rows
+    and a per-batch scratch pair serves them, releasing the GIL across
+    contiguous runs of nogil rows."""
     cdef int n = len(state_arrays)
     cdef int i, cur_cap = -1, handled
     cdef int16_t* stack_ptrs[256]
@@ -2962,9 +2970,11 @@ def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0
     cdef GameState view = None, a = None, b = None
     cdef _Context x
     cdef _Reach reaches[7]          # NUM_CORPS
+    cdef const uint8_t[:] keep_one
     _check_input_layout(layout_version)
     if n == 0:
         return
+    keep_one = np.broadcast_to(np.asarray(train_price_keep_one, np.uint8), n)
     if max_players == 0:
         max_players = (<int>buffer.shape[1] - <int>IN3_PLAYERS) // <int>IN3_PER_PLAYER
     _check_capacity(max_players, "fill_inputs_batch")
@@ -2996,6 +3006,7 @@ def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0
                 while i < n and caps[i] == cur_cap:
                     view._data = ptrs[i]
                     view.max_players = cur_cap
+                    view.train_price_keep_one = keep_one[i]
                     _fill_parts3(view, a, &buffer[i, 0], turn_num_players(view), max_players, track_offers, &x,
                                  reaches)
                     handled = _fill_choices3_nogil(

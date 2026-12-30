@@ -19,6 +19,8 @@ Purity, batches, and capacities over the whole vector are
 ``tests/g1889/test_extraction_layout3.py``'s.
 """
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -37,7 +39,8 @@ from g1889.entities.trains import TRAINS
 from g1889.entities.turn import TURN
 from g1889.routes.solver import max_route_revenue, route_hypotheticals_py
 from g1889.state import GameState
-from g1889.token_data import ChoiceTable3
+from g1889.token_data import ChoiceTable3, fill_inputs, fill_inputs_batch, get_input_size
+from games.g1889_starts import load_start_positions
 
 from tests.g1889.test_extraction_layout3 import Sample, _states, copy_of, hex_slots, split, inputs_of
 
@@ -543,3 +546,39 @@ def test_every_slot_is_exercised(decisions):
     for name, (_, width, zero) in BLOCKS.items():
         never = set(np.flatnonzero(~nonzero[name]).tolist())
         assert never == set(zero), (name, sorted(never))
+
+
+def test_the_prices_of_a_train_are_what_each_point_pays():
+    """Under ``train_price_keep_one`` too, which the batch fill is told, for all
+    its rows or for each, and the single one reads from the state as well."""
+    file = load_start_positions(Path(__file__).parents[2] / "g1889/data/human_starts.npz")
+    rows = file.rows[file.decision_phase == K.DPHASE_TRAIN_PRICE][:40]
+    states = [GameState.from_array(row, int(n), 5) for row, n in zip(
+        rows, file.num_players[file.decision_phase == K.DPHASE_TRAIN_PRICE])]
+    size, seen = get_input_size(5, layout_version=3), set()
+
+    def paid(vectors, options):
+        for vector, state, on in zip(vectors, states, options, strict=True):
+            state.train_price_keep_one = bool(on)
+            table, corp = split(vector, 5)["CHOICES"], TURN.operating_corp(state)
+            for k in legal(state):
+                price = A.price_amount_py(state, k)
+                np.testing.assert_allclose(table[k, [SHARED + 1, SHARED + 6, PHASE_BLOCK + 6]],
+                                           np.array([-price, price, price]) / 1000, atol=1e-6)
+                seen.add((bool(on), CORPS[corp].cash(state) - price))
+            state.train_price_keep_one = False
+
+    mixed = np.arange(len(rows)) % 2
+    for option in (False, True, mixed, mixed.astype(bool).tolist()):
+        out = np.empty((len(rows), size), np.float32)
+        fill_inputs_batch(list(rows.copy()), out, 5, layout_version=3, train_price_keep_one=option)
+        paid(out, np.broadcast_to(option, len(rows)))
+        for state, vector, on in zip(states, out, np.broadcast_to(option, len(rows)), strict=True):
+            for own in (False, bool(on)):  # told, or the state's own
+                state.train_price_keep_one = own
+                single = np.empty(size, np.float32)
+                fill_inputs(state, single, 5, layout_version=3, train_price_keep_one=bool(on) and not own)
+                np.testing.assert_array_equal(single, vector)
+                assert state.train_price_keep_one == own
+            state.train_price_keep_one = False
+    assert (False, 0) in seen and (True, 1) in seen and (True, 0) not in seen

@@ -14,6 +14,7 @@ from g1889.entities.corp import CORPS
 from g1889.entities.player import PLAYERS
 from g1889.entities.private import PRIVATES
 from g1889.entities.turn import TURN
+from g1889.token_data import get_input_parts
 from games import get_game
 from games.g1889_ppo import STAT_NAMES
 from games.g1889_starts import load_start_positions
@@ -35,7 +36,8 @@ def _policy_slots(game, state) -> np.ndarray:
 
 
 @pytest.mark.parametrize("changes", [{}, {"track_offers": True},
-                                     pytest.param({"auction_minimum_bids": True}, marks=pytest.mark.slow)])
+                                     {"auction_minimum_bids": True, "auction_no_stalling": False, "auction_pass_limit": 3,
+                                      "train_price_keep_one": True}])
 def test_whole_games_equal_the_engine_and_do_not_depend_on_the_workers(config, changes):
     """Random games from the opening and from files, beside the engine stepped directly."""
     config = dataclasses.replace(config, **changes)
@@ -206,6 +208,7 @@ def test_a_side_s_choice_of_a_train_s_price_is_paid_as_it_sees_it(config):
     rows = file.rows[file.decision_phase == K.DPHASE_TRAIN_PRICE]
     top = games[0].policy.offsets[int(K.DPHASE_TRAIN_PRICE)] + K.TRAIN_PRICE_POINTS - 1
     left: list[set[int]] = [set(), set()]
+    choices = next(part for part in get_input_parts(MAX_PLAYERS, layout_version=3) if part.name == "CHOICES")
     with VecEnv(game_config, num_envs=48, num_workers=3, sides=sides, side_options=options,
                 starts=[(rows, 1.0)], opening_weight=0.0) as env:
         for _ in range(12):
@@ -223,7 +226,10 @@ def test_a_side_s_choice_of_a_train_s_price_is_paid_as_it_sees_it(config):
                     state = games[side].scratch_state(roots[side], env.states[i].copy())
                     if env.legal[i, top]:
                         cash = CORPS[TURN.operating_corp(state)].cash(state)
-                        left[side].add(cash - price_amount_py(state, K.TRAIN_PRICE_POINTS - 1))
+                        paid = price_amount_py(state, K.TRAIN_PRICE_POINTS - 1)
+                        left[side].add(cash - paid)
+                        shown = env.inputs[i, choices.offset:][(K.TRAIN_PRICE_POINTS - 1) * choices.shape[1] + 9]
+                        assert shown == np.float16(paid / 1000)  # S6, what the point pays
                     if not games[side].apply_action(state, int(env.actions[i] - top) + K.TRAIN_PRICE_POINTS - 1):
                         expected[i] = _corp_cash(state)
                 env.send(g)

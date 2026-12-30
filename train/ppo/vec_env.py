@@ -418,11 +418,13 @@ class _Worker:
         enumerated = time.perf_counter()
         fill, options = self.game.fill_inputs_batch, self.shared["fill_options"]
         assert fill is not None
+        keep_one = np.array([state.train_price_keep_one for state in states], np.uint8)  # each actor's own
         if self.scratch is None:
-            fill(rows, arrays["inputs"][block], self.max_players, **options)
+            fill(rows, arrays["inputs"][block], self.max_players, **options | {"train_price_keep_one": keep_one})
         else:
             for i in range(0, self.n, _FILL_CHUNK):
                 chunk = rows[i:i + _FILL_CHUNK]
+                options["train_price_keep_one"] = keep_one[i:i + _FILL_CHUNK]
                 fill(chunk, self.scratch, self.max_players, **options)
                 at = block.start + i
                 self.torch_inputs[at:at + len(chunk)].copy_(self.torch_scratch[:len(chunk)])

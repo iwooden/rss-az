@@ -9,6 +9,7 @@ values.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -321,7 +322,9 @@ class NNEvaluator(BaseEvaluator):
         if input_spec is None:
             input_spec = inferred_spec
         self.input_spec = _validate_model_input_spec(game, input_spec, num_players)
-        if input_spec != inferred_spec:
+        # The model doesn't say under which rules its games are played.
+        rules = {"train_price_keep_one": input_spec.train_price_keep_one}
+        if input_spec != dataclasses.replace(inferred_spec, **rules):
             raise ValueError("input_spec does not match the model input contract")
         self.token_dim = input_spec.token_dim
         self.layout_version = input_spec.layout_version

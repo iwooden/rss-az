@@ -62,12 +62,15 @@ class ModelInputSpec:
     # 1889's layout 3: the model reads the lays on offer (``track_offers``),
     # which the fills leave zero unless asked for them.
     track_offers: bool = False
+    # 1889's layout 3: the engine option the prices of a train are offered under,
+    # which the raw rows a fill reads don't hold.
+    train_price_keep_one: bool = False
 
     @property
     def fill_options(self) -> dict[str, Any]:
         """What the game's input fills must be told."""
         options: dict[str, Any] = {"layout_version": self.layout_version}
-        return options | {"track_offers": True} if self.track_offers else options
+        return options | {name: True for name in ("track_offers", "train_price_keep_one") if getattr(self, name)}
 
     @property
     def packed(self) -> bool:
@@ -82,7 +85,7 @@ class ModelInputSpec:
 
 def input_spec_for(
     game: Game, num_players: int, layout_version: int,
-    model_type: str = "transformer", *, track_offers: bool = False,
+    model_type: str = "transformer", *, track_offers: bool = False, train_price_keep_one: bool = False,
 ) -> ModelInputSpec:
     """``game``'s input contract for layout ``layout_version`` at capacity
     ``num_players``: a packed layout's vector length, or a token layout's
@@ -105,6 +108,7 @@ def input_spec_for(
         game=game.name,
         input_size=input_size,
         track_offers=track_offers,
+        train_price_keep_one=train_price_keep_one,
     )
 
 
