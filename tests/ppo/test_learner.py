@@ -214,6 +214,29 @@ def test_the_withhold_floor_keeps_a_losing_move_in_play(config, floor):
     assert 0.1 < chance < 0.3 if floor else chance < 0.05
 
 
+@pytest.mark.parametrize("cap", [0, 100])
+def test_the_certainty_cap_brings_back_a_move_ruled_out(config, cap):
+    """Once the losing move is all but gone it is never tried, and only the cap moves it:
+    not to its full 1%, as with a single decision its losses count for more."""
+    torch.manual_seed(0)
+    ppo = tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64, target_kl=0.1)
+    learner = Learner(dataclasses.replace(config, learning_rate=0.003), ppo, CPU)
+
+    def chance_after(iterations, lose):
+        for _ in range(iterations):
+            learner.update(_fake_rollout(8, learner, seed=learner.iteration, lose=lose)[0])
+            learner.iteration += 1
+        rollout, good = _fake_rollout(8, learner)
+        with torch.no_grad():
+            logits, _ = forward(learner.model, rollout.inputs[0, :1], rollout.legal[0, :1], None)
+        return 1 - float(logits.double().softmax(-1)[0, good])
+
+    assert chance_after(25, 0.5) < 0.0005
+    learner.ppo = dataclasses.replace(ppo, certainty_cap=cap)
+    after = chance_after(25, None)
+    assert 0.0001 < after < 0.03 if cap else after < 0.00005
+
+
 def test_the_critic_switches_to_final_results(config):
     """Before final_from, a run is the one on GAE targets."""
     options = dict(num_envs=64, rollout_steps=8, minibatch_size=64, keep_fraction=0.5)
@@ -257,6 +280,7 @@ def test_config_checks():
         (dict(lr_scale_range=[2, 3]), "hold 1"), (dict(typo=1), "typo"), (dict(rollout_steps=2.5), "rollout_steps"),
         (dict(final_from=300), "needs value_targets"), (dict(value_targets="final", final_from=-1), ">= 0"),
         (dict(withhold_floor=0.5), "withhold_floor"),
+        (dict(certainty_cap=0.99), "certainty_cap"),
         (dict(opponent_share=0.5), "opponents need"), (dict(opponents=[["a.pt", 1]]), "opponents need"),
         (dict(opponents=[["a.pt", 0]], opponent_share=0.5), "not all 0"),
         (dict(opponents=[["a.pt", 1]], opponent_share=1e-4), "no environment"),

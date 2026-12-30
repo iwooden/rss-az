@@ -63,6 +63,11 @@ class PPOConfig:
     # choice (0 = off). Withholding loses on average, so a policy left alone
     # drops it within minutes, and then never sees the cases where it pays.
     withhold_floor: float = 0.0
+    # N: at every choice, keep at least 1 in N for the moves other than the likeliest
+    # (100: it gets at most 99%; 0 = off), as a floor under each legal move, an equal
+    # share of that. A move that is all but ruled out is never tried, so the policy
+    # can't learn that it was wrong about it.
+    certainty_cap: int = 0
     # The learning rate is scaled up or down, within lr_scale_range, to keep the
     # KL from the policy that played to the updated one near target_kl.
     target_kl: float = 0.02
@@ -123,6 +128,8 @@ class PPOConfig:
         require(self.clip > 0 and self.target_kl > 0, "clip and target_kl must be positive")
         require(self.entropy_weight >= 0, "entropy_weight must be >= 0")
         require(0 <= self.withhold_floor < 0.5, f"withhold_floor must be in [0, 0.5), got {self.withhold_floor}")
+        require(isinstance(self.certainty_cap, int) and (self.certainty_cap == 0 or self.certainty_cap > 2),
+                f"certainty_cap must be 0 or an integer above 2 (1 in N), got {self.certainty_cap!r}")
         low, high = self.lr_scale_range
         require(0 < low <= 1 <= high, f"lr_scale_range must hold 1, got {self.lr_scale_range}")
         require(0 < self.keep_floor <= self.keep_fraction <= 1,

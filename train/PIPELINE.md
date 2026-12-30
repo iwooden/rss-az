@@ -468,6 +468,9 @@ Notes below name RSS's implementations where they matter
   The entropy bonus is constant. `withhold_floor` adds a loss on each dividend
   whose chance of withholding is below it: withholding loses on average, so the
   policy otherwise drops it, and the cases where it pays go with it.
+  `certainty_cap` does the same for every legal move: a loss on each whose chance
+  is below an equal share of 1 in `certainty_cap` (with four moves and a cap of
+  100, 1 in 300), which, unlike the entropy bonus, doesn't fade as the chance goes to zero.
 - **Overflow.** With fp16, a step whose gradient is not finite is skipped for
   both optimizers (`ppo/skipped_steps`).
 - **Games run on** from one iteration to the next: a rollout stops them anywhere,
