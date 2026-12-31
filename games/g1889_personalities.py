@@ -15,14 +15,21 @@ from typing import Any
 
 import g1889.constants as K
 import g1889.data.tables as D
+from g1889.actions import lay_candidates_py, lay_hexes_py
+from g1889.entities.bank import BANK, BANK_ACCOUNT
+from g1889.entities.build import BuildLimits, build_distances_after_py, build_distances_py
 from g1889.entities.corp import CORPS
+from g1889.entities.hexmap import MAP
 from g1889.entities.player import PLAYERS
 from g1889.entities.turn import TURN
 from g1889.state import GameState
+from games.g1889 import _scratch_state
 
 FLOAT_SHARES = D.FLOAT_PERCENT * int(K.SHARES_PER_CORP) // 100  # that must leave the IPO
-STOCK, PAR, SELL_AMOUNT, DIVIDEND = (int(phase) for phase in (
-    K.DPHASE_STOCK, K.DPHASE_PAR, K.DPHASE_SELL_AMOUNT, K.DPHASE_DIVIDEND))
+STOCK, PAR, SELL_AMOUNT, TRACK, TILE, DIVIDEND = (int(phase) for phase in (
+    K.DPHASE_STOCK, K.DPHASE_PAR, K.DPHASE_SELL_AMOUNT, K.DPHASE_TRACK, K.DPHASE_TILE, K.DPHASE_DIVIDEND))
+KOUCHI, *ACROSS = (D.HEX_RC[D.HEX_IDS.index(hex_id)] for hex_id in (  # among the revenue centers
+    "F9", "F3", "G4", "H7", "I4", "K8"))  # Kouchi; Saijou, Niihama, Ikeda, Kotohira, Tokushima
 
 
 class Personality:
@@ -159,8 +166,50 @@ class Withholder(Payer):
     choice = int(K.DIVIDEND_WITHHOLD)
 
 
+class Connector(Personality):
+    """Joins Kouchi to the cities north and east of it, where a company of its can, whatever
+    that earns: it lays only track that leaves the nearest one not joined yet fewer lays
+    away (g1889/entities/build.pyx), and withholds while the next such lay is too dear."""
+
+    phases = TRACK, TILE, DIVIDEND
+
+    def pieces(self, state: GameState, hex: int) -> list[int]:
+        """The operating corp's lays at ``hex`` that do so, as TILE numbers them."""
+        now = build_distances_py(state)[KOUCHI, ACROSS]
+        apart = now[now > 0]
+        if not len(apart):
+            return []
+        nearest, pieces, after = now == apart.min(), [], _scratch_state(state, state._array.copy())
+        for k, (tile, rotation) in enumerate(lay_candidates_py(state, hex)):
+            after._array[:] = state._array
+            MAP.lay(after, hex, tile, rotation)
+            if (build_distances_after_py(state, after, hex)[KOUCHI, ACROSS] < now)[nearest].any():
+                pieces.append(k)
+        return pieces
+
+    def allowed(self, state: GameState, phase: int, ids: list[int]) -> list[int]:
+        corp = TURN.operating_corp(state)
+        if phase == DIVIDEND:
+            return [int(K.DIVIDEND_WITHHOLD)] if self.saves(state, corp) and self.drawn(state, corp) else ids
+        if phase == TILE:
+            kept = self.pieces(state, TURN.pending_hex(state))
+        else:
+            kept = [i for i in ids if i >= K.TRACK_HEX and self.pieces(state, D.TRACK_HEXES[i - K.TRACK_HEX])]
+        return kept if kept and self.drawn(state, corp) else ids
+
+    def saves(self, state: GameState, corp: int) -> bool:
+        """Whether it has such a lay, but none that its treasury can pay."""
+        if CORPS[corp].cash(state) >= BuildLimits.LAY_COST:
+            return False
+        rich = _scratch_state(state, state._array.copy())
+        BANK.transfer(rich, BANK_ACCOUNT, K.OWNER_CORP + corp, BuildLimits.LAY_COST)
+        costs = [MAP.lay_cost(rich, hex, corp) for hex in lay_hexes_py(rich) if self.pieces(rich, hex)]
+        return min(costs, default=0) > CORPS[corp].cash(state)
+
+
 PERSONALITIES: dict[str, type[Personality]] = {
     "floater": Floater, "loyal": Loyal, "payer": Payer, "withholder": Withholder, "dumper": Dumper,
+    "connector": Connector,
 }
 
 

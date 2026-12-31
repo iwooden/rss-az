@@ -14,7 +14,11 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 
 import g1889.constants as K
 import g1889.data.tables as D
+from g1889.actions import lay_candidates_py, lay_hexes_py
+from g1889.entities.bank import BANK, BANK_ACCOUNT
+from g1889.entities.build import build_distances_py
 from g1889.entities.corp import CORPS
+from g1889.entities.hexmap import MAP
 from g1889.entities.player import PLAYERS
 from g1889.entities.turn import TURN
 from games import get_game
@@ -35,8 +39,8 @@ HUMANS, SR1 = ([(load_start_positions(DATA / f"{name}.npz").rows, 1.0)]
 GAME = get_game(tiny_config())
 ROOT_STATE = GAME.new_game(MAX_PLAYERS, MAX_PLAYERS, 0)
 OFFSETS = [int(offset) for offset in GAME.policy.offsets]
-STOCK, PAR, SELL_AMOUNT, DIVIDEND = (int(phase) for phase in (
-    K.DPHASE_STOCK, K.DPHASE_PAR, K.DPHASE_SELL_AMOUNT, K.DPHASE_DIVIDEND))
+STOCK, PAR, SELL_AMOUNT, TRACK, TILE, DIVIDEND = (int(phase) for phase in (
+    K.DPHASE_STOCK, K.DPHASE_PAR, K.DPHASE_SELL_AMOUNT, K.DPHASE_TRACK, K.DPHASE_TILE, K.DPHASE_DIVIDEND))
 
 
 def _copy(row: np.ndarray) -> Any:
@@ -106,6 +110,43 @@ def test_each_rule_keeps_its_promise(config):
             seen[f"{name} dividends"] += phase == DIVIDEND
     assert min(seen[name] for name in ("loyal", "payer", "dumper", "withholder")) > 20, seen
     assert seen["withheld"] / seen["withholder dividends"] == pytest.approx(0.3, abs=0.1)
+
+
+def _pieces(state: Any, hex: int) -> list[int]:
+    """The lays at ``hex`` that leave Kouchi fewer lays from the nearest city across the map, by the reference search."""
+    kouchi, *across = (D.HEX_RC[D.HEX_IDS.index(name)] for name in ("F9", "F3", "G4", "H7", "I4", "K8"))
+    now = build_distances_py(state, cached=False)[kouchi]
+    near = min((now[city] for city in across if now[city]), default=0)
+    pieces = []
+    for k, (tile, rotation) in enumerate(lay_candidates_py(state, hex)):
+        after = _copy(state._array)
+        MAP.lay(after, hex, tile, rotation)
+        then = build_distances_py(after, cached=False)[kouchi]
+        if any(then[city] < near for city in across if now[city] == near > 0):
+            pieces.append(k)
+    return pieces
+
+
+def test_a_connector_lays_only_toward_the_nearest_city(config):
+    """And withholds if it could but for the money."""
+    seen: Counter[int] = Counter()
+    with VecEnv(config, num_envs=64, num_workers=4, seed=5, starts=HUMANS, opening_weight=0,
+                personalities=[("connector", 1)], seat_personalities=np.ones((64, MAX_PLAYERS), int)) as env:
+        for i, _, state, phase, moves, offered, _ in _decisions(env, 80):
+            want = moves
+            if phase == TILE:
+                want = _pieces(state, TURN.pending_hex(state))
+            elif phase == TRACK:
+                want = [move for move in moves if move and _pieces(state, D.TRACK_HEXES[move - K.TRACK_HEX])]
+            elif phase == DIVIDEND:
+                corp, rich = TURN.operating_corp(state), _copy(state._array)
+                BANK.transfer(rich, BANK_ACCOUNT, K.OWNER_CORP + corp, 80)
+                poor, able = ([hex for hex in lay_hexes_py(s) if _pieces(s, hex)] for s in (state, rich))
+                assert not poor or able
+                want = [int(K.DIVIDEND_WITHHOLD)] if able and not poor else moves
+            assert offered == (want or moves) and not env.trains[i]
+            seen[phase] += offered != moves
+    assert min(seen[phase] for phase in (TRACK, TILE, DIVIDEND)) > 10, seen
 
 
 def test_a_dumper_draws_its_chance_once_a_company_and_round(config):

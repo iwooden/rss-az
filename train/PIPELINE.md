@@ -456,6 +456,9 @@ Notes below name RSS's implementations where they matter
   - `withholder` (0.25): withholds it.
   - `dumper` (0.5): once a sale can leave another player president of its company,
     sells all it may.
+  - `connector` (1): lays only track that brings Kouchi nearer, in lays, to the nearest
+    of Saijou, Niihama, Ikeda, Kotohira, and Tokushima not yet joined to it, where a
+    company of its can, and withholds while it could but for the ¥80.
 
   None of such a seat's decisions train the policy or count in the KL or in
   `games/withhold_probability`, but for a floater's once its part is over. The critic
