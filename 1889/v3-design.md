@@ -28,6 +28,7 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
     So it is no stage of training. At play time it is as good as its model of the others: `scc` among three human-like networks gains 0.22 ± 0.06 a game with a near twin of them in its play-outs, and loses 0.17 ± 0.11 with itself there. In 48 whole games among three `cool2` it gained 0.15 ± 0.08, a tenth of what its play-outs promised. What it finds pays in the economy it plays in, not among networks of the other style.
 
 12. **A day of training pays at both sizes, and neither levels off** (4.1): each doubling of a network's iterations still adds about 0.1 a game against networks it never met.
+13. **The strongest network is a small one distilled from the one-day run's, with the planning inputs and the certainty cap** (4.2). It was still improving when it stopped.
 
 ## 2. Evidence
 
@@ -487,7 +488,7 @@ main policy prefers.
   | no cap | 24 | 3 (at most 6) | 356 | 65 (at most 114) |
 
   With 3 players no round of income came up. Random moves take 16 to 20 decisions under every cap, so untrained networks don't stretch the auction; the ones that have learned to pass do. **`auction_pass_limit` 3 takes over in `1889-v3.json`,** without
-  `auction_no_stalling`. This network never trained with a pass at such a moment, so what it does there says how long auctions can get, not how well they go. No network has been trained under the limit yet.
+  `auction_no_stalling`. This network never trained with a pass at such a moment, so what it does there says how long auctions can get, not how well they go. Trained under it, a network plays about as well as before (4.2).
 
 - **Scores that start at SR1 hide a bad auction (December 28).** The user saw it in one game of `so_gp36`: 13 of its 29 bids before the closed auctions raise the bidder's own high bid, and one player of four can float a company alone in SR1.
   `auction_no_self_raise` only bars raising a bid nobody else has bid against. **Measured,** each network's own auctions at 4 players, 96 to 192 each at T 0.5, beside 33 human ones:
@@ -1179,7 +1180,7 @@ The aim is one network that plays well whatever the others do: among payers, amo
 | D9 | At play time, the raw policy at a low temperature for now. Look-ahead only if its play-outs have opponents who play like those at the table | 2.14: it gains 0.7 a game against copies of the network, but its changes are worth -0.04 to +0.05 each against other networks; 64 simulations of the old search add +0.036 ± 0.034 (2.1) | medium: 32 games a test, against networks only; no live play until the network is strong, by choice |
 | D10 | No forced or rewarded economy in the main network, no factored value head, no auxiliary targets | 2.4, 2.7 | medium-high |
 | D11 | A separate D-train network as an opponent in at most a fifth of the games | 2.9 | low to medium: it beats D players, but the gain on human games is mostly lower confidence |
-| D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must; every bid the minimum and one open bid a private (`auction_minimum_bids`). From December 30: a limit of three rounds of income in a row (`auction_pass_limit`) in place of the first two | 2.10 | high; the minimum bids medium: level in one pair of strong runs, on for what they rule out; the limit of three is untested in training |
+| D12 | In training: no bid above twice face value, and after the pass cap a player who can buy the topmost private must; every bid the minimum and one open bid a private (`auction_minimum_bids`). From December 30: a limit of three rounds of income in a row (`auction_pass_limit`) in place of the first two | 2.10 | high; the minimum bids medium: level in one pair of strong runs, on for what they rule out; the limit of three makes no clear difference in training (4.2) |
 | D13 | Train on a third of the decisions, drawn by the size of their policy gradient and reweighted | 2.11 | high that it loses nothing and halves the cost of a game; medium that it gains strength, a little in both of two runs |
 | D14 | Reward as it is: three quarters places, evenly spaced, one quarter share of the money; not weighted towards first place | the user, December 28 | decided: the bot plays for the best finish it can get, not all or nothing for first. In second place of four it takes a gamble between first and last only at a chance of first of two thirds or more (one half with three players, three quarters with five) |
 | D15 | `certainty_cap` 500: the likeliest move gets at most 99.8%, and each other legal move is pushed back up to an equal share of the rest | 4.1: moves the network is all but sure of stay as they are, right or wrong | on, with a push of 0.002 (`certainty_cap_weight`): after 960 iterations level with no cap in matches, and it frees a few of those moves, only while it is on |
@@ -1449,6 +1450,61 @@ The links still missing are mostly 2 or 3 lays long. Of those of 2 lays 50% cost
 | With build distance and the D trade-in (`v3-inputs`) | 1.76 | 1.17 | 1.01 | 1.03 | 1.01 |
 
 So with today's inputs 12 cost little: an iteration takes 2.8 and 5.7 s, and part of the stepping overlaps with the network's work. An input as dear as build distance needs more, and with 36 or more it adds at most 0.35 s an iteration.
+
+### 4.2 After the one-day run (December 30 and 31)
+
+All scores are one seat alone among three others (two and four at 3 and 5 players), opening / SR1 / quarter 1, on the nine tables of 4 players unless a table says otherwise. After the auction the errors are about 0.005.
+
+**The new options are worth 0.02 to 0.03, and training still pays.** Two small networks (d192, 8 layers) were distilled from `so_dayS256` and trained 15,360 iterations each with the one-day run's recipe: `stN` with `planning_inputs`, `dividend_record`, `skip_repeats`, `train_price_keep_one`, `certainty_cap` 500 (weight 0.002), and `auction_pass_limit` 3 in place of `auction_no_stalling`; `stC` with none of them. Means of the weights of the last 35 epochs:
+
+| | 3 players | 4 players | 5 players |
+|---|---|---|---|
+| `so_stN256` on `so_stC256` | +0.028 ± 0.023 / +0.010 / +0.031 | +0.039 ± 0.017 / +0.013 / +0.032 | +0.013 ± 0.006 / +0.027 / +0.034 |
+| `so_stN256` on its teacher | +0.069 ± 0.031 / +0.085 / +0.096 | +0.087 ± 0.021 / +0.082 / +0.075 | +0.058 ± 0.011 / +0.078 / +0.069 |
+| `so_stC256` on its teacher | +0.042 ± 0.019 / +0.074 / +0.065 | +0.048 ± 0.010 / +0.069 / +0.042 | +0.045 ± 0.010 / +0.051 / +0.035 |
+| `so_stN256` on the larger `so_dayL256` | +0.057 ± 0.016 / +0.062 / +0.089 | +0.089 ± 0.021 / +0.060 / +0.065 | +0.057 ± 0.025 / +0.087 / +0.073 |
+
+- **`so_stN256` is our strongest network,** and a small one. One pair of runs; the lead over `stC` was as large at 2,000 and 5,300 iterations, but for 5 players at 5,300 (+0.004 after the auction).
+- **Both still climbed at the end:** `stN` gained 0.03 to 0.04 over its last 9,000 iterations at every player count.
+- **Its openings vary more.** Among 200 auctions of copies its commonest one makes up 45%, against 98% at 3,960 iterations; `stC`'s 78%. `stN` starts Uwajima first in 92% of the games, `stC` Sanuki in 96%, though it started Uwajima in every game at 5,300 iterations. So a favorite first company is partly habit.
+
+**The auction rules alone make no clear difference.** 1,920 iterations from `so_dayS256` under the new pair of rules (`p0`) against the same under the old (`rA`): -0.018 ± 0.032 / -0.005 / -0.009. They stay for what they rule out (2.10).
+
+**From random weights, the falling entropy bonus holds up** (section 4): +0.046 / +0.054 / +0.040 on average over three pairs of runs, two small and one larger. It says nothing about runs that start from a trained network.
+
+**Short tests from a network at a standstill can only show harm.** Five runs of 1,920 iterations from `so_dayS256` and their controls all ended level. The controls themselves gained nothing on the start (+0.003 ± 0.014 / -0.002 / -0.008 and +0.001 ± 0.038 / -0.008 / -0.006):
+
+| Change | Minus its control |
+|---|---|
+| Opponents in 80% of the environments instead of half | -0.011 ± 0.021 / +0.005 / +0.006 |
+| In all of them | -0.002 ± 0.027 / +0.015 / +0.006 |
+| Eight opponents instead of four, all of about the same age | -0.009 ± 0.032 / +0.012 / +0.013 |
+| Half the learning rate | -0.002 ± 0.022 / +0.003 / +0.003 |
+| Personalities (below) in the half without opponents | +0.018 ± 0.037 / +0.004 / +0.003 |
+
+None of the first three carried over to `humX`, a human-leaning network none of them had met.
+
+**Personalities** (`games/g1889_personalities.py`, the user's idea): seats played by the network being trained under a rule that takes moves away, so that opponents differ in behavior and need no training of their own.
+
+- **What a rule costs its seat.** `so_stN256`, two such seats and two plain ones, 96 games from the opening at temperature 1, ± 0.03: loyal -0.06, payer -0.11, floater -0.13, connector -0.18, withholder -0.23, dumper -0.50. The dumper is never trained with: it is the test of an unknown player.
+- **They don't replace the frozen opponents.** With personalities in every environment and no opponents, a run ends -0.169 ± 0.058 / -0.068 / -0.031 behind the control. Plain self-play had ended 0.246 / 0.099 / 0.079 behind, so they win back a quarter to two fifths.
+- **They don't make the network's own play more varied.** The run with both starts Uwajima first in 100% of its games among copies.
+- **A longer pair is running** from `so_stN256`, which still climbs.
+
+**How different is an opponent?** The share of choices that differ from the last checkpoint of `stN`, at the same 3,000 positions of its own games, temperature 1:
+
+| Network | All | In the auction |
+|---|---|---|
+| `stN` 180 iterations earlier | 5.5% | 8% |
+| 2,040 earlier | 9% | 41% |
+| 10,020 earlier | 11% | 30% |
+| At its start, 15,300 earlier | 15% | 41% |
+| `so_stC256` | 13% | 33% |
+| `payc`, `rlc`, `hum`, `humS` | 26 to 32% | 42 to 82% |
+
+- **A run's recent checkpoints are copies of it.** Older ones differ mostly in the auction. That may be why playing against past selves never helped at even tables (2.8, 2.14).
+- **Altering the weights or the chances costs strength without giving a style.** One altered seat among three `so_stN256`, 96 games, ± 0.05. Noise of 10, 20 and 30% of each weight matrix's size: -0.09, -0.30 to -0.35 and -0.48 to -0.58. The checkpoint 10,020 iterations back scores -0.18, and with its differences from the current network exaggerated (chances current x (old / current)^w), -0.37 at w = 2 and -0.48 at w = 3. Sales, purchases, withholding and tokens stay as they were in all of them.
+- **A rule is the cheapest style.** Payers by rule end 0.22 a game behind the plain seats at their table and `payc` 0.98, both withholding nothing. But `payc` differs in more than its dividends.
 
 ## 5. Not tested, and risks
 
