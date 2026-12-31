@@ -1,8 +1,9 @@
 """PPO: rollouts by the current policy, advantages, and the update.
 
 Every seat of every game plays the network's own move probabilities, but at the
-tables of other networks (``train.ppo.opponents``). An iteration has each game
-make ``rollout_steps`` decisions, then trains on them once and throws them away.
+tables of other networks (``train.ppo.opponents``), and where a personality limits
+its moves (``PPOConfig.personalities``). An iteration has each game make
+``rollout_steps`` decisions, then trains on them once and throws them away.
 """
 
 from __future__ import annotations
@@ -96,6 +97,23 @@ def keep_chances(sizes: torch.Tensor, useful: torch.Tensor, fraction: float, flo
     return (sizes * np.exp(high)).clamp(floor, 1.0) * useful
 
 
+def personality_metrics(
+    names: list[str], players: np.ndarray, kinds: np.ndarray, results: np.ndarray, acts: np.ndarray,
+) -> dict[str, float]:
+    """By personality, over finished games (rows; a seat's personality is the k-th of
+    ``names``, from 1, or 0): its seats' mean result, that of the seats without any in
+    the same games, and how often a game its rule acted."""
+    plain = (kinds == 0) & (np.arange(kinds.shape[1]) < players[:, None])
+    metrics = {}
+    for k, name in enumerate(names, 1):
+        seats = kinds == k
+        if seats.any():
+            metrics[f"{name}_result"] = float(results[seats].mean())
+            metrics[f"{name}_others_result"] = float(results[plain & seats.any(1, keepdims=True)].mean())
+            metrics[f"{name}_acts"] = float(acts[seats].mean())
+    return metrics
+
+
 class Rollout:
     """The games in progress and the last iteration's decisions, on the device."""
 
@@ -123,7 +141,13 @@ class Rollout:
             starts=starts,
             player_count_weights=ppo.player_count_weights or None,
             side_options=self.opponents.side_options if self.opponents else (),
+            personalities=ppo.personalities,
+            personality_share=np.where(self.opponents.tables, 0, ppo.personality_share) if self.opponents
+            else ppo.personality_share,
         )
+        if env.cast:
+            print(f"In self-play every seat but one has a personality with chance {ppo.personality_share:g}: "
+                  + ", ".join(f"{name} (weight {weight:g}, acts with chance {chance:g})" for name, weight, chance in env.cast))
         steps, envs, players = ppo.rollout_steps, ppo.num_envs, env.max_players
         self.steps, self.device, self.amp_dtype = steps, device, amp_dtype(ppo, device)
         self.forward = make_forward(ppo, device)
@@ -136,7 +160,7 @@ class Rollout:
         self.legal = zeros(steps + 1, envs, env.legal.shape[1], dtype=torch.bool)
         self.values = zeros(steps + 1, envs, players)
         self.actions = zeros(steps, envs, dtype=torch.long)
-        self.own = ~zeros(steps, envs, dtype=torch.bool)  # False: an opponent's decision
+        self.own = ~zeros(steps, envs, dtype=torch.bool)  # False: an opponent's decision, or a personality's
         # The trained network's, whoever chose the action.
         self.log_probs = zeros(steps, envs)
         # Length of the policy loss's gradient on the logits, for an advantage of 1.
@@ -154,6 +178,7 @@ class Rollout:
         env, finished = self.env, [np.zeros((0, self.env.stats.shape[1]), np.float32)]
         withheld, dividends = torch.zeros((), device=self.device), 0
         opponents, results = self.opponents, [np.zeros(0, np.float32)]
+        names, with_cast = [name for name, *_ in env.cast], []
         self_play = ~opponents.tables if opponents else np.ones(env.num_envs, bool)
         model.eval()
         with torch.no_grad():
@@ -169,6 +194,10 @@ class Rollout:
                         finished.append(env.stats[s][env.done[s].astype(bool) & self_play[s]])
                         if opponents:
                             results.append(opponents.finish(env, s))
+                        if names:
+                            over = np.flatnonzero(env.done[s]) + s.start
+                            with_cast.append([a[over] for a in (
+                                env.stats, env.ended_personalities, env.terminal_values, env.rule_acts)])
                     self._put(self.inputs[t, s], env.inputs[s])
                     self._put(self.legal[t, s], env.legal[s])
                     if t == self.steps:
@@ -179,13 +208,16 @@ class Rollout:
                     # the work queued there, which the opponents' would then not join.
                     self._put(self.actors[t, s], env.actor[s])
                     self._put(self.num_players[t, s], env.num_players[s])
-                    dividend = (env.phase[s] == self.dividend_phase) & self_play[s]
+                    trains = env.trains[s].astype(bool)
+                    dividend = (env.phase[s] == self.dividend_phase) & self_play[s] & trains
                     dividends += int(dividend.sum())
                     dividend = torch.from_numpy(dividend).to(self.device)
                     turns: list[tuple[torch.Tensor, torch.Tensor]] = []
                     if opponents:
                         theirs, turns = opponents.turns(env, s)
-                        self._put(self.own[t, s], ~theirs)
+                        trains &= ~theirs
+                    if opponents or names:
+                        self._put(self.own[t, s], trains)
                     logits, self.values[t, s] = self.forward(
                         model, self.inputs[t, s], self.legal[t, s], self.amp_dtype)
                     log_probs = F.log_softmax(logits, -1)
@@ -204,6 +236,9 @@ class Rollout:
         metrics = {"withhold_probability": float(withheld) / max(dividends, 1)}
         if len(result := np.concatenate(results)):
             metrics["result_against_opponents"] = float(result.mean())
+        if names:
+            stats, *games = map(np.concatenate, zip(*with_cast))
+            metrics |= personality_metrics(names, stats[:, env.stat_names.index("num_players")], *games)
         return np.concatenate(finished), metrics
 
     @staticmethod

@@ -442,6 +442,26 @@ Notes below name RSS's implementations where they matter
   Only the learner's decisions there train the policy and count in the KL; the
   critic learns from all of them. `games/result_against_opponents` is the learning
   seats' mean result, 0 being even; the other game statistics leave these games out.
+- **Personalities** (`personalities`, `games/g1889_personalities.py`). Networks that
+  meet only copies of themselves lose strength against others. So in the games
+  without `opponents`, each seat but one, drawn at random, has a personality with
+  the chance `personality_share`. The current network plays it too, but at some
+  decisions a rule, not told to the networks, takes legal moves away, and the network
+  chooses among the rest. An entry is (name, weight) or (name, weight, chance); the
+  chance that the rule acts is drawn once for each company in each stock or operating round:
+  - `floater` (1): at the first stock round, if it can float a company alone, starts
+    one drawn at random and buys its shares until it floats. Then it has no personality.
+  - `loyal` (1): makes no sale in a stock round that costs it a presidency.
+  - `payer` (1): pays out every dividend it can.
+  - `withholder` (0.25): withholds it.
+  - `dumper` (0.5): once a sale can leave another player president of its company,
+    sells all it may.
+
+  None of such a seat's decisions train the policy or count in the KL or in
+  `games/withhold_probability`, but for a floater's once its part is over. The critic
+  learns from all of them. By personality, `games/<name>_result` is the seats' mean
+  result, `_others_result` that of the seats without one in the same games, and
+  `_acts` how often a game the rule acted. The other game statistics include these games.
 - **Advantages.** The critic predicts every player's terminal value. GAE runs
   over all decisions, whoever makes them, once for each player, without a
   discount; the policy trains on the actor's own. Advantages are normalized over
@@ -451,7 +471,7 @@ Notes below name RSS's implementations where they matter
   on the logits, |advantage| times that of log pi, between `keep_floor` and 1,
   and its loss is weighted by 1 / chance, so the expected gradient is all rows'.
   With `value_targets: "final"` the critic has rows of its own, so decisions that
-  can't train the policy, such as the opponents', have no chance.
+  can't train the policy, such as the opponents' and personalities', have no chance.
 - **Learning rate.** No schedule: a warmup, then a factor that is multiplied by
   `lr_scale_up` after an iteration whose KL ended below `target_kl` / `target_kl_band`
   and divided by `lr_scale_down` above `target_kl` × `target_kl_band`, within
@@ -507,11 +527,12 @@ answer as a strong one does, the teacher. A PPO run with other inputs or another
 size can then start from it by `--init`, under the same config. `--help` lists the
 options.
 
-- **Games** are the config's: its rules, starts, and `opponents`. The teacher plays
+- **Games** are the config's: its rules, starts, `opponents`, and `personalities`. The teacher plays
   the learning seats at temperature 1. From `--student-from` on, the student plays
   them in every second rollout, so that it is also taught in the positions its own
   mistakes lead to. Games run on from rollout to rollout, so from then on both play
-  parts of every game. Every decision trains, once, the opponents' too.
+  parts of every game. Every decision trains, once, the opponents' too; where a
+  personality limits the moves, on the teacher's preference among those left.
 - **Targets.** The KL from the teacher's policy to the student's, over the decisions
   with a choice, plus `value_loss_weight` times the squared error to the teacher's
   values. They are the teacher's own but in one place: with `certainty_cap`, its

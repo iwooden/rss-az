@@ -44,6 +44,13 @@ class PPOConfig:
     # The temperature of their moves, drawn for each game between these two, evenly
     # in its logarithm. The learner always plays at 1.
     opponent_temperature: tuple[float, float] = (1.0, 1.0)
+    # In the other environments, personalities: (name, weight) or (name, weight, chance).
+    # In each game every seat but one, drawn at random, has one with the chance
+    # personality_share, drawn by weight. The network being trained plays it, but its rule
+    # (games/g1889_personalities.py) limits the moves it may choose from, with ``chance``
+    # each time that it can. Those seats' decisions don't train the policy.
+    personalities: list[tuple[str, float] | tuple[str, float, float]] = field(default_factory=list)
+    personality_share: float = 0.0
 
     # --- Update ---
     iterations_per_epoch: int = 60
@@ -139,6 +146,17 @@ class PPOConfig:
                 "opponent_share gives no environment")
         require(0 < self.opponent_temperature[0] <= self.opponent_temperature[1],
                 f"opponent_temperature must be a range above 0, got {self.opponent_temperature}")
+        if self.personalities:
+            from games.g1889_personalities import with_chances
+
+            names, weights, chances = zip(*with_chances(self.personalities))
+            require(len(set(names)) == len(names), f"personalities must differ, got {names}")
+            require(min(weights) >= 0 and sum(weights) > 0, "personalities' weights must be >= 0 and not all 0")
+            require(0 < min(chances) and max(chances) <= 1, f"personalities' chances must be in (0, 1], got {chances}")
+            require(round(self.opponent_share * (self.num_envs // 2)) < self.num_envs // 2,
+                    "personalities need environments without opponents")
+        require(bool(self.personalities) == (self.personality_share > 0) and self.personality_share <= 1,
+                f"personalities need a personality_share in (0, 1], and it needs them, got {self.personality_share}")
         require(0 <= self.gae_lambda <= 1, f"gae_lambda must be in [0, 1], got {self.gae_lambda}")
         require(self.value_targets in VALUE_TARGETS, f"value_targets must be one of {VALUE_TARGETS}")
         require(0 < self.final_share <= self.keep_fraction, "final_share must be in (0, keep_fraction]")
@@ -178,6 +196,8 @@ class PPOConfig:
         values = dict(values)
         for name in {"starts", "opponents"} & set(values):
             values[name] = [(str(path), float(weight)) for path, weight in values[name]]
+        if "personalities" in values:
+            values["personalities"] = [(str(name), *map(float, rest)) for name, *rest in values["personalities"]]
         for name in {"lr_scale_range", "opponent_temperature"} & set(values):
             low, high = values[name]
             values[name] = (float(low), float(high))
