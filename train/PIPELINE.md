@@ -449,8 +449,10 @@ Notes below name RSS's implementations where they matter
   decisions a rule, not told to the networks, takes legal moves away, and the network
   chooses among the rest. An entry is (name, weight) or (name, weight, chance); the
   chance that the rule acts is drawn once for each company in each stock or operating round:
-  - `floater` (1): at the first stock round, if it can float a company alone, starts
-    one drawn at random and buys its shares until it floats. Then it has no personality.
+  - `floater` (1, drawn once a game): in the auction, makes no bid that could leave it
+    less than the ¥325 to float a company alone, counting those it leads; then starts a
+    company drawn at random and buys its shares until it floats. From then on it has no
+    personality. The engine can still make it buy a private (`auction_pass_payout_cap`).
   - `loyal` (1): makes no sale in a stock round that costs it a presidency.
   - `payer` (1): pays out every dividend it can.
   - `withholder` (0.25): withholds it.

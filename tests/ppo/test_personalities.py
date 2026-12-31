@@ -20,6 +20,7 @@ from g1889.entities.build import build_distances_py
 from g1889.entities.corp import CORPS
 from g1889.entities.hexmap import MAP
 from g1889.entities.player import PLAYERS
+from g1889.entities.private import PRIVATES
 from g1889.entities.turn import TURN
 from games import get_game
 from games.g1889_personalities import PERSONALITIES
@@ -43,8 +44,8 @@ STOCK, PAR, SELL_AMOUNT, TRACK, TILE, DIVIDEND = (int(phase) for phase in (
     K.DPHASE_STOCK, K.DPHASE_PAR, K.DPHASE_SELL_AMOUNT, K.DPHASE_TRACK, K.DPHASE_TILE, K.DPHASE_DIVIDEND))
 
 
-def _copy(row: np.ndarray) -> Any:
-    return GAME.scratch_state(ROOT_STATE, row.copy())
+def _copy(row: np.ndarray, like: Any = ROOT_STATE) -> Any:
+    return GAME.scratch_state(like, row.copy())
 
 
 def _engine_moves(state: Any) -> list[int]:
@@ -65,14 +66,14 @@ def _loses(state: Any, corp: int, *moves: int) -> bool:
 def _decisions(env: VecEnv, rounds: int, seed: int = 0) -> Iterator[tuple[int, str, Any, int, list[int], list[int], int]]:
     """Random games: each decision's environment, the actor's personality, state, phase,
     phase-local moves by the engine and as offered, and the one chosen."""
-    rng = np.random.default_rng(seed)
+    rng, root = np.random.default_rng(seed), env.game.new_game(MAX_PLAYERS, MAX_PLAYERS, 0)
     for _ in range(rounds):
         for g in range(env.groups):
             env.wait(g)
             s = env.slice(g)
             env.actions[s] = random_actions(env.legal[s], rng)
             for i in range(s.start, s.stop):
-                state, phase, kind = _copy(env.states[i]), int(env.phase[i]), int(env.personalities[i, env.actor[i]])
+                state, phase, kind = _copy(env.states[i], root), int(env.phase[i]), int(env.personalities[i, env.actor[i]])
                 offered = (np.flatnonzero(env.legal[i]) - OFFSETS[phase]).tolist()
                 yield (i, env.cast[kind - 1][0] if kind else "", state, phase, _engine_moves(state), offered,
                        int(env.actions[i]) - OFFSETS[phase])
@@ -204,6 +205,42 @@ def test_a_floater_starts_any_company_and_buys_it_until_it_floats(config):
             assert offered == want
     assert len(first) == D.NUM_CORPS and max(first.values()) < 2 * min(first.values()), first
     assert floated > 20 and poor > 20
+
+
+def test_a_floater_keeps_the_cash_to_float_alone():
+    """Through whole auctions in which the engine makes nobody buy: any bid it may make
+    leaves that much, should it win all that it leads."""
+    alone = 5 * 65
+
+    def left(state: Any, player: int) -> int:
+        bids = [(PLAYERS[player].bid(state, p.private_id), p.high_bid(state)) for p in PRIVATES]
+        return PLAYERS[player].cash(state) - sum(bid for bid, highest in bids if bid == highest)
+
+    config = tiny_config(auction_pass_payout_cap=0)
+    bidding, ended, limited = set(), 0, 0
+    with VecEnv(config, num_envs=128, num_workers=4, seed=6, personalities=[("floater", 1)],
+                seat_personalities=np.tile([1, 0, 1, 0, 0], (128, 1))) as env:
+        for i, name, state, _, moves, offered, _ in _decisions(env, 60):
+            if TURN.round(state) != K.ROUND_AUCTION:
+                if i in bidding:
+                    assert min(PLAYERS[p].cash(state) for p in (0, 2)) >= alone
+                    bidding.remove(i)
+                    ended += 1
+                continue
+            bidding.add(i)
+            want = moves
+            if name:
+                want = []
+                for move in moves:
+                    after = _copy(state._array, state)
+                    GAME.apply_action(after, move)
+                    if TURN.pending_private(after) >= 0:  # it named a private: the lowest bid
+                        GAME.apply_action(after, int(K.BID_POINT))
+                    if left(after, env.actor[i]) >= alone:
+                        want.append(move)
+            assert offered == want
+            limited += offered != moves
+    assert ended > 100 and limited > 100, (ended, limited)
 
 
 def test_every_game_has_a_seat_without(config):

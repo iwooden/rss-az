@@ -21,13 +21,16 @@ from g1889.entities.build import BuildLimits, build_distances_after_py, build_di
 from g1889.entities.corp import CORPS
 from g1889.entities.hexmap import MAP
 from g1889.entities.player import PLAYERS
+from g1889.entities.private import PRIVATES, Private, topmost
 from g1889.entities.turn import TURN
 from g1889.state import GameState
 from games.g1889 import _scratch_state
 
 FLOAT_SHARES = D.FLOAT_PERCENT * int(K.SHARES_PER_CORP) // 100  # that must leave the IPO
-STOCK, PAR, SELL_AMOUNT, TRACK, TILE, DIVIDEND = (int(phase) for phase in (
-    K.DPHASE_STOCK, K.DPHASE_PAR, K.DPHASE_SELL_AMOUNT, K.DPHASE_TRACK, K.DPHASE_TILE, K.DPHASE_DIVIDEND))
+FLOAT_COST = FLOAT_SHARES * D.PAR_PRICE[0]  # of floating a company alone
+AUCTION, BID, STOCK, PAR, SELL_AMOUNT, TRACK, TILE, DIVIDEND = (int(phase) for phase in (
+    K.DPHASE_AUCTION, K.DPHASE_BID, K.DPHASE_STOCK, K.DPHASE_PAR, K.DPHASE_SELL_AMOUNT,
+    K.DPHASE_TRACK, K.DPHASE_TILE, K.DPHASE_DIVIDEND))
 KOUCHI, *ACROSS = (D.HEX_RC[D.HEX_IDS.index(hex_id)] for hex_id in (  # among the revenue centers
     "F9", "F3", "G4", "H7", "I4", "K8"))  # Kouchi; Saijou, Niihama, Ikeda, Kotohira, Tokushima
 
@@ -71,33 +74,55 @@ class Personality:
 
 class Floater(Personality):
     """Starts a company drawn at random as soon as it can float one alone, and buys
-    its shares until it floats. Then, or after the first stock round, it is over: the
-    network practices running companies it would not have started."""
+    its shares until it floats. In the auction it keeps the cash for that. Then, or
+    after the first stock round, it is over: the network practices running companies
+    it would not have started. Its chance is drawn once, for the game."""
 
-    phases = STOCK, PAR
+    phases = AUCTION, BID, STOCK, PAR
     corp = -1  # the one it started
 
+    @property
+    def acts(self) -> int:
+        return int(self.corp >= 0)
+
     def _can_start(self, state: GameState) -> bool:
-        return (PLAYERS[self.player].cash(state) >= FLOAT_SHARES * D.PAR_PRICE[0]
+        return (PLAYERS[self.player].cash(state) >= FLOAT_COST
                 and all(corp.president(state) != self.player for corp in CORPS))
 
     def ready(self, state: GameState) -> bool:
-        return not self.over(state) and (TURN.round(state) == K.ROUND_AUCTION or self._can_start(state))
+        return (not self.over(state) and (TURN.round(state) == K.ROUND_AUCTION or self._can_start(state))
+                and self.rng.random() < self.chance)
 
     def over(self, state: GameState) -> bool:
-        return (TURN.turn(state) > 1 or TURN.round(state) == K.ROUND_OPERATING or not all(self.draws.values())
+        return (TURN.turn(state) > 1 or TURN.round(state) == K.ROUND_OPERATING
                 or self.corp >= 0 and CORPS[self.corp].floated(state))
 
+    def _fits(self, state: GameState, private: Private, steps: int = 0) -> bool:
+        """Whether it can pay the lowest bid on ``private``, or one ``steps`` above it, and
+        still float a company alone, should it win every other private it is the highest
+        bidder on. Where it is not, it can still drop out."""
+        me = PLAYERS[self.player]
+        bids = [(me.bid(state, p.private_id), p.high_bid(state)) for p in PRIVATES if p is not private]
+        won = sum(bid for bid, highest in bids if bid == highest)
+        return me.cash(state) - won - private.min_bid(state) - D.MIN_BID_INCREMENT * steps >= FLOAT_COST
+
     def allowed(self, state: GameState, phase: int, ids: list[int]) -> list[int]:
+        if phase == AUCTION:
+            return [i for i in ids if i == K.AUCTION_PASS or self._fits(
+                state, PRIVATES[topmost(state) if i == K.AUCTION_BUY else i - K.AUCTION_BID + 1])]
+        if phase == BID:
+            closed = TURN.auction_private(state)
+            private = PRIVATES[closed if closed >= 0 else TURN.pending_private(state)]
+            return [i for i in ids if i == K.BID_DROP or self._fits(state, private, i - K.BID_POINT)]
         if self.corp >= 0:
             if phase == PAR:
                 cash = PLAYERS[self.player].cash(state)
                 return [k for k in ids if FLOAT_SHARES * D.PAR_PRICE[k] <= cash]
             return [i for i in ids if i == K.STOCK_IPO + self.corp]
         corps = [i - K.STOCK_PAR for i in ids if 0 <= i - K.STOCK_PAR < D.NUM_CORPS] if phase == STOCK else []
-        if corps and self._can_start(state) and self.drawn(state, corp := self.rng.choice(corps)):
-            self.corp = corp
-            return [K.STOCK_PAR + corp]
+        if corps and self._can_start(state):
+            self.corp = self.rng.choice(corps)
+            return [K.STOCK_PAR + self.corp]
         return ids
 
 
