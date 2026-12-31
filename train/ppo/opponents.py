@@ -1,26 +1,24 @@
-"""Tables of other networks: ``PPOConfig.opponents`` and ``opponent_share``.
+"""Other networks at the table: the checkpoints among ``PPOConfig.opponents``.
 
-In a fixed share of the environments each game seats the network being trained
-once, at a seat drawn at random, and one opponent, drawn by weight, at every
-other seat, where it plays its own move probabilities.
+``train.ppo.vec_env`` draws who has which seat of a game. At their seats these play
+their own move probabilities, under the rule of the seat's personality if it has one.
 """
 
 from __future__ import annotations
 
 import math
-import random
 
 import numpy as np
 import torch
 from torch.nn import functional as F
 
 from train.config import TrainingConfig
-from train.ppo.config import PPOConfig
+from train.ppo.config import SELF, PPOConfig
 from train.ppo.learner import compiles, make_forward
 from train.ppo.match import Player, load_player
 from train.ppo.vec_env import VecEnv, packed_layout
 
-Turns = tuple[torch.Tensor, torch.Tensor]  # an opponent's rows, and the temperature it plays each at
+Turns = tuple[torch.Tensor, torch.Tensor]  # a network's rows, and the temperature it plays each at
 
 
 def load_opponent(path: str, config: TrainingConfig, device: torch.device) -> tuple[Player, dict[str, int]]:
@@ -31,67 +29,47 @@ def load_opponent(path: str, config: TrainingConfig, device: torch.device) -> tu
     player = load_player(path, device)
     theirs = player.config
     if (packed_layout(theirs), theirs.effective_max_players) != (packed_layout(config), config.effective_max_players):
-        raise ValueError(f"opponent {path} reads different inputs than this run")
+        raise ValueError(f"{path} reads different inputs than this run")
     if unknown := sorted(set(config.iter_player_counts()) - set(theirs.iter_player_counts())):
-        raise ValueError(f"opponent {path} was not trained for games of {unknown} players")
+        raise ValueError(f"{path} was not trained for games of {unknown} players")
     resolve_game_rules(["this run", path], [config, theirs])
     return player, {name: strictest(name, (getattr(theirs, name), getattr(config, name))) for name in SEAT_OPTIONS}
 
 
 class Opponents:
-    """The tables' seating, and their opponents' moves."""
+    """The checkpoints' networks, and their moves at the seats that ``VecEnv`` draws for them."""
 
-    def __init__(self, config: TrainingConfig, ppo: PPOConfig, device: torch.device, seed: int | str) -> None:
-        loaded = [load_opponent(path, config, device) for path, _ in ppo.opponents]
+    def __init__(self, config: TrainingConfig, ppo: PPOConfig, device: torch.device) -> None:
+        from games.g1889_tournament import SEAT_OPTIONS
+
+        loaded = [load_opponent(path, config, device) for path in ppo.frozen]
         self.models = [player.model for player, _ in loaded]
-        # What the run, side 0, and each opponent, sides 1 and up, move under; none if all alike.
-        own = {name: getattr(config, name) for name in loaded[0][1]}
+        # What the network being trained, 0, and each of these, from 1, move under; none if all alike.
+        own = {name: getattr(config, name) for name in SEAT_OPTIONS}
         self.side_options = [own, *(options for _, options in loaded)] if any(o != own for _, o in loaded) else []
-        self.weights = [weight for _, weight in ppo.opponents]
-        self.rng = random.Random(f"{seed}/opponents")
-        # Its own, so that the seating does not depend on the temperatures.
-        self.temperature_rng = random.Random(f"{seed}/temperatures")
-        self.log_range = [math.log(t) for t in ppo.opponent_temperature]
         self.device = device
         self.forward = make_forward(ppo, device)
-        group = ppo.num_envs // 2
-        # Which environments are such tables: as many of each half, which play in turn.
-        self.tables = np.arange(ppo.num_envs) % group < round(ppo.opponent_share * group)
-        # A compiled network plays batches of one size, about a fifth above what it
-        # usually has to play, and the rows beyond that in another. 0 = any size.
-        rows = round(ppo.opponent_share * group) * 0.75 * np.array(self.weights) / sum(self.weights)
-        self.batch = [32 * math.ceil(1.2 * n / 32) if compiles(ppo, device) else 0 for n in rows]
-        self.starting = self.tables.copy()  # whose game is not seated yet
-        self.seat = np.zeros(ppo.num_envs, int)  # the learning one
-        self.model = np.zeros(ppo.num_envs, int)
-        self.temperature = np.ones(ppo.num_envs, np.float32)
+        # A compiled network plays batches of one size, about a fifth above what it usually has
+        # to play, and the rows beyond that in another: its share of the seats but the one that
+        # learns, three in four, at the tables of the half of the environments whose turn it is.
+        # 0 = any size.
+        total = sum(weight for _, weight, *_ in ppo.opponents)
+        seats = 0.75 * round(ppo.opponent_share * (ppo.num_envs // 2))
+        self.batch = [32 * math.ceil(1.2 * seats * weight / total / 32) if compiles(ppo, device) else 0
+                      for path, weight, *_ in ppo.opponents if path != SELF]
 
-    def finish(self, env: VecEnv, s: slice) -> np.ndarray:
-        """The learning seats' results in the tables' games that the last actions ended."""
-        over = np.flatnonzero(self.tables[s] & env.done[s].astype(bool)) + s.start
-        self.starting[over] = True
-        return env.terminal_values[over, self.seat[over]]
-
-    def turns(self, env: VecEnv, s: slice) -> tuple[np.ndarray, list[Turns]]:
-        """Where in ``s`` an opponent is to move, and each one's rows and temperatures, on the device."""
-        for i in np.flatnonzero(self.starting[s]) + s.start:
-            self.seat[i] = self.rng.randrange(int(env.num_players[i]))
-            self.model[i] = self.rng.choices(range(len(self.models)), self.weights)[0]
-            self.temperature[i] = math.exp(self.temperature_rng.uniform(*self.log_range))
-            if self.side_options:  # a game's first move, which is behind us, was offered under the run's
-                env.sides[i] = self.model[i] + 1
-                env.sides[i, self.seat[i]] = 0
-        self.starting[s] = False
-        theirs = self.tables[s] & (env.actor[s] != self.seat[s])
-        rows = [np.flatnonzero(theirs & (self.model[s] == k)) for k in range(len(self.models))]
-        return theirs, [(torch.from_numpy(r).to(self.device), torch.from_numpy(self.temperature[s][r]).to(self.device))
-                        for r in rows]
+    def turns(self, env: VecEnv, s: slice) -> list[Turns]:
+        """Each network's rows in ``s``, where it is to move, and their temperatures, on the device."""
+        at = np.arange(s.start, s.stop), env.actor[s]
+        networks, temperatures = env.networks[at], env.temperatures[at]
+        rows = [np.flatnonzero(networks == k) for k in range(1, len(self.models) + 1)]
+        return [(torch.from_numpy(r).to(self.device), torch.from_numpy(temperatures[r]).to(self.device)) for r in rows]
 
     def play(
         self, turns: list[Turns], inputs: torch.Tensor, legal: torch.Tensor, actions: torch.Tensor,
         amp_dtype: torch.dtype | None,
     ) -> None:
-        """Overwrite ``actions`` in the rows that ``turns`` gave each opponent."""
+        """Overwrite ``actions`` in the rows that ``turns`` gave each network."""
         for model, (theirs, temperatures), size in zip(self.models, turns, self.batch, strict=True):
             part = size or max(len(theirs), 1)
             for rows, temperature in zip(theirs.split(part), temperatures.split(part)):

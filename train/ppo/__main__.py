@@ -164,7 +164,7 @@ def train(
                 print(f"Saved {save(learner, metrics)}", flush=True)
                 saved_at = learner.iteration
                 cleanup_checkpoints(Path(config.checkpoint_dir), config.keep_last_n,
-                                    [Path(path) for path in (*ppo.eval_opponents, *(p for p, _ in ppo.opponents))])
+                                    [Path(path) for path in (*ppo.eval_opponents, *ppo.frozen, ppo.anchor)])
             if opponents and learner.epoch % ppo.eval_interval == 0:
                 evaluate(learner, opponents, writer, watchdog)
         if learner.iteration > saved_at:

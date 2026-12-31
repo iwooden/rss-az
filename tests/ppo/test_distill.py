@@ -128,8 +128,9 @@ def test_a_student_with_other_inputs_copies_its_teacher(tmp_path, monkeypatch, c
 
 @pytest.mark.slow
 def test_ppo_goes_on_from_a_student(tmp_path, capsys):
-    """Under the student's config, from the averaged weights in its last checkpoint."""
+    """Under the student's config, from the averaged weights in its last checkpoint, both at tables of several networks."""
     config, ppo, teacher = _setup(tmp_path)
+    ppo = dataclasses.replace(ppo, opponents=[("self", 1.0), (teacher, 1.0, "payer")], opponent_share=0.5, opponent_draw="seat")
     options, out = DistillOptions(max_iterations=4, window=2, lr_cuts=0), tmp_path / "student"
     student, path = distill(config, ppo, options, teacher, out, CPU)
     assert "v teacher@0000, q4: " in capsys.readouterr().out  # the match at the end

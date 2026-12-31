@@ -1,10 +1,9 @@
-"""``train.ppo.opponents``: tables of other networks, and what trains on them."""
+"""``train.ppo.opponents``: other networks at the table, what trains on their games, and the pull to one."""
 
 from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -58,7 +57,7 @@ def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
         opponent_share=0.5)
     torch.manual_seed(0)
     learner, rollout = Learner(config, ppo, CPU), Rollout(config, ppo, CPU, seed=0)
-    assert rollout.opponents is not None and rollout.opponents.batch == [0, 0, 0]
+    assert rollout.opponents.batch == [0, 0, 0]
     rollout.opponents.batch[0] = 3  # as if compiled: filled up, or played in parts
     try:
         finished, metrics = rollout.collect(learner.model)
@@ -66,8 +65,8 @@ def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
         rollout.close()
     corps = rollout.inputs[..., IN3_CORP:IN3_PRIVATE].unflatten(-1, (D.NUM_CORPS, TW3_CORP))
     assert (corps[..., 78:90] > 0).any((0, 1, 2)).all()
-    tables = torch.from_numpy(rollout.opponents.tables)
-    assert tables.reshape(2, 24).sum(1).tolist() == [12, 12] and rollout.own[:, ~tables].all()
+    tables = torch.arange(48) % 24 < 12
+    assert rollout.own[:, ~tables].all()
     results, favorite, seats, played = [], [], set(), set()
     for i in tables.nonzero().flatten().tolist():
         start = 0
@@ -91,35 +90,47 @@ def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
     assert len(finished) == int(rollout.done[:, ~tables].sum()) > 0
 
 
-def test_each_game_s_opponents_play_at_a_temperature_of_their_own(config, tmp_path):
-    """Drawn when the game is seated, within the range and evenly in its logarithm;
-    the seating is that of a run at temperature 1."""
-    paths = [[_checkpoint(tmp_path, config, i), 1.0] for i in range(2)]
-    plain, varied = (Opponents(config, tiny_ppo(num_envs=4096, opponents=paths, opponent_share=1.0, **extra), CPU, seed=3)
-                     for extra in ({}, {"opponent_temperature": (0.5, 2.0)}))
-    s = slice(2048, 4096)
-    env: Any = SimpleNamespace(num_players=np.full(4096, 4), actor=np.random.default_rng(0).integers(0, 4, 4096))
-    turns = [opponents.turns(env, s)[1] for opponents in (plain, varied)]
-    np.testing.assert_array_equal(plain.seat, varied.seat)
-    np.testing.assert_array_equal(plain.model, varied.model)
-    assert (plain.temperature == 1).all() and all((heat == 1).all() for _, heat in turns[0])
-    drawn = varied.temperature[s].copy()
-    assert 0.5 <= drawn.min() < 0.51 and 1.96 < drawn.max() <= 2 and abs((drawn < 1).mean() - 0.5) < 0.05
-    varied.starting[2048:2058] = True
-    varied.turns(env, s)
-    assert ((varied.temperature[s] != drawn).nonzero()[0] < 10).all() and varied.temperature[2048] != drawn[0]
+@pytest.mark.parametrize("draw", ["game", "seat"])
+def test_opponents_play_at_temperatures_of_their_own(config, tmp_path, draw):
+    """Drawn with each opponent, once a game or once a seat, within the range and evenly in
+    its logarithm; who sits where is as in a run at temperature 1. The compiled batches hold
+    what they usually play."""
+    options: dict[str, Any] = dict(num_envs=2048, opponents=[[_checkpoint(tmp_path, config, i), 1.0] for i in range(2)],
+                                   opponent_share=1.0, opponent_draw=draw)
+    if draw == "seat":
+        options["opponents"].append(["self", 2.0])
+    ppo = tiny_ppo(**options, opponent_temperature=(0.5, 2.0), compile=True)
+    opponents, s = Opponents(config, ppo, CPU), slice(1024, 2048)
+    taken = {name: options[name] for name in ("opponents", "opponent_share", "opponent_draw")}
+    with VecEnv(config, num_envs=2048, num_workers=3, seed=3, **taken) as plain, \
+            VecEnv(config, num_envs=2048, num_workers=3, seed=3, **taken, opponent_temperature=(0.5, 2.0)) as env:
+        for g in range(2):
+            plain.wait(g)
+            env.wait(g)
+        np.testing.assert_array_equal(plain.networks, env.networks)
+        assert (plain.temperatures[plain.networks > 0] == 1).all()
+        theirs = env.networks > 0
+        drawn = env.temperatures[theirs]
+        assert 0.5 <= drawn.min() < 0.51 and 1.96 < drawn.max() <= 2 and abs((drawn < 1).mean() - 0.5) < 0.05
+        a_game = [len(set(row[mine])) for row, mine in zip(env.temperatures, theirs) if mine.sum() > 1]
+        assert set(a_game) == {1} if draw == "game" else min(a_game) > 1
+        turns = opponents.turns(env, s)
+        at = np.arange(1024, 2048), env.actor[s]
+        for k, ((rows, heat), size) in enumerate(zip(turns, opponents.batch, strict=True), 1):
+            np.testing.assert_array_equal(rows, np.flatnonzero(env.networks[at] == k))
+            np.testing.assert_array_equal(heat, env.temperatures[at][rows])
+            assert size % 32 == 0 and 0.6 * size < len(rows) <= size
 
     logits = torch.tensor([0.0, 1.0, -torch.inf])
-    varied.forward = lambda model, inputs, legal, amp: (logits.expand(len(inputs), 3), None)  # type: ignore[assignment]
-    actions = torch.full((2048, 1), -1)
+    opponents.forward = lambda model, inputs, legal, amp: (logits.expand(len(inputs), 3), None)  # type: ignore[assignment]
+    actions = torch.full((1024, 1), -1)
     torch.manual_seed(0)
-    varied.play(turns[1], torch.zeros(2048, 1), torch.ones(2048, 3), actions, None)
-    for rows, heat in turns[1]:
-        assert (heat == torch.from_numpy(drawn)[rows]).all() and set(actions[rows].flatten().tolist()) == {0, 1}
-        for part in (heat < 1, heat >= 1):
-            want = torch.sigmoid(1 / heat[part]).mean()
-            assert abs(actions[rows][part].float().mean() - want) < 0.07
-    assert (actions >= 0).sum() == sum(len(rows) for rows, _ in turns[1])
+    opponents.play(turns, torch.zeros(1024, 1), torch.ones(1024, 3), actions, None)
+    for part in (lambda heat: heat < 1, lambda heat: heat >= 1):
+        moves = torch.cat([actions[rows][part(heat)] for rows, heat in turns])
+        want = torch.cat([torch.sigmoid(1 / heat[part(heat)]) for _, heat in turns])
+        assert set(moves.flatten().tolist()) == {0, 1} and abs(moves.float().mean() - want.mean()) < 0.1
+    assert (actions >= 0).sum() == sum(len(rows) for rows, _ in turns)
 
 
 def test_only_the_learner_s_decisions_train_the_policy(config):
@@ -188,7 +199,7 @@ def test_an_opponent_that_does_not_fit_is_refused(config, tmp_path):
         ppo = tiny_ppo(opponents=[[path, 1]], opponent_share=0.5)
         run_config = dataclasses.replace(config, **run)
         if not isinstance(message, str):
-            sides = Opponents(run_config, ppo, CPU, seed=0).side_options
+            sides = Opponents(run_config, ppo, CPU).side_options
             assert sides == ([] if message is None else [sides[0], sides[0] | message])
             assert not sides or all(getattr(run_config, name) == value for name, value in sides[0].items())
             continue
@@ -198,27 +209,26 @@ def test_an_opponent_that_does_not_fit_is_refused(config, tmp_path):
 
 def test_an_opponent_moves_as_it_was_trained_to(tmp_path):
     """The run may pass through three rounds of income in a row; its opponent, once
-    one has paid out, buys if it can. A game's first decision is offered as the run's."""
+    one has paid out, buys if it can."""
     run = tiny_config(num_workers=2, min_players=3, max_players=5, auction_no_stalling=False, auction_minimum_bids=True,
                       auction_pass_limit=3)
-    path = _checkpoint(tmp_path, dataclasses.replace(run, auction_no_stalling=True, auction_pass_limit=0))
-    opponents = Opponents(run, tiny_ppo(num_envs=64, opponents=[(path, 1)], opponent_share=0.5), CPU, seed=0)
+    played = [(_checkpoint(tmp_path, dataclasses.replace(run, auction_no_stalling=True, auction_pass_limit=0)), 1)]
+    options = Opponents(run, tiny_ppo(num_envs=64, opponents=played, opponent_share=0.5), CPU).side_options
     passes, buys, rng, seen = int(K.AUCTION_PASS), int(K.AUCTION_BUY), np.random.default_rng(0), {True: 0, False: 0}
     game = get_game(run)
     root = game.new_game(5, 5, 0)
-    with VecEnv(run, num_envs=64, num_workers=2, seed=0, side_options=opponents.side_options) as env:
+    with VecEnv(run, num_envs=64, num_workers=2, seed=0, side_options=options, opponents=played, opponent_share=0.5) as env:
         for _ in range(60):
             for g in range(env.groups):
                 env.wait(g)
                 s = env.slice(g)
-                opponents.finish(env, s)
-                theirs, _ = opponents.turns(env, s)
                 for i in range(s.start, s.stop):
+                    theirs = bool(env.networks[i, env.actor[i]])
                     state = game.scratch_state(root, env.states[i].copy())
                     paid = TURN.auction_pass_payouts(state)
                     if env.phase[i] == K.DPHASE_AUCTION and 0 < paid < 3 and env.legal[i, buys]:
-                        assert env.legal[i].sum() == 1 if theirs[i - s.start] else env.legal[i, passes]
-                        seen[bool(theirs[i - s.start])] += 1
+                        assert env.legal[i].sum() == 1 if theirs else env.legal[i, passes]
+                        seen[theirs] += 1
                 actions = random_actions(env.legal[s], rng)
                 keen = (env.phase[s] == K.DPHASE_AUCTION) & env.legal[s, passes].astype(bool) & (rng.random(len(actions)) < 0.8)
                 env.actions[s] = np.where(keen, passes, actions)
@@ -243,3 +253,64 @@ def test_a_run_with_opponents(tmp_path, capsys):
     refused = dataclasses.replace(config, skip_repeats=False, checkpoint_dir=str(tmp_path / "other"))
     with pytest.raises(ValueError, match="this run needs skip_repeats too"):
         train(refused, ppo, CPU, init=str(tmp_path / "run" / "checkpoint_epoch_0000.pt"))
+
+
+def test_the_pull_s_loss_is_the_kl_to_the_anchor(config, tmp_path, monkeypatch):
+    """At a decision between two moves the anchor all but rules one out: its log-probability counts as the lowest."""
+    path = _checkpoint(tmp_path, config)
+    ppo = tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64, anchor=path, anchor_weight=0.7, anchor_min_log_prob=-9)
+    torch.manual_seed(0)
+    learner = Learner(config, ppo, CPU)
+    rollout, _ = _fake_rollout(8, learner)
+    x, legal = rollout.inputs[0, :1], rollout.legal[0, :1]
+    assert learner.anchor is not None
+    with torch.no_grad():
+        ours, theirs = (forward(model, x, legal, None)[0].log_softmax(-1)[legal] for model in (learner.model, learner.anchor))
+    assert float(theirs.min()) < -9
+    want = float((ours.exp() * (ours - theirs.clamp_min(-9))).sum())
+    losses: list[float] = []
+    monkeypatch.setattr(learner, "_step", lambda loss: losses.append(float(loss.detach())) or torch.zeros(()))
+    torch.manual_seed(1)
+    assert learner.update(rollout)["ppo/anchor_kl"] == pytest.approx(want, rel=1e-4)
+    learner.anchor = None
+    torch.manual_seed(1)
+    assert "ppo/anchor_kl" not in learner.update(rollout)
+    pulled, plain = losses[:len(losses) // 2], losses[len(losses) // 2:]
+    assert np.subtract(pulled, plain) == pytest.approx(0.7 * want, rel=1e-3)
+
+
+def test_a_strong_pull_brings_the_policy_to_the_anchor(config, tmp_path):
+    """Against the results: the anchor plays the move that loses here with a chance of 0.93."""
+    ppo = tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64, target_kl=0.1, anchor_weight=5.0,
+                   anchor=_checkpoint(tmp_path, config, 2))
+    torch.manual_seed(0)
+    learner, kls = Learner(dataclasses.replace(config, learning_rate=0.003), ppo, CPU), []
+    assert learner.anchor is not None
+    before = [p.clone() for p in learner.anchor.parameters()]
+    rollout, move = _fake_rollout(8, learner)
+    for i in range(15):
+        rollout, _ = _fake_rollout(8, learner, seed=i)
+        rollout.terminal *= -1
+        kls.append(learner.update(rollout)["ppo/anchor_kl"])
+        learner.iteration += 1
+    with torch.no_grad():
+        theirs, ours = (float(forward(model, rollout.inputs[0, :1], rollout.legal[0, :1], None)[0].softmax(-1)[0, move])
+                        for model in (learner.anchor, learner.model))
+    assert kls[-1] < 0.2 * kls[0] and theirs > 0.9 and ours > 0.8
+    assert all(torch.equal(a, b) for a, b in zip(before, learner.anchor.parameters()))
+
+
+def test_the_games_inputs_serve_an_anchor_that_reads_more(config, tmp_path):
+    options: dict[str, Any] = dict(opening_weight=0, starts=[("g1889/data/human_starts_v3_train.npz", 1)], num_envs=32)
+    for reads in (False, True):
+        anchor = _checkpoint(tmp_path, dataclasses.replace(config, planning_inputs=reads), int(reads))
+        rollout = Rollout(config, tiny_ppo(**options, anchor=anchor), CPU, seed=0)
+        try:
+            for g in range(2):
+                rollout.env.wait(g)
+            corps = rollout.env.inputs[:, IN3_CORP:IN3_PRIVATE].reshape(32, D.NUM_CORPS, TW3_CORP)
+            assert (corps[..., 82:90] > 0).any() == reads
+        finally:
+            rollout.close()
+    with pytest.raises(ValueError, match="different inputs"):
+        Learner(config, tiny_ppo(anchor=_checkpoint(tmp_path, dataclasses.replace(config, max_players=4), 2)), CPU)

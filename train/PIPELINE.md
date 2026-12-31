@@ -433,22 +433,34 @@ Notes below name RSS's implementations where they matter
 [`1889/v3-design.md`](../1889/v3-design.md). Where it departs from textbook PPO:
 
 - **Every seat learns.** All players in all games play the current weights,
-  sampling from the raw policy at temperature 1. The exception is
-  `opponent_share` of the environments, where one seat learns and one of
-  `opponents`, other checkpoints, plays the rest (`train/ppo/opponents.py`), at
-  one temperature a game, drawn from `opponent_temperature`. An opponent moves
-  under its own training's limits as well as the run's (`games/g1889_tournament.py`,
-  `SEAT_OPTIONS`), but for a game's first decision, offered under the run's alone.
-  Only the learner's decisions there train the policy and count in the KL; the
-  critic learns from all of them. `games/result_against_opponents` is the learning
-  seats' mean result, 0 being even; the other game statistics leave these games out.
+  sampling from the raw policy at temperature 1. The exceptions are the seats of
+  other networks and those with a drawn personality.
+- **Opponents** (`opponents`, `train/ppo/opponents.py`). In `opponent_share` of the
+  environments one seat a game, drawn at random, learns, and `opponents` play the others.
+  With `opponent_draw: "game"` one of them, drawn by weight, has all these seats. With
+  `"seat"` each seat draws its own, and the path `"self"` stands for the network being
+  trained, which learns there too. An entry is (checkpoint path, weight), or (path, weight,
+  personality) or (path, weight, personality, chance) for a network that always plays under
+  that rule, such as a specialist trained by `own_personality`. The checkpoints play at a
+  temperature from `opponent_temperature`, drawn with each opponent: one a game with `"game"`,
+  one a seat with `"seat"`. They move under their own training's limits as well as the run's
+  (`games/g1889_tournament.py`, `SEAT_OPTIONS`). Their decisions don't train the policy or
+  count in the KL; the critic learns from all. In the games that seat a checkpoint,
+  `games/result_against_opponents` is the learning seats' mean result, 0 being even, and
+  `games/opponent_<k>_result` that of the k-th checkpoint's, in the order of `opponents`
+  without `"self"`. The other game statistics leave out these games, and only these.
+- **Seats are drawn in the workers** as a game starts (`train/ppo/vec_env.py`,
+  `_Worker.seat`), so rules and limits hold from its first decision. Each environment
+  draws them from a random stream of its own, which changes no start.
 - **Personalities** (`personalities`, `games/g1889_personalities.py`). Networks that
-  meet only copies of themselves lose strength against others. So in the games
-  without `opponents`, each seat but one, drawn at random, has a personality with
-  the chance `personality_share`. The current network plays it too, but at some
-  decisions a rule, not told to the networks, takes legal moves away, and the network
-  chooses among the rest. An entry is (name, weight) or (name, weight, chance); the
-  chance that the rule acts is drawn once for each company in each stock or operating round:
+  meet only copies of themselves lose strength against others. So each seat but one,
+  drawn at random, has a personality with the chance `personality_share`: in the games
+  without `opponents`, and with `opponent_draw: "seat"` in the others too, where the one
+  is the seat that learns and an opponent's own personality comes first. The network at
+  the seat, usually the current one, plays it, but at some decisions a rule, not told to
+  the networks, takes legal moves away, and the network chooses among the rest. An entry
+  is (name, weight) or (name, weight, chance); the chance that the rule acts is drawn
+  once for each company in each stock or operating round:
   - `floater` (1, drawn once a game): in the auction, makes no bid that could leave it
     less than the ¥325 to float a company alone, counting those it leads; then starts a
     company drawn at random and buys its shares until it floats. From then on it has no
@@ -464,9 +476,14 @@ Notes below name RSS's implementations where they matter
 
   None of such a seat's decisions train the policy or count in the KL or in
   `games/withhold_probability`, but for a floater's once its part is over. The critic
-  learns from all of them. By personality, `games/<name>_result` is the seats' mean
-  result, `_others_result` that of the seats without one in the same games, and
+  learns from all of them. By personality in `personalities`, `games/<name>_result` is the
+  seats' mean result, `_others_result` that of the seats without any in the same games, and
   `_acts` how often a game the rule acted. The other game statistics include these games.
+- **A run with a personality of its own** (`own_personality`: (name) or (name, chance))
+  trains a specialist: every seat that its network plays, in all games, has this
+  personality, and its decisions train the policy, on the moves that the rule leaves. One
+  left without a choice trains only the critic. It takes the place of `personalities`, whose
+  metrics it has under its name. The run's matches (`eval_opponents`) play without the rule.
 - **Advantages.** The critic predicts every player's terminal value. GAE runs
   over all decisions, whoever makes them, once for each player, without a
   discount; the policy trains on the actor's own. Advantages are normalized over
@@ -497,6 +514,11 @@ Notes below name RSS's implementations where they matter
   is below an equal share of 1 in `certainty_cap` (with four moves and a cap of
   100, 1 in 300), which, unlike the entropy bonus, doesn't fade as the chance goes to zero.
   Each loss is ln(floor / chance), times `withhold_floor_weight` or `certainty_cap_weight`.
+- **The pull** (`anchor`, `anchor_weight`). A checkpoint, such as one that imitates people,
+  can draw the policy towards its own: the loss has `anchor_weight` times the KL from the
+  policy to the anchor's, over the same decisions as the entropy bonus. The anchor's
+  log-probabilities count as at least `anchor_min_log_prob`, so that no move costs without
+  limit. `ppo/anchor_kl` is that KL, before the weight.
 - **Overflow.** With fp16, a step whose gradient is not finite is skipped for
   both optimizers (`ppo/skipped_steps`).
 - **Games run on** from one iteration to the next: a rollout stops them anywhere,
@@ -513,10 +535,10 @@ Notes below name RSS's implementations where they matter
   The human positions come from 17 of the 33 four-player human games, which training starts no games from
   (`split_games` in `utils_18xx/g1889_start_positions.py`).
 - **Speed.** On NVIDIA (`compile`) the networks run through `torch.compile`,
-  each at one batch size: an opponent's rows are filled up to a fixed number, and
-  any beyond it make another batch. Muon's steps are batched by matrix shape. Both
-  give the plain code's results up to rounding, and checkpoints are the same. ROCm
-  runs the plain code. Networks of one architecture and batch size share their
+  each at one batch size: an opponent's rows are filled up to a fixed number, by its
+  share of the seats, and any beyond it make another batch. Muon's steps are batched by
+  matrix shape. Both give the plain code's results up to rounding, and checkpoints are the
+  same. ROCm runs the plain code. Networks of one architecture and batch size share their
   compiled code; past `recompile_limit` such pairs (`train/gpu/nvidia.py`), the
   rest run uncompiled.
 - **Watchdog.** Startup, an iteration, an evaluation, or an exit longer than
@@ -532,7 +554,7 @@ answer as a strong one does, the teacher. A PPO run with other inputs or another
 size can then start from it by `--init`, under the same config. `--help` lists the
 options.
 
-- **Games** are the config's: its rules, starts, `opponents`, and `personalities`. The teacher plays
+- **Games** are the config's: its rules, starts, `opponents`, and personalities. The teacher plays
   the learning seats at temperature 1. From `--student-from` on, the student plays
   them in every second rollout, so that it is also taught in the positions its own
   mistakes lead to. Games run on from rollout to rollout, so from then on both play

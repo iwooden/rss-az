@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import mmap
 import os
 import random
@@ -42,6 +43,7 @@ import numpy as np
 
 from games import STATUS_GAME_OVER, STATUS_OK, get_game
 from train.config import TrainingConfig
+from train.ppo.config import SELF, all_personalities
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -100,6 +102,11 @@ class VecEnv:
         personalities: Sequence[Sequence[Any]] = (),
         personality_share: float | np.ndarray = 0.0,
         seat_personalities: np.ndarray | None = None,
+        own_personality: Sequence[Any] = (),
+        opponents: Sequence[Sequence[Any]] = (),
+        opponent_share: float = 0.0,
+        opponent_draw: str = "game",
+        opponent_temperature: tuple[float, float] = (1.0, 1.0),
     ) -> None:
         """A finished game's environment draws its next start from the opening or
         a set of ``starts`` (state rows, weight), in proportion to
@@ -109,18 +116,17 @@ class VecEnv:
         ``seed`` and its index, not on the worker count. With ``envs_per_start``
         k, each k environments in a row get the same starts.
 
-        With ``sides`` (num_envs, max_players), the player to act in environment
-        ``i`` chooses among the moves that ``side_options[sides[i, player]]``
-        allow: ``games.g1889_tournament.SEAT_OPTIONS``, which only take moves
-        away or shift a train's top price by ¥1. With ``side_options`` alone,
-        every game begins with side 0 in each seat, and the caller may then
-        write ``self.sides`` before a ``send``.
+        The last options are ``PPOConfig``'s: who has the seats of a game, drawn as it
+        starts. Seat ``p`` of environment ``i`` is played by ``networks[i, p]``, 0 for the
+        network being trained and k for the k-th checkpoint among ``opponents``, from 1,
+        under ``personalities[i, p]``, the k-th of ``all_personalities``, or 0 for none.
+        ``personality_share`` may be one for each environment. ``sides`` and
+        ``seat_personalities``, (num_envs, max_players), set the two for all games instead.
+        The draws have a random stream of their own, so the starts don't depend on them.
 
-        ``personalities`` are ``PPOConfig``'s. In each game every seat but one, drawn
-        at random, has one with the chance ``personality_share``: a number, or one for
-        each environment. Or ``seat_personalities`` (num_envs, max_players) sets those
-        of all games: k for the k-th of ``personalities``, from 1, and 0 for none. The
-        draws have a random stream of their own, so the starts don't depend on them."""
+        With ``side_options``, one for each network, the player to act chooses among the
+        moves that its network's allow: ``games.g1889_tournament.SEAT_OPTIONS``, which only
+        take moves away or shift a train's top price by ¥1."""
         self.layout_version = packed_layout(config)
         self.game = game = get_game(config)
 
@@ -128,7 +134,13 @@ class VecEnv:
         from games.g1889_ppo import STAT_NAMES
         from nn import get_model_input_spec
 
-        self.cast = cast = with_chances(personalities)  # (name, weight, chance)
+        assert not (personalities and own_personality), "the network being trained has one or draws them"
+        self.cast = cast = with_chances(all_personalities(personalities, own_personality, opponents))  # (name, weight, chance)
+        own, network, kind = int(bool(own_personality)), 0, len(personalities) + bool(own_personality)
+        seatings = []  # by opponent: its network, weight, and personality
+        for path, weight, *rule in opponents:
+            network, kind = network + (path != SELF), kind + bool(rule)
+            seatings.append((0 if path == SELF else network, weight, kind if rule else own * (path == SELF)))
         self.stat_names = STAT_NAMES
         self.max_players = max_players = config.effective_max_players
         counts = range(config.effective_min_players, max_players + 1)
@@ -165,7 +177,8 @@ class VecEnv:
             "stats": ((n, len(STAT_NAMES)), "float32"),
             "timing": ((num_workers, len(TIMING_NAMES)), "float64"),
             "start_rows": ((sum(len(rows) for rows, _ in starts), self.state_size), "int16"),
-            "sides": ((n, max_players), "uint8"),
+            "networks": ((n, max_players), "uint8"), "ended_networks": ((n, max_players), "uint8"),
+            "temperatures": ((n, max_players), "float32"),
             "trains": ((n,), "uint8"), "personality_share": ((n,), "float64"),
             "personalities": ((n, max_players), "uint8"),
             "ended_personalities": ((n, max_players), "uint8"), "rule_acts": ((n, max_players), i32),
@@ -180,21 +193,27 @@ class VecEnv:
         self.start_kind = arrays["start_kind"]  # 0 the opening, else the set's index in starts + 1
         self.start_row = arrays["start_row"]    # its row there; -1 for the opening
         self.decisions = arrays["decisions"]    # made so far in the current game
-        self.personalities = arrays["personalities"]  # each seat's in the current game, 0 for none
-        self.trains = arrays["trains"]  # 0: a personality's decision, which can't train the policy
+        self.networks, self.personalities = arrays["networks"], arrays["personalities"]  # each seat's in the current game
+        self.temperatures = arrays["temperatures"]  # of each checkpoint's seat
+        # 0: a decision that can't train the policy, a checkpoint's or one under a drawn personality.
+        self.trains = arrays["trains"]
         # Written by the parent: unified slots.
         self.actions = arrays["actions"]
         # What the last action did; all but ``done`` are valid only where it is set.
         self.done, self.terminal_values = arrays["done"], arrays["terminal_values"]
         self.net_worths, self.stats = arrays["net_worths"], arrays["stats"]
-        self.ended_personalities, self.rule_acts = arrays["ended_personalities"], arrays["rule_acts"]
+        self.ended_networks, self.ended_personalities = arrays["ended_networks"], arrays["ended_personalities"]
+        self.rule_acts = arrays["rule_acts"]
         self._timing = arrays["timing"]
-        self.sides = arrays["sides"]
+        # The environments with opponents: as many of each group, which play in turn.
+        tables = round(opponent_share * self.group_size)
         if sides is not None:
-            assert sides.max() < len(side_options), "a side without options"
-            self.sides[:] = sides
-        self.trains[:] = 1
+            assert sides.max() < len(side_options) and not opponents, "a side without options, or opponents beside sides"
+            self.networks[:] = sides
+        self.temperatures[:] = 1
         arrays["personality_share"][:] = personality_share
+        if opponent_draw == "game":
+            arrays["personality_share"][np.arange(n) % self.group_size < tables] = 0
         if seat_personalities is not None:
             assert seat_personalities.max() <= len(cast), "a seat's personality is not among them"
             self.personalities[:] = seat_personalities
@@ -207,8 +226,9 @@ class VecEnv:
             config=config.to_json(), spec=spec, size=size, fd=fd, groups=groups, group_size=self.group_size,
             seed=seed, fill_options=get_model_input_spec(config).fill_options, player_counts=list(counts),
             player_count_weights=weights, source_weights=sources, start_offsets=offsets, side_options=list(side_options),
-            fixed_sides=sides is not None, envs_per_start=envs_per_start,
-            cast=cast, fixed_personalities=seat_personalities is not None,
+            envs_per_start=envs_per_start, cast=cast, drawn=len(personalities), own=own, opponents=seatings, tables=tables,
+            opponent_draw=opponent_draw, log_temperatures=[math.log(t) for t in opponent_temperature],
+            fixed_personalities=seat_personalities is not None,
         )
         environ = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
                    "CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
@@ -336,7 +356,7 @@ class _Worker:
                 row[:] = root._array
             self.rows.append(rows)
             self.states.append([game.scratch_state(root, row) for row in rows])
-        # By side, the same rows seen under the side's options.
+        # By network, the same rows seen under its options.
         self.views: list[list[list[Any]]] = []
         for options in shared["side_options"]:
             for name, value in options.items():
@@ -346,7 +366,7 @@ class _Worker:
         self.cast: list[tuple[str, float, float]] = shared["cast"]
         self.fixed_personalities = arrays["personalities"].copy() if shared["fixed_personalities"] else None
         self.parts: dict[int, dict[int, Personality]] = {}  # by environment, and by seat
-        self.part_rngs = {i: random.Random(f"{shared['seed']}/{i}/personalities") for i in self.rngs}
+        self.part_rngs = {i: random.Random(f"{shared['seed']}/{i}/seats") for i in self.rngs}
         self.ids = np.zeros((self.n, game.policy.max_action_size), np.uint16)
         self.id_rows = list(self.ids)
         self.id_range = np.arange(self.ids.shape[1])
@@ -367,25 +387,32 @@ class _Worker:
             row = rng.randrange(last - first)
             arrays["states"][i] = arrays["start_rows"][first + row]
         arrays["start_kind"][i], arrays["start_row"][i], arrays["decisions"][i] = kind, row, 0
-        if not shared["fixed_sides"]:
-            arrays["sides"][i] = 0
         arrays["num_players"][i] = self.game.num_players_from_row(arrays["states"][i])
         self.stats[i].start(state, from_opening=kind == 0)
-        if self.cast:
-            self.assign(i, state)
+        if self.cast or shared["opponents"]:
+            self.seat(i, state)
 
-    def assign(self, i: int, state: Any) -> None:
-        """Draw the personalities of environment ``i``'s new game."""
+    def seat(self, i: int, state: Any) -> None:
+        """Draw the networks and personalities of environment ``i``'s new game."""
         from games.g1889_personalities import PERSONALITIES
 
-        arrays, rng, n = self.arrays, self.part_rngs[i], int(self.arrays["num_players"][i])
+        shared, arrays, rng, n = self.shared, self.arrays, self.part_rngs[i], int(self.arrays["num_players"][i])
+        opponents, drawn = shared["opponents"], [weight for _, weight, _ in self.cast[:shared["drawn"]]]
+        learner, opponent, kinds = rng.randrange(n), None, [shared["own"]] * n
+        if opponents:
+            arrays["networks"][i] = 0
+        for p in range(n):
+            if p == learner:
+                continue
+            if i % shared["group_size"] < shared["tables"]:
+                if opponent is None or shared["opponent_draw"] == "seat":
+                    entry, = rng.choices(opponents, [weight for _, weight, _ in opponents])
+                    opponent = *entry, math.exp(rng.uniform(*shared["log_temperatures"]))
+                arrays["networks"][i, p], _, kinds[p], arrays["temperatures"][i, p] = opponent
+            if not kinds[p] and rng.random() < arrays["personality_share"][i]:
+                kinds[p], = rng.choices(range(1, len(drawn) + 1), drawn)
         if self.fixed_personalities is not None:
             kinds = self.fixed_personalities[i, :n].tolist()
-        else:
-            share, plain = arrays["personality_share"][i], rng.randrange(n)
-            weights = [weight for _, weight, _ in self.cast]
-            kinds = [0 if p == plain or rng.random() >= share else rng.choices(range(1, len(weights) + 1), weights)[0]
-                     for p in range(n)]
         self.parts[i], arrays["personalities"][i] = {}, 0
         for p, kind in enumerate(kinds):
             if kind:
@@ -408,6 +435,7 @@ class _Worker:
         arrays["terminal_values"][i, :n] = compute_terminal_values(
             scores, n, config.terminal_blend, config.terminal_rank_tau, config.terminal_margin_scale)
         arrays["stats"][i] = self.stats[i].finish(state, int(arrays["decisions"][i]), scores)
+        arrays["ended_networks"][i] = arrays["networks"][i]
         if self.cast:
             arrays["ended_personalities"][i], arrays["rule_acts"][i] = arrays["personalities"][i], 0
             for p, part in self.parts[i].items():
@@ -442,27 +470,32 @@ class _Worker:
         self.timing[1] += time.perf_counter() - applied
 
     def seen(self, group: int) -> list[Any]:
-        """Write the group's actors, and return its states under their options."""
+        """Write the group's actors, and whether their network learns, and return its states
+        under their options."""
         arrays, block, states, active_player = self.arrays, self.blocks[group], self.states[group], self.game.active_player
         arrays["actor"][block] = [active_player(state) for state in states]
+        networks = arrays["networks"][np.arange(block.start, block.stop), arrays["actor"][block]]
+        arrays["trains"][block] = networks == 0
         if not self.views:
             return states
-        sides = arrays["sides"][np.arange(block.start, block.stop), arrays["actor"][block]].tolist()
-        return [self.views[side][group][i] for i, side in enumerate(sides)]
+        return [self.views[network][group][i] for i, network in enumerate(networks.tolist())]
 
     def limit(self, block: slice, states: list[Any], phases: np.ndarray, counts: np.ndarray) -> None:
-        """Leave the seats with a personality only the moves it allows, and write whose
-        decisions may train the policy."""
-        trains, actors = self.arrays["trains"], self.arrays["actor"][block].tolist()
+        """Leave the seats with a personality only the moves it allows. Unless it is the
+        trained network's own, their decisions don't train the policy."""
+        actors = self.arrays["actor"][block].tolist()
         for k, (state, phase, actor) in enumerate(zip(states, phases.tolist(), actors)):
             i = block.start + k
             part = self.parts[i].get(actor)
-            if part and not part.over(state) and phase in part.phases:
+            if part is None or part.over(state):
+                continue
+            if phase in part.phases:
                 ids = self.id_rows[k]
                 kept = part.allowed(state, phase, ids[:counts[k]].tolist())
                 if kept:
                     ids[:len(kept)], counts[k] = kept, len(kept)
-            trains[i] = part is None or part.over(state)
+            if not self.shared["own"]:
+                self.arrays["trains"][i] = 0
 
     def observe(self, group: int) -> None:
         """Write the group's current masks, columns, and inputs."""

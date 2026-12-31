@@ -15,6 +15,7 @@ starts do not depend on it.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,17 @@ from train.config import TrainingConfig
 AMP_DTYPES = (None, "float16", "bfloat16")
 VALUE_TARGETS = ("gae", "final")
 EVAL_POSITIONS = ("opening", "sr1", "q1", "q2", "q3", "q4")
+OPPONENT_DRAWS = ("game", "seat")
+SELF = "self"  # among ``opponents``: the network being trained
+
+
+def all_personalities(
+    personalities: Sequence[Sequence[Any]], own_personality: Sequence[Any], opponents: Sequence[Sequence[Any]],
+) -> list[tuple[Any, ...]]:
+    """Those of ``PPOConfig``'s three options as (name, weight) or (name, weight, chance).
+    A seat's is known by its place in this order, from 1."""
+    own = [(own_personality[0], 1.0, *own_personality[1:])] if own_personality else []
+    return [*map(tuple, personalities), *own, *((rule[0], weight, *rule[1:]) for _, weight, *rule in opponents if rule)]
 
 
 @dataclass(frozen=True)
@@ -37,20 +49,30 @@ class PPOConfig:
     starts: list[tuple[str, float]] = field(default_factory=list)
     # From the opening, one weight a player count, fewest first; empty = equal.
     player_count_weights: list[float] = field(default_factory=list)
-    # In opponent_share of the environments, one seat a game, drawn at random,
-    # learns, and one of opponents (checkpoint path, weight) plays all others.
-    opponents: list[tuple[str, float]] = field(default_factory=list)
+    # In opponent_share of the environments, one seat a game, drawn at random, learns, and
+    # opponents play the others: (checkpoint path, weight), or with a personality (below)
+    # that its seats always have, (path, weight, name) or (path, weight, name, chance).
+    # opponent_draw "game": one of them, drawn by weight, has all the other seats. "seat":
+    # each is drawn by itself, and the path "self" stands for the network being trained,
+    # which learns there too unless the seat has a personality.
+    opponents: list[tuple[str, float] | tuple[str, float, str] | tuple[str, float, str, float]] = field(
+        default_factory=list)
     opponent_share: float = 0.0
-    # The temperature of their moves, drawn for each game between these two, evenly
-    # in its logarithm. The learner always plays at 1.
+    opponent_draw: str = "game"
+    # The temperature of the checkpoints' moves, drawn with each opponent between these
+    # two, evenly in its logarithm. The network being trained always plays at 1.
     opponent_temperature: tuple[float, float] = (1.0, 1.0)
-    # In the other environments, personalities: (name, weight) or (name, weight, chance).
-    # In each game every seat but one, drawn at random, has one with the chance
-    # personality_share, drawn by weight. The network being trained plays it, but its rule
-    # (games/g1889_personalities.py) limits the moves it may choose from, with ``chance``
-    # each time that it can. Those seats' decisions don't train the policy.
+    # Personalities: (name, weight) or (name, weight, chance). In each game every seat but
+    # one, drawn at random, has one with the chance personality_share, drawn by weight. The
+    # network at the seat plays it, but its rule (games/g1889_personalities.py) limits the
+    # moves it may choose from, with ``chance`` each time that it can. Those seats' decisions
+    # don't train the policy. In opponents' environments only "seat" draws them, for the
+    # seats that have none by their entry in opponents.
     personalities: list[tuple[str, float] | tuple[str, float, float]] = field(default_factory=list)
     personality_share: float = 0.0
+    # Instead: (name) or (name, chance), a personality of every seat that the network being
+    # trained plays. These seats learn, from the decisions that the rule leaves open.
+    own_personality: tuple[()] | tuple[str] | tuple[str, float] = ()
 
     # --- Update ---
     iterations_per_epoch: int = 60
@@ -66,6 +88,13 @@ class PPOConfig:
     final_from: int = 0
     clip: float = 0.2         # of the new/old probability ratio
     entropy_weight: float = 0.005
+    # Pull the policy towards that of anchor, a checkpoint: anchor_weight times the KL from
+    # the policy to it is a loss at every decision that trains the policy.
+    anchor: str = ""
+    anchor_weight: float = 0.05
+    # A move's log-probability by the anchor counts as at least this, e^-12 being 1 in
+    # 160,000: one that it rules out costs no more, however unlikely it finds it.
+    anchor_min_log_prob: float = -12.0
     # Keep the chance of withholding at or above this at every dividend with a
     # choice (0 = off). Withholding loses on average, so a policy left alone
     # drops it within minutes, and then never sees the cases where it pays.
@@ -138,7 +167,7 @@ class PPOConfig:
         require(self.num_envs % 2 == 0 and self.eval_games % 2 == 0, "num_envs and eval_games must be even")
         require(self.minibatch_size <= self.num_envs * self.rollout_steps * self.keep_fraction / 2,
                 "minibatch_size must be at most half the rows an iteration trains on")
-        weights = [weight for _, weight in self.opponents]
+        weights = [weight for _, weight, *_ in self.opponents]
         require(not weights or min(weights) >= 0 and sum(weights) > 0, "opponents' weights must be >= 0 and not all 0")
         require(bool(self.opponents) == (self.opponent_share > 0) and self.opponent_share <= 1,
                 f"opponents need an opponent_share in (0, 1], and it needs opponents, got {self.opponent_share}")
@@ -146,15 +175,23 @@ class PPOConfig:
                 "opponent_share gives no environment")
         require(0 < self.opponent_temperature[0] <= self.opponent_temperature[1],
                 f"opponent_temperature must be a range above 0, got {self.opponent_temperature}")
-        if self.personalities:
+        require(self.opponent_draw in OPPONENT_DRAWS, f"opponent_draw must be one of {OPPONENT_DRAWS}, got {self.opponent_draw!r}")
+        own = [rule for path, _, *rule in self.opponents if path == SELF]
+        require(not own or self.opponent_draw == "seat", f'"{SELF}" among opponents needs opponent_draw "seat"')
+        if rules := all_personalities(self.personalities, self.own_personality, self.opponents):
             from games.g1889_personalities import with_chances
 
-            names, weights, chances = zip(*with_chances(self.personalities))
+            chances = [chance for *_, chance in with_chances(rules)]
+            require(0 < min(chances) and max(chances) <= 1, f"personalities' chances must be in (0, 1], got {chances}")
+        if self.personalities:
+            names, weights = zip(*((name, weight) for name, weight, *_ in self.personalities))
             require(len(set(names)) == len(names), f"personalities must differ, got {names}")
             require(min(weights) >= 0 and sum(weights) > 0, "personalities' weights must be >= 0 and not all 0")
-            require(0 < min(chances) and max(chances) <= 1, f"personalities' chances must be in (0, 1], got {chances}")
-            require(round(self.opponent_share * (self.num_envs // 2)) < self.num_envs // 2,
-                    "personalities need environments without opponents")
+            require(round(self.opponent_share * (self.num_envs // 2)) < self.num_envs // 2
+                    or self.opponent_draw == "seat" and any(len(entry) == 2 for entry in self.opponents),
+                    'personalities need environments without opponents, or opponent_draw "seat" and an opponent without one')
+            require(not self.own_personality, "own_personality can't be combined with personalities")
+        require(not (self.own_personality and any(own)), f'"{SELF}" can\'t have a personality beside own_personality')
         require(bool(self.personalities) == (self.personality_share > 0) and self.personality_share <= 1,
                 f"personalities need a personality_share in (0, 1], and it needs them, got {self.personality_share}")
         require(0 <= self.gae_lambda <= 1, f"gae_lambda must be in [0, 1], got {self.gae_lambda}")
@@ -165,6 +202,9 @@ class PPOConfig:
         require(not self.final_from or self.value_targets == "final", 'final_from needs value_targets "final"')
         require(self.clip > 0 and self.target_kl > 0, "clip and target_kl must be positive")
         require(self.entropy_weight >= 0, "entropy_weight must be >= 0")
+        require(0 < self.anchor_weight < float("inf"), f"anchor_weight must be finite and above 0, got {self.anchor_weight}")
+        require(float("-inf") < self.anchor_min_log_prob < 0,
+                f"anchor_min_log_prob must be finite and below 0, got {self.anchor_min_log_prob}")
         require(0 <= self.withhold_floor < 0.5, f"withhold_floor must be in [0, 0.5), got {self.withhold_floor}")
         require(isinstance(self.certainty_cap, int) and (self.certainty_cap == 0 or self.certainty_cap > 2),
                 f"certainty_cap must be 0 or an integer above 2 (1 in N), got {self.certainty_cap!r}")
@@ -189,15 +229,26 @@ class PPOConfig:
         require(self.eval_interval >= 0 and self.stall_minutes >= 0 and self.warmup_iterations >= 0,
                 "eval_interval, stall_minutes, and warmup_iterations must be >= 0")
 
+    @property
+    def frozen(self) -> list[str]:
+        """The paths of the networks among ``opponents``, which are numbered in this order, from 1."""
+        return [path for path, *_ in self.opponents if path != SELF]
+
     @classmethod
     def from_dict(cls, values: dict[str, Any]) -> PPOConfig:
         if unknown := sorted(set(values) - {f.name for f in fields(cls)}):
             raise ValueError(f"ppo: unknown fields {unknown}")
         values = dict(values)
-        for name in {"starts", "opponents"} & set(values):
-            values[name] = [(str(path), float(weight)) for path, weight in values[name]]
+        if "starts" in values:
+            values["starts"] = [(str(path), float(weight)) for path, weight in values["starts"]]
+        if "opponents" in values:
+            values["opponents"] = [(str(path), float(weight), *map(str, rule[:1]), *map(float, rule[1:]))
+                                   for path, weight, *rule in values["opponents"]]
         if "personalities" in values:
             values["personalities"] = [(str(name), *map(float, rest)) for name, *rest in values["personalities"]]
+        if values.get("own_personality"):
+            name, *chance = values["own_personality"]
+            values["own_personality"] = (str(name), *map(float, chance))
         for name in {"lr_scale_range", "opponent_temperature"} & set(values):
             low, high = values[name]
             values[name] = (float(low), float(high))
