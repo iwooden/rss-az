@@ -280,6 +280,12 @@ positions of human games (0 is even, 1 is winning everything):
   checkpoints/1889-v2/checkpoint_epoch_0057.pt --games 512
 ```
 
+See which inputs a 1889 checkpoint (input layout 3) leans on, as a page and a markdown file in `interp/reports/` ([`interp/__init__.py`](interp/__init__.py) says how to read them):
+
+```bash
+.venv/bin/python -m interp.ablation checkpoints/1889-v3/checkpoint_epoch_0010.pt
+```
+
 Watch training metrics:
 
 ```bash

@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+:root { --page: #1a1a2e; --head: #16213e; --line: #2a2a4a; --ink: #e8e8ee; --ink2: #b4b4c4; --ink3: #85859c; }
+* { box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: var(--page); color: var(--ink); margin: 1.5rem; }
+main { width: max-content; min-width: min(100%, 60rem); }
+h1 { font-size: 1.4rem; margin: 0 0 .6rem; }
+h2 { font-size: 1.1rem; margin: 1.6rem 0 .2rem; }
+p, li { color: var(--ink2); font-size: .85rem; line-height: 1.45; max-width: 72rem; margin: .2rem 0; }
+details { margin: .4rem 0; }
+summary { color: var(--ink2); font-size: .85rem; cursor: pointer; }
+.filters { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: 1rem 0 0; }
+label { display: grid; gap: .2rem; font-size: .75rem; color: var(--ink3); }
+label:has(:disabled) { opacity: .4; }
+select { font: inherit; font-size: .85rem; color: var(--ink); background: var(--head); border: 1px solid #44446a;
+  border-radius: 4px; padding: .3rem .4rem; }
+select:disabled { cursor: not-allowed; }
+.legend { display: flex; align-items: center; gap: .5rem; font-size: .75rem; color: var(--ink3); margin: .3rem 0 .5rem; }
+.legend i { width: 10rem; height: .6rem; border-radius: 2px; }
+table { border-collapse: collapse; font-size: .82rem; font-variant-numeric: tabular-nums; }
+th, td { border: 1px solid var(--line); padding: 4px 6px; text-align: right; }
+th { background: var(--head); color: var(--ink2); font-size: .72rem; font-weight: 600; line-height: 1.2; vertical-align: bottom;
+  width: 3.75rem; min-width: 3.75rem; }
+thead { position: sticky; top: 0; z-index: 2; }
+th.band { text-align: center; vertical-align: middle; color: var(--ink); }
+th.name, td.name { text-align: left; width: 21rem; min-width: 21rem; position: sticky; left: 0; background: var(--page); z-index: 1; }
+th.name { background: var(--head); }
+th.size, td.size { width: 3rem; min-width: 3rem; color: var(--ink3); }
+td.total, th.total { border-right: 2px solid #55557a; font-weight: 600; }
+tbody tr:hover td { border-top-color: #77779a; border-bottom-color: #77779a; }
+td.none { color: #4a4a66; }
+.few { opacity: .38; }
+.tag { font-size: .66rem; color: var(--ink2); border: 1px solid #55557a; border-radius: 3px; padding: 0 4px; margin-left: .4rem; white-space: nowrap; }
+#tip { position: fixed; z-index: 9; max-width: 24rem; background: #0d0d1a; border: 1px solid #55557a; border-radius: 4px;
+  padding: .5rem .6rem; font-size: .78rem; line-height: 1.4; color: var(--ink); white-space: pre-line; pointer-events: none; }
+</style>
+</head>
+<body>
+<main>
+<h1>{{title}}</h1>
+<p>One group of the network's inputs at a time is hidden, and the tables show how far its choices and its predicted results move. The groups that move
+them most come first. Hover a name for what is in the group, and a number for its standard error and the positions behind it.</p>
+<details><summary>How to read this</summary><ul>
+<li><b>Swapped</b> gives the group's inputs the values that they have in a like position of another game, so the network sees values that occur, about the wrong
+position. <b>Zeroed</b> makes them 0, which may be a value that it never saw, so it can overstate.</li>
+<li><b>A changed choice is not a lost point.</b> The other choice may be as good. And <b>reliance is not value</b>: a network can lean on an input that it could do
+without, had it been trained without it.</li>
+<li><b>Inputs that say nearly the same thing cover for each other</b>, so hiding either alone looks harmless. The families hide several such groups at once. A family can also
+come out below one of its groups: swapped together they agree with each other, while a group swapped alone contradicts the rest.</li>
+<li>Numbers are means, weighted by how often such decisions occur. A dot: hiding the group changes no input there.</li>
+</ul></details>
+<details><summary>How it was made</summary><ul>
+{{notes}}
+</ul></details>
+<div class="filters">
+<label>Phase<select id="phase"></select></label>
+<label>Progress after the auction<select id="quarter"><option value="">whole game</option><option value=".1">first quarter</option>
+<option value=".2">second quarter</option><option value=".3">third quarter</option><option value=".4">fourth quarter</option></select></label>
+<label>Columns<select id="columns"><option value="kinds">kinds of decision</option><option value="quarters">auction and quarters</option></select></label>
+<label>Rows<select id="rows"><option value="fine">fine groups</option><option value="families">families</option></select></label>
+<label>Hidden by<select id="mode"><option value="swapped">swapping</option><option value="zeroed">zeroing</option></select></label>
+<label>Policy measure<select id="policy"><option value="changed">choices that change, %</option><option value="kl">KL divergence, nats</option></select></label>
+<label>Value measure<select id="value"><option value="value">shift of the predicted results</option>
+<option value="error">rise in the critic's error (noisy)</option></select></label>
+<label>Color scale<select id="scale"><option value="column">each column</option><option value="table">whole table</option></select></label>
+</div>
+<section data-measure="policy"></section>
+<section data-measure="value"></section>
+</main>
+<div id="tip" hidden></div>
+<script>
+const DATA = {{data}};
+
+const MEASURES = {
+  changed: {title: "Policy: choices that change, %", about: "The share of the policy, at temperature 1, that moves to other choices.",
+            scale: 100, digits: 1, unit: "%"},
+  kl: {title: "Policy: KL divergence, nats", about: "KL(all inputs || group hidden), at temperature 1.", scale: 1, digits: 3, unit: ""},
+  value: {title: "Value: shift of the predicted results", about: "Root mean square change of the predicted result of a player, where first and last place are about 2 apart.",
+          scale: 1, digits: 3, unit: ""},
+  error: {title: "Value: rise in the critic's squared error", about: "Against how the games really ended. Noisy: there are few games, so read it with the standard errors.",
+          scale: 1, digits: 4, unit: ""},
+};
+// Near zero to the largest, on the dark page; the text turns dark on the bright end.
+const RAMPS = {policy: ["#1a1a2e", "#123a78", "#1b64be", "#338ced", "#9dc8f7"], value: ["#1a1a2e", "#5a2c0c", "#a04f12", "#dd7f22", "#f7c48a"]};
+const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
+
+const $ = id => document.getElementById(id);
+const keys = Object.keys(DATA.cells);
+const phases = [...new Set(DATA.kinds.map(k => k.phase))].filter(p => DATA.cells[p]);
+const timed = phase => QUARTERS.some((_, q) => DATA.cells[`${phase}.${q + 1}`]);
+const unpack = text => text.split(",").map(x => x === "" ? null : x * DATA.unit);
+for (const g of DATA.groups)
+  for (const numbers of [g.mean, g.error])
+    for (const byMeasure of Object.values(numbers))
+      for (const m in byMeasure) byMeasure[m] = unpack(byMeasure[m]);
+const capital = text => text[0].toUpperCase() + text.slice(1);
+const element = (parent, tag, text = "", className = "") => {
+  const e = parent.appendChild(document.createElement(tag));
+  e.textContent = text;
+  e.className = className;
+  return e;
+};
+
+for (const p of ["all", ...phases]) $("phase").add(new Option(p === "all" ? "all phases" : p, p));
+
+function columns() {
+  const phase = $("phase").value, quarter = $("quarter").disabled ? "" : $("quarter").value;
+  const total = {key: phase + quarter, name: "Total", about: "All the decisions chosen above"};
+  let rest;
+  if ($("columns").value === "quarters")
+    rest = [...phases.filter(p => !timed(p) && (phase === "all" || phase === p)).map(p => ({key: p, name: capital(p), about: `The ${p}`})),
+            ...QUARTERS.map((name, q) => ({key: `${phase}.${q + 1}`, name, about: `Quarter ${q + 1} of the decisions after the auction`}))];
+  else
+    rest = DATA.kinds.map((k, i) => ({key: `kind${i}${quarter}`, name: k.name, about: capital(k.about), band: k.phase}))
+      .filter((_, i) => phase === "all" || DATA.kinds[i].phase === phase);
+  return [total, ...rest].filter(c => DATA.cells[c.key]).map(c => ({...c, at: keys.indexOf(c.key)}));
+}
+
+const few = key => DATA.cells[key][0] < DATA.dim[0] || DATA.cells[key][1] < DATA.dim[1];
+const behind = key => {
+  const [positions, games, share] = DATA.cells[key];
+  return `${positions} positions from ${games} games, ${(100 * share).toPrecision(2)}% of all decisions` + (few(key) ? ": too few to trust" : "");
+};
+const format = (m, v) => {
+  const text = (v * m.scale).toFixed(m.digits);
+  return Number(text) === 0 ? "0" : text;
+};
+
+function color(ramp, t) {
+  const x = Math.min(Math.max(t, 0), 1) * (ramp.length - 1), i = Math.min(Math.floor(x), ramp.length - 2);
+  const rgb = hex => [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16));
+  const a = rgb(ramp[i]), b = rgb(ramp[i + 1]);
+  return a.map((v, k) => Math.round(v + (b[k] - v) * (x - i)));
+}
+
+function draw(section, name) {
+  const measure = $(name).value, m = MEASURES[measure], mode = $("mode").value, ramp = RAMPS[name];
+  const cols = columns(), byColumn = $("scale").value === "column";
+  const all = DATA.groups.filter(g => (g.members.length > 0) === ($("rows").value === "families"));
+  const value = (g, c) => g.mean[mode][measure][c.at];
+  const rows = all.filter(g => value(g, cols[0]) !== null).sort((a, b) => value(b, cols[0]) - value(a, cols[0]));
+  // Cells of too few positions don't set the scale, unless there is nothing else.
+  const largest = cs => Math.max(...(cs.some(c => !few(c.key)) ? cs.filter(c => !few(c.key)) : cs).flatMap(c => rows.map(g => value(g, c) ?? 0)));
+  const tableMax = largest(cols), max = cols.map(c => byColumn ? largest([c]) : tableMax);
+
+  section.replaceChildren();
+  element(section, "h2", m.title);
+  element(section, "p", m.about);
+  const legend = element(section, "div", "", "legend");
+  element(legend, "span", "0");
+  element(legend, "i").style.background = `linear-gradient(90deg, ${ramp})`;
+  element(legend, "span", byColumn ? "the largest of the column" : `${format(m, tableMax)}${m.unit}, the largest of the table`);
+
+  const table = element(section, "table"), head = table.createTHead();
+  const bands = [...new Set(cols.map(c => c.band).filter(Boolean))];
+  if (bands.length > 1) {
+    const band = head.insertRow();
+    for (const className of ["name", "size", "total"]) element(band, "th", "", className);
+    for (const b of bands) element(band, "th", capital(b), "band").colSpan = cols.filter(c => c.band === b).length;
+  }
+  const titles = head.insertRow();
+  element(titles, "th", $("rows").value === "families" ? "Family" : "Group", "name");
+  element(titles, "th", "Slots", "size").dataset.tip = "The most inputs that the group hides at a decision";
+  cols.forEach((c, i) => {
+    const th = element(titles, "th", c.name, i ? "" : "total");
+    th.dataset.tip = `${c.about}\n${behind(c.key)}`;
+  });
+  const body = table.createTBody();
+  for (const g of rows) {
+    const tr = body.insertRow(), cell = element(tr, "td", g.name, "name");
+    cell.dataset.tip = g.about + (g.members.length ? `\n${g.members.map(x => "• " + x).join("\n")}` : "") + (g.tag ? `\nRead with the option: ${g.tag}` : "");
+    if (g.tag) element(cell, "span", g.tag, "tag");
+    element(tr, "td", g.size, "size");
+    cols.forEach((c, i) => {
+      const v = value(g, c), td = element(tr, "td", v === null ? "·" : format(m, v), i ? "" : "total");
+      if (v === null) {
+        td.classList.add("none");
+        td.dataset.tip = `${g.name}, ${c.name}\nHiding it changes no input here`;
+        return;
+      }
+      const e = g.error[mode][measure][c.at], rgb = color(ramp, max[i] > 0 ? v / max[i] : 0);
+      td.style.background = `rgb(${rgb})`;
+      if (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2] > 130) td.style.color = "#10101c";
+      if (few(c.key)) td.classList.add("few");
+      td.dataset.tip = `${g.name}, ${c.name}\n${Number((v * m.scale).toPrecision(3))}${m.unit}` +
+        (e === null ? "" : ` ± ${Number((e * m.scale).toPrecision(2))}${m.unit} (standard error)`) + `\n${behind(c.key)}`;
+    });
+  }
+  const hidden = all.length - rows.length;
+  if (hidden) element(section, "p", `${hidden} more ${hidden > 1 ? "have" : "has"} no input that differs between these positions.`);
+}
+
+function update() {
+  $("quarter").disabled = $("columns").value === "quarters" || ($("phase").value !== "all" && !timed($("phase").value));
+  for (const section of document.querySelectorAll("section")) draw(section, section.dataset.measure);
+}
+
+document.querySelectorAll("select").forEach(s => s.addEventListener("change", update));
+document.addEventListener("pointermove", event => {
+  const at = event.target.closest?.("[data-tip]"), tip = $("tip");
+  tip.hidden = !at;
+  if (!at) return;
+  tip.textContent = at.dataset.tip;
+  const {width, height} = tip.getBoundingClientRect();
+  tip.style.left = `${Math.min(event.clientX + 14, innerWidth - width - 8)}px`;
+  tip.style.top = `${event.clientY + 18 + height > innerHeight ? event.clientY - height - 10 : event.clientY + 18}px`;
+});
+update();
+</script>
+</body>
+</html>

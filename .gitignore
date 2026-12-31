@@ -9,12 +9,12 @@
 **/*.h
 **/*.cpp
 **/*.html
-!interp/examples/*.html
+!interp/page.html
 scratchpad/
 checkpoints/
 runs/
 strategy_data/
-interp/data/
+interp/reports/
 backups/
 gamelog.md
 *.tar.gz
