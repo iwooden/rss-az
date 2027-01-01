@@ -97,6 +97,7 @@ GAME = get_game(CONFIG)
 def optional(request, monkeypatch):
     """The test as it is, and with a network that reads the optional inputs."""
     monkeypatch.setitem(globals(), "CONFIG", replace(CONFIG, **dict.fromkeys(request.param, True)))
+    monkeypatch.setitem(globals(), "INPUT_SIZE", get_model_input_spec(CONFIG).input_size)
 
 
 DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)]
@@ -185,7 +186,7 @@ def test_layout_3_is_packed_with_no_relations():
     ("source", "message"),
     [
         # A packed module on a token layout, and a token module on the packed one.
-        ("INPUT_LAYOUT_VERSION = 2\ndef packed_input_size(max_players):\n    return 5805\n",
+        ("INPUT_LAYOUT_VERSION = 2\ndef packed_input_size(max_players, lay_distances):\n    return 5805\n",
          "takes 5805 inputs a state at 5 players, but layout 2 of game '1889' is a token layout"),
         ("INPUT_LAYOUT_VERSION = 3\n",
          "takes token inputs a state at 5 players, but layout 3 of game '1889' is packed, 5805 values"),

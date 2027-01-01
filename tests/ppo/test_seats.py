@@ -141,7 +141,7 @@ def _of_actor(rollout: Rollout, seats: np.ndarray) -> torch.Tensor:
 def test_a_rollout_with_seats_drawn_one_by_one(config, tmp_path, late):
     """Each decision is by the network at its seat, under its rule, and trains the policy if it
     is the learner's own; the reports are of the seats they name."""
-    paths = [_checkpoint(tmp_path, dataclasses.replace(config, planning_inputs=bool(i)), i) for i in range(2)]
+    paths = [_checkpoint(tmp_path, dataclasses.replace(config, planning_inputs=bool(i), lay_distances=bool(i)), i) for i in range(2)]
     ppo = tiny_ppo(num_envs=48, rollout_steps=80, opening_weight=0, starts=[(late, 1)], opponent_draw="seat",
                    opponents=[["self", 1], [paths[0], 1, "payer"], [paths[1], 1]], opponent_share=0.75,
                    personalities=[["loyal", 1], ["withholder", 1, 1.0]], personality_share=0.5)

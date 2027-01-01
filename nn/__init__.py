@@ -3,8 +3,8 @@
 A config's ``model_path`` names its model module, a module name or a Python
 file, loaded on first use; there is no default module. Every module declares
 its token layout as ``INPUT_LAYOUT_VERSION``; one whose input is a packed
-vector, not token rows, also defines ``packed_input_size(max_players)``. A
-module that defines
+vector, not token rows, also defines ``packed_input_size(max_players, *,
+lay_distances=False)``. A module that defines
 ``build_model(config, spec)`` builds its model from the config and its
 ``ModelInputSpec``, for any game. Any other module is an RSS transformer
 (``RSSTransformerNet`` and ``TransformerConfig``), the fallback, which runs
@@ -205,7 +205,7 @@ def get_model_input_spec(config: object) -> ModelInputSpec:
     )
     # A packed module's vector is its game's layout: the game fills it.
     packed_input_size = getattr(module, "packed_input_size", None)
-    module_size = 0 if packed_input_size is None else int(packed_input_size(max_players))
+    module_size = 0 if packed_input_size is None else int(packed_input_size(max_players, lay_distances=spec.lay_distances))
     if module_size != spec.input_size:
         raise ValueError(
             f"model_path {path!r} takes {module_size or 'token'} inputs a state at {max_players} players, "

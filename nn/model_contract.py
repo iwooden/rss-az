@@ -17,9 +17,9 @@ if TYPE_CHECKING:
 # Flat relation records: (batch, relation, query, key, value), int16.
 FLAT_RELATION_RECORD_WIDTH = RELATION_RECORD_WIDTH + 1
 
-# Groups of inputs that a fill leaves zero unless asked for: each is an option of
-# the config, of ModelInputSpec, and of the game's input fills.
-OPTIONAL_INPUTS = ("track_offers", "planning_inputs")
+# Groups of inputs that a fill leaves zero, or lay_distances out, unless asked for:
+# each is an option of the config, of ModelInputSpec, and of the game's input fills.
+OPTIONAL_INPUTS = ("track_offers", "planning_inputs", "lay_distances")
 
 
 class ModelKind(str, Enum):
@@ -63,10 +63,11 @@ class ModelInputSpec:
     layout_version: int
     game: str = "rss"
     input_size: int = 0
-    # 1889's layout 3: the model reads the lays on offer, and what helps to plan
-    # ahead (OPTIONAL_INPUTS).
+    # 1889's layout 3: the model reads the lays on offer, what helps to plan ahead,
+    # and which centers each lay brings closer (OPTIONAL_INPUTS).
     track_offers: bool = False
     planning_inputs: bool = False
+    lay_distances: bool = False
     # 1889's layout 3: the engine option the prices of a train are offered under,
     # which the raw rows a fill reads don't hold.
     train_price_keep_one: bool = False
@@ -89,15 +90,15 @@ class ModelInputSpec:
 
 
 def optional_inputs(*configs: object) -> dict[str, bool]:
-    """Which of OPTIONAL_INPUTS any of the configs reads: the options of a fill
-    that serves all of them. A network ignores those it does not read."""
+    """Which of OPTIONAL_INPUTS any of the configs (or specs) reads: the options of a
+    fill that serves all of them. A network ignores those it does not read."""
     return {name: any(getattr(config, name, False) for config in configs) for name in OPTIONAL_INPUTS}
 
 
 def input_spec_for(
     game: Game, num_players: int, layout_version: int,
     model_type: str = "transformer", *, track_offers: bool = False, planning_inputs: bool = False,
-    train_price_keep_one: bool = False,
+    lay_distances: bool = False, train_price_keep_one: bool = False,
 ) -> ModelInputSpec:
     """``game``'s input contract for layout ``layout_version`` at capacity
     ``num_players``: a packed layout's vector length, or a token layout's
@@ -105,10 +106,10 @@ def input_spec_for(
     input_size = 0
     if layout_version in game.packed_layouts:
         assert game.input_size is not None, f"game {game.name!r} packs layout {layout_version} without input_size"
-        input_size = int(game.input_size(num_players, layout_version=layout_version))
+        input_size = int(game.input_size(num_players, layout_version=layout_version, lay_distances=lay_distances))
     packed = input_size > 0
-    if (track_offers or planning_inputs) and not packed:
-        raise ValueError(f"{' and '.join(OPTIONAL_INPUTS)} need a packed layout, not layout {layout_version} of game "
+    if (track_offers or planning_inputs or lay_distances) and not packed:
+        raise ValueError(f"{', '.join(OPTIONAL_INPUTS)} need a packed layout, not layout {layout_version} of game "
                          f"{game.name!r}")
     return ModelInputSpec(
         model_type=model_type,
@@ -122,6 +123,7 @@ def input_spec_for(
         input_size=input_size,
         track_offers=track_offers,
         planning_inputs=planning_inputs,
+        lay_distances=lay_distances,
         train_price_keep_one=train_price_keep_one,
     )
 

@@ -633,12 +633,15 @@ Layout 3 is the input of `nn/transformer-1889-v2.py`
 (`fill_inputs`, `g1889/token_data.pyx/.pxd`). Two groups of inputs are filled
 only when asked for, and are zero otherwise: the lays on offer
 (`track_offers`) and the planning inputs (`planning_inputs`), build distance
-among them; each has a section below. Where this document and the code
+among them; each has a section below. A third, the lays' distances
+(`lay_distances`), is a part that the vector only has when asked for. Where
+this document and the code
 differ, the code is right, as for layouts 1 and 2:
 `tests/g1889/test_token_data_doc_layout3.py` pins these tables against it,
 and `tests/g1889/test_extraction_layout3.py`,
-`test_extraction_layout3_choices.py`, `test_track_offers.py`, and
-`test_planning_inputs.py` the values against the entity APIs.
+`test_extraction_layout3_choices.py`, `test_track_offers.py`,
+`test_planning_inputs.py`, and `test_lay_distances.py` the values against the
+entity APIs.
 
 Layout 3 has no relation records, and no TRAIN, PRICE, DIVIDEND, CANDIDATE,
 or plain-hex rows. A state is one packed vector of three kinds of part:
@@ -697,6 +700,8 @@ section keeps each with the options it was chosen from.
 - **P is max_players,** the capacity: 5,691, 5,748, and 5,805 values at
   3-5. The three parts that grow with P come last, so every other offset is
   the same at every capacity, as in the raw row (**Point 23**).
+- **With `lay_distances`** one more part follows them, `LAY_DISTANCES`, 46 × 25
+  (The lays' distances, below): 1,150 more values, 6,955 at capacity 5.
 - **Each part is row-major** with its last axis fastest: a row's slots; a
   pair block's [first type][second type][channel].
 - **dtype.** The fill writes float32. Through the transport (v2-design
@@ -717,10 +722,10 @@ From `g1889.token_data`; `layout_version` is keyword-only and must be 3
 
 | Export | What it gives |
 |---|---|
-| `fill_inputs(state, buffer, max_players=0, *, layout_version, track_offers=False, planning_inputs=False, train_price_keep_one=False)` | fills a float32 `buffer` of exactly `get_input_size(max_players)` values; `max_players` 0 is the state's player count; writes the refreshed caches back into the state's row, as the token fills do, and changes nothing else in it; releases the GIL but for the choices of a few decisions (below); `track_offers` fills the slots of "The lays on offer", and `planning_inputs` those of "The planning inputs", else zero; `train_price_keep_one`, on here or in the state, is the engine option under which TRAIN_PRICE's rows show their prices |
-| `fill_inputs_batch(state_arrays, buffer, max_players=0, *, layout_version, track_offers=False, planning_inputs=False, train_price_keep_one=False)` | fills `buffer[i]`, a float32 `(n, size)` array, from raw row `state_arrays[i]`; rows may mix player counts; `max_players` 0 takes the capacity from the buffer's width; raw rows hold no engine options, so `train_price_keep_one` is given, one for all rows or a sequence of one for each |
-| `get_input_size(max_players, *, layout_version)` | the vector's length, 5,520 + 57 × max_players |
-| `get_input_parts(max_players, *, layout_version)` | the parts in order, each an `InputPart(name, offset, shape, rows)`: `rows` gives each leading axis's trunk rows as `(first, count)`, one for a row part, two for a pair block, none for `CHOICES` |
+| `fill_inputs(state, buffer, max_players=0, *, layout_version, track_offers=False, planning_inputs=False, lay_distances=False, train_price_keep_one=False)` | fills a float32 `buffer` of exactly `get_input_size(max_players, lay_distances=...)` values; `max_players` 0 is the state's player count; writes the refreshed caches back into the state's row, as the token fills do, and changes nothing else in it; releases the GIL but for the choices of a few decisions (below); `track_offers` fills the slots of "The lays on offer", and `planning_inputs` those of "The planning inputs", else zero; `lay_distances`, which needs `planning_inputs`, fills the part of "The lays' distances", which the buffer has only then; `train_price_keep_one`, on here or in the state, is the engine option under which TRAIN_PRICE's rows show their prices |
+| `fill_inputs_batch(state_arrays, buffer, max_players=0, *, layout_version, track_offers=False, planning_inputs=False, lay_distances=False, train_price_keep_one=False)` | fills `buffer[i]`, a float32 `(n, size)` array, from raw row `state_arrays[i]`; rows may mix player counts; `max_players` 0 takes the capacity from the buffer's width; raw rows hold no engine options, so `train_price_keep_one` is given, one for all rows or a sequence of one for each |
+| `get_input_size(max_players, *, layout_version, lay_distances=False)` | the vector's length, 5,520 + 57 × max_players, and 1,150 more with `lay_distances` |
+| `get_input_parts(max_players, *, layout_version, lay_distances=False)` | the parts in order, each an `InputPart(name, offset, shape, rows)`: `rows` gives each leading axis's trunk rows as `(first, count)`, one for a row part, two for a pair block, none for `CHOICES` and `LAY_DISTANCES` |
 | `get_num_trunk_rows(max_players, *, layout_version)` | 40 + max_players |
 | `get_tile_table()` | the tile table, `(93, 6, 76)` float32 (Model buffers, below) |
 | `get_choice_slots()` | `(19, 46)` int16: the unified slot of choice row k at decision phase d, or -1 past the phase's size |
@@ -1350,6 +1355,45 @@ in the game phase, and with the supply of tiles there are now.
   lower the price of 24% of the parred corps, and 22% have more than 5 spaces
   below them.
 
+### The lays' distances, layout 3
+
+`LAY_DISTANCES`, 46 × 25, says which centers each lay on offer brings closer.
+The build-distance slots of TRACK (26-29) and TILE (28-36) only count them: a
+lay toward one city and a lay toward another can look the same.
+
+- **Row k, center r** is the change in the decision corp's closeness to center
+  r if it takes choice k: CORP × CENTER 3's closeness, (6 − d)/6 up to 5 lays
+  away and 0 beyond, after the lay less now. Positive is closer, negative
+  farther. Now's closeness plus the change is the closeness after the lay.
+- **At TILE and ER_BONUS** it is that tile's at that rotation, for the corp
+  that the build-distance slots are about: the decision corp, or ER's buyer.
+- **At TRACK** it is each center's best over the hex's lays, which no single lay
+  may have, as with TRACK 18-29.
+- **Zero** for the pass, a choice that isn't legal, and every other decision.
+
+Only a network with `lay_distances` (`train/config.py`, which needs
+`planning_inputs`) has this part, after all the others, so the rest of its
+vector is the same as anyone's. Where networks with and without it play one
+game, the workers write the longer vector, and a network without it reads that
+up to its own length. `python -m train.ppo --init` can start such a network from
+one without it, and it plays the same until it trains.
+
+- **How the model reads it.** It has a learned worth for each distance, 0 to 5
+  lays and beyond. A choice adds to its vector, before the choice head's MLP, the
+  sum over the centers of (worth of the new distance − worth of the old one) ×
+  a learned projection of the center's final row. So a choice that moves nothing
+  adds nothing, and the sum can say which centers, and what the trunk makes
+  of them, not only how many. The worths start at the closeness, the projection
+  at zero.
+- **What it can't say** in that sum: that going from 3 lays to 2 is worth other
+  than what going from 2 back to 3 loses.
+- **The counts stay.** They follow from the changes and the distances now, but not
+  as a sum of them, which is what a repeated slot is (below): a count asks
+  whether each center was reached and where it ends up. A fit of each to the 25
+  changes explains 4% to 29% of TRACK's, and 13% to 57% of TILE's.
+- **How often it says something.** In 7,000 positions of strong play, 93% of the
+  TRACK and 83% of the TILE decisions have a lay that moves a center.
+
 ### Repeated slots, layout 3
 
 Some slots say what another one already does, exactly or up to a constant
@@ -1513,6 +1557,10 @@ the same machine; 43,000 decisions of strong play in the order that an
 environment worker fills them). Most of it is TRACK, 170 to 910 µs, where the
 map after each legal lay is searched; ER_BONUS goes from 35 to 315, TOKEN from
 80 to 195, and the others by 5 to 60. The prices are 2 of the 122.
+
+**With `lay_distances`** it takes no longer: the distances after each lay were
+found already, for the counts. TRACK takes 449 µs with it and without, and TILE
+41 (release build, 5 players).
 
 ### Known unbounded slots, layout 3
 

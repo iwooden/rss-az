@@ -97,7 +97,7 @@ def _validate_model_input_spec(
             f"num_players ({num_players})"
         )
 
-    expected = _transformer_input_spec(game, num_players, input_spec.layout_version)
+    expected = _transformer_input_spec(game, num_players, input_spec.layout_version, input_spec)
     if input_spec.packed or expected.packed:
         if input_spec.input_shape != expected.input_shape:
             raise ValueError(

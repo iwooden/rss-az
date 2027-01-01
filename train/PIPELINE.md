@@ -570,8 +570,8 @@ options.
   games, some of which it may never have been offered, and by its own training's
   reward. The start prints where the two differ.
 - **Optional inputs.** The run stops if a group of them that either network reads
-  (`dividend_record`, `track_offers`, `planning_inputs`) is zero in the whole first
-  rollout, and else prints how many of its slots are filled.
+  (`dividend_record`, `track_offers`, `planning_inputs`, `lay_distances`) is zero in
+  the whole first rollout, and else prints how many of its slots are filled.
 - **Learning rate and end.** The rate is held while the KL on decisions not yet
   trained on keeps falling, then cut a few times, and then the run ends (`Rate`).
 - **Reports.** Each iteration first measures the student on some of the new rollout's

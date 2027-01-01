@@ -330,5 +330,5 @@ def test_a_network_that_starts_to_read_them_plays_as_it_did(states, had, reads):
 def test_only_1889_s_layout_3_has_them():
     with pytest.raises(ValueError, match='track_offers'):
         TrainingConfig(track_offers=True)
-    with pytest.raises(ValueError, match='track_offers and planning_inputs need a packed layout, not layout 2'):
+    with pytest.raises(ValueError, match='track_offers, .* need a packed layout, not layout 2'):
         get_model_input_spec(replace(READ, model_path='nn/transformer-1889-v1.py'))

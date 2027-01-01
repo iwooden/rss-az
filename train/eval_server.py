@@ -116,6 +116,7 @@ from nn.model_contract import (
     ModelInputSpec,
     input_spec_for,
     normalize_model_type,
+    optional_inputs,
 )
 from train.profile_stats import (
     BUILD,
@@ -383,7 +384,7 @@ class SharedEvalBuffers:
         # A state's input: (num_tokens, token_dim), or a packed (input_size,).
         self.input_shape = input_spec.input_shape
 
-        expected = input_spec_for(game, num_players, self.layout_version)
+        expected = input_spec_for(game, num_players, self.layout_version, self.model_type, **optional_inputs(input_spec))
         if input_spec.packed or expected.packed:
             if self.input_shape != expected.input_shape:
                 raise ValueError(

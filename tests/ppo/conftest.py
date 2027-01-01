@@ -19,7 +19,7 @@ def tiny_config(**changes: object) -> TrainingConfig:
     """v3's training config with a one-layer model, and without the options that tests turn on themselves."""
     config = TrainingConfig.from_json((CONFIGS / "1889-v3.json").read_text())
     plain = dict(auction_no_stalling=True, auction_minimum_bids=False, auction_pass_limit=0, train_price_keep_one=False,
-                 track_offers=False, planning_inputs=False, skip_repeats=False)
+                 track_offers=False, planning_inputs=False, lay_distances=False, skip_repeats=False)
     return dataclasses.replace(config, d_model=32, num_layers=1, num_heads=2, **plain | changes)  # type: ignore[arg-type]
 
 

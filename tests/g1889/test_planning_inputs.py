@@ -457,5 +457,5 @@ def test_a_new_network_starts_with_zero_weights_for_them_and_learns_to_read_them
 def test_only_1889_s_layout_3_has_them():
     with pytest.raises(ValueError, match="planning_inputs"):
         TrainingConfig(planning_inputs=True)
-    with pytest.raises(ValueError, match="planning_inputs need a packed layout, not layout 2"):
+    with pytest.raises(ValueError, match="planning_inputs, .* need a packed layout, not layout 2"):
         get_model_input_spec(replace(READ, model_path="nn/transformer-1889-v1.py"))

@@ -971,8 +971,8 @@ def test_construction_checks_the_parts(monkeypatch):
     MODEL.G1889TransformerNet(MODEL.TransformerConfig(d_model=D_MODEL, num_layers=1))
     real = MODEL.get_input_parts
 
-    def drifted(max_players, *, layout_version):
-        parts = list(real(max_players, layout_version=layout_version))
+    def drifted(max_players, **options):
+        parts = list(real(max_players, **options))
         corp = next(i for i, p in enumerate(parts) if p.name == 'CORP')
         parts[corp] = parts[corp]._replace(shape=(7, 91))
         return tuple(parts)

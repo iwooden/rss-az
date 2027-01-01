@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-from g1889.token_data import fill_inputs_batch
+from g1889.token_data import fill_inputs_batch, get_input_size
 from interp import ablation
 from interp import g1889 as game
 from interp.measure import MEASURES, Group, Positions, draw_donors, hide, measure, summarize, weighted_mean
@@ -15,7 +15,7 @@ from train.checkpoint import save_checkpoint
 from train.ppo.learner import forward
 from train.ppo.match import Player
 
-OPTIONS = dict(dividend_record=True, track_offers=True, planning_inputs=True, skip_repeats=True)
+OPTIONS = dict(dividend_record=True, track_offers=True, planning_inputs=True, lay_distances=True, skip_repeats=True)
 
 
 @pytest.fixture(scope="module")
@@ -70,10 +70,14 @@ def test_options_fill_only_the_groups_that_need_them(samples):
     every = {name: True for name in OPTIONS}
     fine = {group.name: group for group in game.fine_groups(tiny_config(**every))}
     sample, row_of = samples[3], game.row_of(5)
-    for option in ("track_offers", "planning_inputs"):
+    for option, needs in (("track_offers", ()), ("planning_inputs", ()), ("lay_distances", ("planning_inputs",))):
         filled = [np.zeros((len(sample.rows), len(row_of)), np.float32) for _ in range(2)]
         for on, buffer in enumerate(filled):
-            fill_inputs_batch(list(sample.rows.copy()), buffer, 5, layout_version=3, **{option: bool(on)})
+            read = dict.fromkeys((*needs, option)[:len(needs) + on], True)
+            size = get_input_size(5, layout_version=3, lay_distances="lay_distances" in read)
+            out = np.zeros((len(buffer), size), np.float32)
+            fill_inputs_batch(list(sample.rows.copy()), out, 5, layout_version=3, **read)
+            buffer[:, :size] = out
         for k in np.unique(sample.kind):
             at = sample.kind == k
             tagged = np.concatenate([g.slots[k] for g in fine.values() if g.tag == option])
@@ -82,7 +86,8 @@ def test_options_fill_only_the_groups_that_need_them(samples):
             allowed = np.concatenate([tagged, *(g.slots[k] for g in others)])
             changed = np.flatnonzero((filled[0][at] != filled[1][at]).any(0))
             assert np.isin(changed, allowed).all(), (option, game.KINDS[k])
-        assert option in game.unread_groups(tiny_config(**every | {option: False}))
+        without = {name: name != option and (name != "lay_distances" or option != "planning_inputs") for name in every}
+        assert option in game.unread_groups(tiny_config(**without))
 
 
 def test_a_swap_takes_allowed_donors(positions):

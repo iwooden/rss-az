@@ -15,7 +15,7 @@ import torch
 
 import g1889.constants as K
 from g1889.state import get_global_fields, get_layout
-from g1889.token_data import ChoiceTable3, get_input_parts, get_input_size
+from g1889.token_data import ChoiceTable3, InputPart, get_input_parts, get_input_size
 from games import get_game
 from games.g1889 import POLICY_LAYOUT
 from interp.measure import Group, Kind, Positions, family
@@ -72,7 +72,7 @@ _KIND_OF = {(phase, kind.phase): k for k, (phase, kind) in enumerate(zip(_PHASE_
 class _Fine(NamedTuple):
     """A group's slots by row type or pair block (a pair block's channels), and by kind of decision:
     there "3-6" are slots of the phase block, S0-S6 the shared block, "hex" and "tile" the integer
-    columns, and G133 GLOBAL's slot, whose meaning goes by the decision."""
+    columns, "lays" LAY_DISTANCES' rows, and G133 GLOBAL's slot, whose meaning goes by the decision."""
 
     name: str
     about: str
@@ -210,6 +210,9 @@ _GROUPS = (
     _Fine("What a lay or token does to build distances",
           "By choice: the cities it brings closer or puts farther, for the company and for the others.",
           dict(TRACK="26-29", TILE="28-36", ER="28-36", TOKEN="5-8 11 13"), "planning_inputs"),
+    _Fine("Which cities a lay brings closer",
+          "By choice: how many lays nearer to the company, or farther from it, each city and town would be.",
+          dict(TRACK="lays", TILE="lays", ER="lays"), "lay_distances"),
     _Fine("Token effects by owner",
           "By choice: what the token would take from other companies' runs, and how much of it from rivals' and from "
           "the actor's own (the split is a planning input).",
@@ -256,9 +259,9 @@ _FAMILIES = (
         "Track and revenue on the map", "Tiles left and possible upgrades", "Cost of a lay", "Tokens", "Cities each company reaches")),
     ("What a lay or token does", "Every effect shown of a lay, a tile, or a token.", (
         "What a lay or token adds to the runs", "What a lay opens up", "The tile itself", "Track offers",
-        "What a lay or token does to build distances", "Token effects by owner")),
+        "What a lay or token does to build distances", "Which cities a lay brings closer", "Token effects by owner")),
     ("Build distance and cost", "How far and how dear the cities are, and what a choice changes about it.", (
-        "Build distance", "Build cost", "What a lay or token does to build distances")),
+        "Build distance", "Build cost", "What a lay or token does to build distances", "Which cities a lay brings closer")),
     ("Private companies and the auction", "Owners, prices, and bids.", (
         "Who owns the private companies", "Prices and revenue of private companies", "Bids in the auction")),
     ("Turn, round, and the end of the game", "Who decides, on what, and when.", (
@@ -281,7 +284,18 @@ LEFT_OUT = {
              PORT_SR="hex tile", PORT_OR="hex tile", PRIVATE_PRE="1 2", PRIVATE_POST="1 2"),
 }
 _BY_DECISION = (132, 133, 134)  # GLOBAL's slots that only some decisions fill
-_CHOICES = int(ChoiceTable3.CHOICE3_ROWS), int(ChoiceTable3.CHOICE3_WIDTH)
+
+
+def _parts(max_players: int) -> dict[str, InputPart]:
+    """The parts of the longest vector, with LAY_DISTANCES: a network without that option reads up to there."""
+    return {part.name: part for part in get_input_parts(max_players, layout_version=LAYOUT_VERSION, lay_distances=True)}
+
+
+def _by_choice(max_players: int) -> list[np.ndarray]:
+    """The slots of the parts with a row a choice, by row."""
+    parts = _parts(max_players)
+    return [np.arange(np.prod(part.shape)).reshape(part.shape) + part.offset
+            for part in (parts["CHOICES"], parts["LAY_DISTANCES"])]
 
 
 def _numbers(text: str) -> list[int]:
@@ -301,14 +315,15 @@ def _columns(token: str) -> list[int]:
 
 def slots_of(spec: dict[str, str], max_players: int) -> tuple[np.ndarray, ...]:
     """The slots of the packed vector that ``spec`` names, by kind of decision."""
-    parts = {part.name: part for part in get_input_parts(max_players, layout_version=LAYOUT_VERSION)}
+    parts, (table, lays) = _parts(max_players), _by_choice(max_players)
     everywhere, by_kind = [], [[] for _ in KINDS]
     for place, text in spec.items():
         if place in _KEYS:
             k = _KEYS[place]
-            rows = np.arange(POLICY_LAYOUT.phase_sizes[_PHASE_OF[k]])[:, None] * _CHOICES[1] + parts["CHOICES"].offset
+            rows = slice(POLICY_LAYOUT.phase_sizes[_PHASE_OF[k]])
             for token in text.split():
-                by_kind[k].append([int(token[1:])] if token[0] == "G" else (rows + _columns(token)).ravel())
+                by_kind[k].append([int(token[1:])] if token[0] == "G" else lays[rows].ravel() if token == "lays"
+                                  else table[rows][:, _columns(token)].ravel())
         else:
             part = parts[place]
             cells = np.arange(np.prod(part.shape)).reshape(-1, part.shape[-1]) + part.offset
@@ -323,11 +338,10 @@ def left_out(max_players: int) -> tuple[np.ndarray, ...]:
 
 
 def zero_slots(max_players: int) -> tuple[np.ndarray, ...]:
-    """By kind of decision, the slots that are zero there: those of the choice table, and of GLOBAL's
+    """By kind of decision, the slots that are zero there: those of the parts by choice, and of GLOBAL's
     _BY_DECISION, that nothing above names. Raises if another slot is missing, or one is named twice."""
-    size = get_input_size(max_players, layout_version=LAYOUT_VERSION)
-    choices = next(p.offset for p in get_input_parts(max_players, layout_version=LAYOUT_VERSION) if p.name == "CHOICES")
-    may_be = np.isin(np.arange(size), [*_BY_DECISION, *range(choices, choices + _CHOICES[0] * _CHOICES[1])])
+    size = len(row_of(max_players))
+    may_be = np.isin(np.arange(size), _BY_DECISION) | (row_of(max_players) > 0)
     named = np.zeros((len(KINDS), size), int)
     for slots in (*(slots_of(group.slots, max_players) for group in _GROUPS), left_out(max_players)):
         for k, by_kind in enumerate(slots):
@@ -361,10 +375,10 @@ def families(groups: list[Group]) -> list[Group]:
 
 
 def row_of(max_players: int) -> np.ndarray:
-    """For ``interp.measure.hide``: 0 for each slot off the choice table, else 1 + its row there."""
-    part = next(p for p in get_input_parts(max_players, layout_version=LAYOUT_VERSION) if p.name == "CHOICES")
-    rows = np.zeros(get_input_size(max_players, layout_version=LAYOUT_VERSION), int)
-    rows[part.offset:part.offset + _CHOICES[0] * _CHOICES[1]] = 1 + np.repeat(np.arange(_CHOICES[0]), _CHOICES[1])
+    """For ``interp.measure.hide``: 0 for each slot off the parts by choice, else 1 + its row there."""
+    rows = np.zeros(get_input_size(max_players, layout_version=LAYOUT_VERSION, lay_distances=True), int)
+    for slots in _by_choice(max_players):
+        rows[slots] = 1 + np.arange(len(slots))[:, None]
     return rows
 
 
@@ -477,7 +491,7 @@ def positions_of(sample: Sample, config: TrainingConfig) -> Positions:
     root, ids = game.new_game(players, capacity, 0), np.zeros(game.policy.max_action_size, np.uint16)
     rows = list(sample.rows.copy())
     legal = np.zeros((len(rows), game.policy.unified_dim), bool)
-    table = np.zeros((len(rows), _CHOICES[0]), bool)
+    table = np.zeros((len(rows), int(ChoiceTable3.CHOICE3_ROWS)), bool)
     for i, row in enumerate(rows):
         choices = ids[:game.enumerate_policy_actions(game.scratch_state(root, row), ids)].astype(int)
         legal[i, POLICY_LAYOUT.offsets[_PHASE_OF[sample.kind[i]]] + choices] = True

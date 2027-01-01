@@ -43,7 +43,7 @@ import numpy as np
 from libc.math cimport log1p
 from libc.stdint cimport int16_t, uint8_t, uint16_t, uint32_t, uint64_t
 from libc.stdlib cimport free, malloc
-from libc.string cimport memset
+from libc.string cimport memcpy, memset
 
 from g1889.actions cimport (
     ACTION_BANKRUPT, ACTION_BUY_CORP_TRAIN, ACTION_BUY_IPO, ACTION_BUY_POOL, ACTION_BUY_POOL_TRAIN, ACTION_BUY_PRIVATE,
@@ -80,7 +80,7 @@ from g1889.data.tables cimport (
 )
 from g1889.entities.bank cimport bank_broken, bank_cash
 from g1889.entities.build cimport (
-    BUILD_CAP, LAY_COST, BuildMap, build_distances, build_distances_after, build_from, build_prices,
+    BUILD_CAP, BUILD_NONE, LAY_COST, BuildMap, build_distances, build_distances_after, build_from, build_prices,
     build_token_centers,
 )
 from g1889.entities.corp cimport (
@@ -1617,7 +1617,8 @@ cdef void _fill_player2(GameState state, float* row, int i, const _Context* x, b
 # asked for: the lays on offer (track_offers), and build distance, the D
 # trade-in, what the next purchase takes, how far a share price can still
 # fall, and a token's effects by owner (planning_inputs, whose fills are given
-# a ``_Build3``, NULL without it).
+# a ``_Build3``, NULL without it). Which centers each lay brings closer
+# (lay_distances) is a part of its own after the others, there only if asked for.
 
 cdef enum:
     # GLOBAL: 1-89 are layout 2's
@@ -1694,9 +1695,9 @@ for _i, _slot in enumerate(_PLAYER3_FROM2):
     PLAYER3_FROM2[_i] = _slot
 
 
-cdef int input_size3(int max_players) noexcept nogil:
+cdef int input_size3(int max_players, bint lay_distances) noexcept nogil:
     """The packed vector's length at capacity ``max_players``."""
-    return <int>IN3_PLAYERS + <int>IN3_PER_PLAYER * max_players
+    return <int>IN3_PLAYERS + <int>IN3_PER_PLAYER * max_players + (<int>IN3_LAY_DISTANCES if lay_distances else 0)
 
 
 cdef inline void _copy_slots(float* row, const float* source, const int* slots, int count) noexcept nogil:
@@ -1741,7 +1742,7 @@ def _set_profile3(int skip):
 
 
 cdef int _fill_inputs3(GameState state, GameState a, GameState b, float* out, int num_players,
-                       int max_players, bint offers, bint planning) except -1:
+                       int max_players, bint offers, bint planning, bint lays) except -1:
     """Layout 3's packed vector: the parts and nogil choices in one nogil block,
     falling back to the GIL only for phases that still call ``apply_alone``."""
     cdef _Context x
@@ -1749,6 +1750,7 @@ cdef int _fill_inputs3(GameState state, GameState a, GameState b, float* out, in
     cdef _Build3 distances
     cdef _Build3* build = &distances if planning else NULL
     cdef int handled
+    distances.lays = out + input_size3(max_players, False) if lays else NULL
     with nogil:
         _fill_parts3(state, a, out, num_players, max_players, offers, build, &x, reaches)
         handled = _fill_choices3_nogil(state, a, b, out + <int>IN3_CHOICES, &x, reaches, offers, build, _PROFILE3)
@@ -1767,7 +1769,7 @@ cdef void _fill_parts3(GameState state, GameState scratch, float* out, int num_p
     cdef float* row
     cdef int c, p, r, i
     _prologue2(state, scratch)
-    memset(out, 0, input_size3(max_players) * sizeof(float))
+    memset(out, 0, input_size3(max_players, build != NULL and build.lays != NULL) * sizeof(float))
     x.num_players = num_players
     x.phase = get_decision_phase(state)
     x.game_round = turn_round(state)
@@ -1917,6 +1919,7 @@ cdef struct _Build3:
     uint32_t tokens[7]              # NUM_CORPS: the centers with the corp's tokens
     uint8_t corp[7][25]             # NUM_CORPS x NUM_RCS: each corp's distances
     int revenue[25]                 # each center's now
+    float* lays                     # LAY_DISTANCES, or NULL in a fill without it
 
 
 cdef inline float _closeness(int distance) noexcept nogil:
@@ -2169,6 +2172,7 @@ cdef struct _TrainOption:
 # What one lay or token does to the build distances, against the row's
 # (1889/build-distance-design.md §4.3).
 cdef struct _BuildOutcome:
+    uint8_t corp[25]                # NUM_RCS: the corp's distances after it
     int one                         # the corp's unreached centers brought to 1 lay,
     int two                         # and to 2,
     int closer                      # and brought closer at 3 or more;
@@ -2187,6 +2191,7 @@ cdef void _build_outcome(GameState state, GameState after, int hex, int corp, _B
     cdef uint8_t now[25]            # NUM_RCS
     cdef int a, b, c, r, i, d, before
     memset(o, 0, sizeof(o[0]))
+    memcpy(o.corp, build.corp[corp], sizeof(o.corp))
     build_distances_after(state, after, hex, &build.map, centers)
     for a in range(<int>NUM_RCS):
         for b in range(a):
@@ -2197,6 +2202,8 @@ cdef void _build_outcome(GameState state, GameState after, int hex, int corp, _B
         return                      # no corp's distance has changed
     for c in range(<int>NUM_CORPS):
         build_from(centers, build_token_centers(after, c), now)
+        if c == corp:
+            memcpy(o.corp, now, sizeof(now))
         for r in range(<int>NUM_RCS):
             before, d = build.corp[c][r], now[r]
             if c != corp:
@@ -2224,6 +2231,16 @@ cdef void _fill_build_outcome(float* block, const _BuildOutcome* o) noexcept nog
     block[BD_OTHERS_FARTHER] = o.others_farther / 20.0
     block[BD_PAIRS_CLOSER] = o.pairs_closer / 50.0
     block[BD_PAIRS_FARTHER] = o.pairs_farther / 50.0
+
+
+cdef inline void _fill_lay_distances(const _Build3* build, int k, int corp, const uint8_t* after) noexcept nogil:
+    """Choice ``k``'s row of LAY_DISTANCES, if the fill has it: the change of
+    each center's closeness to ``corp``, whose distances become ``after``."""
+    cdef int r
+    if build.lays == NULL:
+        return
+    for r in range(<int>NUM_RCS):
+        build.lays[k * <int>NUM_RCS + r] = _closeness(after[r]) - _closeness(build.corp[corp][r])
 
 
 cdef inline void _lay_build_outcome(GameState state, GameState scratch, const _LayBase* b, int tile, int rotation,
@@ -2763,9 +2780,9 @@ cdef void _fill_track3(GameState state, GameState scratch, float* table, const _
                        const _Reach* reaches, bint offers, _Build3* build, int skip) noexcept nogil:
     """TRACK's hex rows: the hex's HEX 86-101 slots, its candidates' count
     and lay cost, and each of 18-25 the best of its own over the candidates'
-    TILE outcomes, as of 26-29 with ``build``. With ``offers``, also the best
-    lay's own outcome, and the other corps' runs after it. TRACK_PASS leaves
-    its row zero."""
+    TILE outcomes, as of 26-29 and each center's distance with ``build``. With
+    ``offers``, also the best lay's own outcome, and the other corps' runs
+    after it. TRACK_PASS leaves its row zero."""
     cdef LayCandidate candidates[15]  # MAX_LAY_CANDIDATES
     cdef uint8_t touched[52]        # NUM_HEXES
     cdef bint have_touched = False
@@ -2779,7 +2796,7 @@ cdef void _fill_track3(GameState state, GameState scratch, float* table, const _
     cdef float* row
     cdef float* block
     cdef int num_best = 0
-    cdef int j, k, h, n, tile, rotation, entry, s
+    cdef int j, k, h, n, tile, rotation, entry, s, r
     cdef int route = 0, next_ = 0, hexes = 0, centers = 0, revenue = 0, grown = 0, gained = 0
     cdef bint available = False
     if x.corp < 0:
@@ -2851,15 +2868,19 @@ cdef void _fill_track3(GameState state, GameState scratch, float* table, const _
         if build != NULL and not (skip & P3_TRACK_NO_BUILD):
             nearest.one = nearest.two = nearest.others_farther = 0
             nearest.farther = <int>NUM_RCS
+            memset(nearest.corp, <int>BUILD_NONE, sizeof(nearest.corp))
             for j in range(n):
                 _lay_build_outcome(state, scratch, &base, candidates[j].tile, candidates[j].rotation, build, &distances)
                 nearest.one, nearest.two = max(nearest.one, distances.one), max(nearest.two, distances.two)
                 nearest.farther = min(nearest.farther, distances.farther)
                 nearest.others_farther = max(nearest.others_farther, distances.others_farther)
+                for r in range(<int>NUM_RCS):
+                    nearest.corp[r] = min(nearest.corp[r], distances.corp[r])
             block[TK_BUILD_ONE] = nearest.one / 5.0
             block[TK_BUILD_TWO] = nearest.two / 5.0
             block[TK_BUILD_FARTHER] = nearest.farther / 10.0
             block[TK_BUILD_OTHERS_FARTHER] = nearest.others_farther / 20.0
+            _fill_lay_distances(build, k, x.corp, nearest.corp)
     if num_best and not (skip & P3_NO_OTHERS_RUNS):
         _fill_others_runs(state, scratch, &m, x, best, num_best, blocks)
 
@@ -2927,6 +2948,7 @@ cdef void _fill_lays3(GameState state, GameState scratch, float* table, const _C
         if build != NULL:
             _lay_build_outcome(state, scratch, &base, tile, rotation, build, &distances)
             _fill_build_outcome(block + <int>TL_BUILD, &distances)
+            _fill_lay_distances(build, first + k, x.corp, distances.corp)
     if offers and not (skip & P3_NO_OTHERS_RUNS):
         _fill_others_runs(state, scratch, &m, x, lays, count, blocks)
 
@@ -3140,12 +3162,13 @@ cdef int _check_capacity(int max_players, str func) except -1:
     return 0
 
 
-def get_input_size(int max_players, *, int layout_version):
+def get_input_size(int max_players, *, int layout_version, bint lay_distances=False):
     """The packed vector's length at capacity ``max_players`` (3-5):
-    ``IN3_PLAYERS + IN3_PER_PLAYER * max_players``."""
+    ``IN3_PLAYERS + IN3_PER_PLAYER * max_players``, and ``IN3_LAY_DISTANCES``
+    more with ``lay_distances``."""
     _check_input_layout(layout_version)
     _check_capacity(max_players, "get_input_size")
-    return input_size3(max_players)
+    return input_size3(max_players, lay_distances)
 
 
 def get_num_trunk_rows(int max_players, *, int layout_version):
@@ -3160,13 +3183,13 @@ InputPart = namedtuple('InputPart', ('name', 'offset', 'shape', 'rows'))
 InputPart.__doc__ = """One part of the packed vector: ``shape`` values from ``offset``, row-major
 with the last axis fastest. ``rows`` gives each leading axis's trunk rows as
 ``(first, count)``: one for a row part, two for a pair block, none for the
-choice table."""
+parts with a row a choice, CHOICES and LAY_DISTANCES."""
 
 
-def get_input_parts(int max_players, *, int layout_version):
+def get_input_parts(int max_players, *, int layout_version, bint lay_distances=False):
     """The packed vector's parts in order, as ``InputPart``s, at capacity
-    ``max_players`` (3-5). The offsets chain, and the last part ends at
-    ``get_input_size``."""
+    ``max_players`` (3-5), LAY_DISTANCES last if it has it. The offsets chain,
+    and the last part ends at ``get_input_size``."""
     _check_input_layout(layout_version)
     _check_capacity(max_players, "get_input_parts")
     corps = (<int>TRUNK3_CORP, <int>NUM_CORPS)
@@ -3192,16 +3215,19 @@ def get_input_parts(int max_players, *, int layout_version):
         InputPart('PLAYER_CORP', player_corp, (max_players, <int>NUM_CORPS, <int>CH3_PLAYER_CORP), (players, corps)),
         InputPart('PLAYER_PRIVATE', player_private, (max_players, <int>NUM_PRIVATES, <int>CH3_PLAYER_PRIVATE),
                   (players, privates)),
-    )
+    ) + ((InputPart('LAY_DISTANCES', input_size3(max_players, False), (<int>CHOICE3_ROWS, <int>NUM_RCS), ()),)
+         if lay_distances else ())
 
 
-def fill_inputs(GameState state, float[::1] buffer, int max_players=0, *, int layout_version,
-                bint track_offers=False, bint planning_inputs=False, bint train_price_keep_one=False):
+def fill_inputs(GameState state, float[::1] buffer, int max_players=0, *, int layout_version, bint track_offers=False,
+                bint planning_inputs=False, bint lay_distances=False, bint train_price_keep_one=False):
     """Fill ``buffer``, exactly ``get_input_size(max_players)`` long, with
     ``state``'s packed vector; ``max_players`` 0 is the state's player count.
     ``track_offers`` and ``planning_inputs`` fill the slots that only networks
-    with them read, which are otherwise zero. ``train_price_keep_one``, on here
-    or in ``state``, is the engine option the prices of a train are offered under.
+    with them read, which are otherwise zero. ``lay_distances``, which needs
+    ``planning_inputs``, adds LAY_DISTANCES to the vector, and its length to the
+    buffer's. ``train_price_keep_one``, on here or in ``state``, is the engine
+    option the prices of a train are offered under.
     The refreshed caches are written into the state's row, as the token
     fills write them."""
     cdef int num_players = turn_num_players(state)
@@ -3209,19 +3235,21 @@ def fill_inputs(GameState state, float[::1] buffer, int max_players=0, *, int la
     cdef tuple pair
     _check_input_layout(layout_version)
     max_players = resolve_max_players(num_players, max_players, "fill_inputs")
-    assert buffer.shape[0] == input_size3(max_players), \
-        f"fill_inputs: buffer of {buffer.shape[0]} for {input_size3(max_players)} values"
+    assert planning_inputs or not lay_distances, "fill_inputs: lay_distances needs planning_inputs"
+    assert buffer.shape[0] == input_size3(max_players, lay_distances), \
+        f"fill_inputs: buffer of {buffer.shape[0]} for {input_size3(max_players, lay_distances)} values"
     pair = _scratch3_pair(state)
     state.train_price_keep_one = own or train_price_keep_one
     try:
         _fill_inputs3(state, <GameState>pair[0], <GameState>pair[1], &buffer[0], num_players, max_players, track_offers,
-                      planning_inputs)
+                      planning_inputs, lay_distances)
     finally:
         state.train_price_keep_one = own
 
 
 def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0, *, int layout_version,
-                      bint track_offers=False, bint planning_inputs=False, train_price_keep_one=False):
+                      bint track_offers=False, bint planning_inputs=False, bint lay_distances=False,
+                      train_price_keep_one=False):
     """Fill ``buffer[i]`` from ``state_arrays[i]``: writable raw rows, which
     may mix player counts. ``max_players`` 0 takes the capacity the buffer's
     width gives. Raw rows hold no engine options: ``train_price_keep_one`` is
@@ -3245,10 +3273,11 @@ def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0
         return
     keep_one = np.broadcast_to(np.asarray(train_price_keep_one, np.uint8), n)
     if max_players == 0:
-        max_players = (<int>buffer.shape[1] - <int>IN3_PLAYERS) // <int>IN3_PER_PLAYER
+        max_players = (<int>buffer.shape[1] - input_size3(0, lay_distances)) // <int>IN3_PER_PLAYER
     _check_capacity(max_players, "fill_inputs_batch")
-    assert buffer.shape[0] >= n and buffer.shape[1] == input_size3(max_players), \
-        f"fill_inputs_batch: buffer {(buffer.shape[0], buffer.shape[1])} for {n} rows of {input_size3(max_players)}"
+    assert planning_inputs or not lay_distances, "fill_inputs_batch: lay_distances needs planning_inputs"
+    assert buffer.shape[0] >= n and buffer.shape[1] == input_size3(max_players, lay_distances), \
+        f"fill_inputs_batch: buffer {(buffer.shape[0], buffer.shape[1])} for {n} rows of {input_size3(max_players, lay_distances)}"
     if n > 256:
         ptrs = <int16_t**>malloc(n * sizeof(int16_t*))
         caps = <int*>malloc(n * sizeof(int))
@@ -3276,6 +3305,7 @@ def fill_inputs_batch(list state_arrays, float[:, ::1] buffer, int max_players=0
                     view._data = ptrs[i]
                     view.max_players = cur_cap
                     view.train_price_keep_one = keep_one[i]
+                    distances.lays = &buffer[i, input_size3(max_players, False)] if lay_distances else NULL
                     _fill_parts3(view, a, &buffer[i, 0], turn_num_players(view), max_players, track_offers, build,
                                  &x, reaches)
                     handled = _fill_choices3_nogil(
@@ -3401,6 +3431,7 @@ assert IN3_BUILD_PRICE == IN3_CENTER_CENTER + NUM_RCS * NUM_RCS * CH3_CENTER_CEN
 assert IN3_CHOICES == IN3_BUILD_PRICE + NUM_CORPS * NUM_RCS * CH3_BUILD_PRICE
 assert IN3_PLAYERS == IN3_CHOICES + CHOICE3_ROWS * CHOICE3_WIDTH
 assert IN3_PER_PLAYER == TW3_PLAYER + NUM_CORPS * CH3_PLAYER_CORP + NUM_PRIVATES * CH3_PLAYER_PRIVATE
+assert IN3_LAY_DISTANCES == CHOICE3_ROWS * NUM_RCS
 assert <int>TRUNK3_GLOBAL == 0 and TRUNK3_CORP == 1 and TRUNK3_PRIVATE == TRUNK3_CORP + NUM_CORPS
 assert TRUNK3_CENTER == TRUNK3_PRIVATE + NUM_PRIVATES and TRUNK3_PLAYER == TRUNK3_CENTER + NUM_RCS
 assert <int>CHOICE3_ROWS == <int>MAX_ACTION_SIZE and CHOICE3_SHARED == CHOICE3_ROTATION + 1

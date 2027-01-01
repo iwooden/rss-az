@@ -13,6 +13,7 @@ from torch.nn import functional as F
 from torch.nn.utils import parameters_to_vector
 
 from games import get_game
+from nn.model_contract import OPTIONAL_INPUTS
 from train.optimizers import BatchedMuon
 from train.ppo.config import PPOConfig
 from train.ppo.learner import FinalResults, Learner, Rollout, advantages, forward, keep_chances
@@ -342,6 +343,7 @@ def test_config_checks():
 @pytest.mark.gpu
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
 def test_an_iteration_on_the_gpu(config, dtype):
+    config = dataclasses.replace(config, **dict.fromkeys(OPTIONAL_INPUTS, True))
     ppo = tiny_ppo(num_envs=64, rollout_steps=16, minibatch_size=128, amp_dtype=dtype)
     device = torch.device("cuda")
     learner = Learner(config, ppo, device)
@@ -358,6 +360,7 @@ def test_an_iteration_on_the_gpu(config, dtype):
 @pytest.mark.parametrize("value_targets", ["gae", "final"])
 def test_compiled_updates_are_the_plain_ones(config, value_targets):
     """From one rollout, the same weights up to rounding, under the same names."""
+    config = dataclasses.replace(config, **dict.fromkeys(OPTIONAL_INPUTS, True))
     device = torch.device("cuda")
     ppo = tiny_ppo(num_envs=64, rollout_steps=16, minibatch_size=128, value_targets=value_targets)
     torch.manual_seed(0)

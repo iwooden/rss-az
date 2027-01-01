@@ -90,7 +90,7 @@ def _setup(directory: Path) -> tuple[TrainingConfig, PPOConfig, str]:
     """A student's config and its teacher, which reads the lays on offer, that the
     student does not, and none of the inputs that the student reads."""
     config = tiny_config(num_workers=2, num_epochs=1, weight_decay=0.0, checkpoint_interval=1, dividend_record=True,
-                         planning_inputs=True, skip_repeats=True, auction_pass_limit=3,
+                         planning_inputs=True, lay_distances=True, skip_repeats=True, auction_pass_limit=3,
                          checkpoint_dir=str(directory / "ppo"), tensorboard_dir=str(directory / "runs"))
     ppo = tiny_ppo(num_envs=32, rollout_steps=24, minibatch_size=48, iterations_per_epoch=1, certainty_cap=100,
                    eval_games=2, eval_positions=["q4"], **LATE_STARTS)

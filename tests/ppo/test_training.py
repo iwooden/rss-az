@@ -291,8 +291,11 @@ def test_a_match_cancels_the_lead_its_positions_give(config, players, a_seats):
     assert result.value == pytest.approx(0, abs=1e-6) and result.standard_error == pytest.approx(0, abs=1e-6)
 
 
-@pytest.mark.parametrize("option, count, pairs", [("dividend_record", 2, 0), ("track_offers", 4, 0), ("planning_inputs", 8, 25)])
-def test_networks_with_and_without_optional_inputs_play_a_match(config, option, count, pairs):
+@pytest.mark.parametrize("options, count, pairs", [
+    (["dividend_record"], 2, 0), (["track_offers"], 4, 0), (["planning_inputs"], 8, 25),
+    (["planning_inputs", "lay_distances"], 8, 25),
+])
+def test_networks_with_and_without_optional_inputs_play_a_match(config, options, count, pairs):
     """Each reads the same vectors, which hold what either needs, and takes from them what its config says."""
     seen: dict[int, bool] = {}
     players = []
@@ -302,7 +305,7 @@ def test_networks_with_and_without_optional_inputs_play_a_match(config, option, 
         seen[width] = seen.get(width, False) or bool(inputs[0][..., 75:75 + count].any())
 
     for read in (False, True):
-        own = dataclasses.replace(config, **{option: read})
+        own = dataclasses.replace(config, **dict.fromkeys(options, read))
         model = create_model(own).eval()
         model.get_submodule("row_proj.CORP").register_forward_pre_hook(look)
         players.append(Player(str(read), model, own))

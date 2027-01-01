@@ -37,6 +37,12 @@ follow the contract's tables, as v1's raw slots follow layout 2's.
   leaves out what repeats another input or is always zero. A network can start
   from one with fewer options and plays as that one did until it trains
   (``weights_from``, ``python -m train.ppo --init``).
+- **The lays' distances** (``lay_distances``) are a part after all the others,
+  which only an input for a network with the option has: how much closer each
+  choice brings the decision corp to each center. The choice head adds the final
+  rows of those centers to ``h_k``, each weighted by what the new distance is worth
+  less what the old one is, a learned number for each distance. A network without
+  the option reads the vector up to there.
 
 The trunk's block, the value head, zero-sum values, initialization, and the
 optimizer routing are v1's. The file stands alone, as v1's does beside v0's.
@@ -107,6 +113,9 @@ _PLANNING_PHASE_SLOTS = {
     int(K.DPHASE_TOKEN): range(5, 18),
     int(K.DPHASE_DIVIDEND): range(7, 8),
 }
+# ``lay_distances``: the part with a row a choice and a column a center, the change
+# of its closeness to the decision corp, CORP x CENTER 3.
+_LAY_DISTANCES = "LAY_DISTANCES"
 # The dividend record's slots: dividends withheld and paid, by the corp and as president.
 _DIVIDEND_RECORD = {"CORP": range(76, 78), "PLAYER": range(20, 22)}
 # The slots of the lays on offer: each corp's, and the track phases' last ones.
@@ -237,6 +246,9 @@ class TransformerConfig:
     track_offers: bool = False
     # Read what helps to plan ahead, the same way (ModelInputSpec.planning_inputs).
     planning_inputs: bool = False
+    # Read how much closer each lay brings the corp to each center, which lengthens
+    # the vector (ModelInputSpec.lay_distances). Needs planning_inputs.
+    lay_distances: bool = False
     # Leave out the slots that repeat another or are always zero.
     skip_repeats: bool = False
     # Training-only auxiliary head predicting normalized zero-sum net-worth
@@ -254,6 +266,7 @@ class TransformerConfig:
         )
         for option in INPUT_OPTIONS:
             assert isinstance(getattr(self, option), bool), f"{option} must be bool, got {getattr(self, option)!r}"
+        assert self.planning_inputs or not self.lay_distances, "lay_distances needs planning_inputs"
         assert isinstance(self.aux_nw_head, bool), (
             f"aux_nw_head must be bool, got {self.aux_nw_head!r}"
         )
@@ -265,7 +278,7 @@ class TransformerConfig:
         assert self.d_model % self.num_heads == 0, (
             f"d_model {self.d_model} must be divisible by num_heads {self.num_heads}"
         )
-        object.__setattr__(self, "_input_size", packed_input_size(self.num_players))
+        object.__setattr__(self, "_input_size", packed_input_size(self.num_players, lay_distances=self.lay_distances))
         object.__setattr__(
             self, "_num_trunk_rows", int(get_num_trunk_rows(self.num_players, layout_version=INPUT_LAYOUT_VERSION)),
         )
@@ -281,10 +294,10 @@ class TransformerConfig:
         return self._num_trunk_rows
 
 
-def packed_input_size(max_players: int) -> int:
+def packed_input_size(max_players: int, *, lay_distances: bool = False) -> int:
     """The packed vector's length at capacity ``max_players``: what
     ``nn.get_model_input_spec`` reports as the spec's ``input_size``."""
-    return int(get_input_size(max_players, layout_version=INPUT_LAYOUT_VERSION))
+    return int(get_input_size(max_players, layout_version=INPUT_LAYOUT_VERSION, lay_distances=lay_distances))
 
 
 # ---------------------------------------------------------------------------
@@ -330,10 +343,11 @@ class _Layout:
     num_trunk_rows: int
 
 
-def _layout(max_players: int) -> _Layout:
+def _layout(max_players: int, lay_distances: bool = False) -> _Layout:
     """The parts at capacity ``max_players``, and the structure they imply:
-    row parts have one trunk range, pair blocks two, the choice table none."""
-    exported = get_input_parts(max_players, layout_version=INPUT_LAYOUT_VERSION)
+    row parts have one trunk range, pair blocks two, the parts with a row a
+    choice none."""
+    exported = get_input_parts(max_players, layout_version=INPUT_LAYOUT_VERSION, lay_distances=lay_distances)
     parts = {p.name: _Part(int(p.offset), tuple(int(n) for n in p.shape)) for p in exported}
     rows = {p.name: (int(p.rows[0][0]), int(p.rows[0][1])) for p in exported if len(p.rows) == 1}
     by_range = {first_count: name for name, first_count in rows.items()}
@@ -351,7 +365,7 @@ def _layout(max_players: int) -> _Layout:
         assert len(p.rows) in (0, 1, 2), f"part {p.name} has {len(p.rows)} trunk ranges"
         for (_, count), extent in zip(p.rows, p.shape, strict=False):
             assert count == extent, f"part {p.name}: {count} trunk rows for an axis of {extent}"
-    assert offset == get_input_size(max_players, layout_version=INPUT_LAYOUT_VERSION), "parts do not fill the input"
+    assert offset == packed_input_size(max_players, lay_distances=lay_distances), "parts do not fill the input"
     first = 0
     for name in row_types:  # the row types tile the trunk
         assert rows[name][0] == first, f"row type {name} starts at {rows[name][0]}, expected {first}"
@@ -360,8 +374,12 @@ def _layout(max_players: int) -> _Layout:
     assert first == num_trunk_rows, f"row types cover {first} of {num_trunk_rows} trunk rows"
     for name in pairs:
         assert len(parts[name].shape) == 3, f"pair block {name} has shape {parts[name].shape}"
-    assert [p.name for p in exported if not p.rows] == [_CHOICES], "the choice table is the one part off the trunk"
+    by_choice = [_CHOICES] + [_LAY_DISTANCES] * lay_distances
+    assert [p.name for p in exported if not p.rows] == by_choice, f"the parts off the trunk are {by_choice}"
     assert parts[_CHOICES].shape == (int(ChoiceTable3.CHOICE3_ROWS), int(ChoiceTable3.CHOICE3_WIDTH))
+    if lay_distances:
+        assert exported[-1].name == _LAY_DISTANCES, "the networks without it read up to it"
+        assert parts[_LAY_DISTANCES].shape == (int(ChoiceTable3.CHOICE3_ROWS), rows["CENTER"][1])
     assert int(ChoiceTable3.CHOICE3_PHASE) + int(ChoiceTable3.CHOICE3_PHASE_WIDTH) == int(ChoiceTable3.CHOICE3_WIDTH)
     for block, channel in _BUILD_DISTANCE_CHANNELS.items():
         assert channel == parts[block].shape[-1] - 1, f"build distance is {block}'s last channel"
@@ -535,7 +553,9 @@ class G1889TransformerNet(nn.Module):
         super().__init__()
         self.cfg = cfg
         d = cfg.d_model
-        layout = _layout(cfg.num_players)
+        layout = _layout(cfg.num_players, cfg.lay_distances)
+        # An input that serves networks with lay_distances too is this long.
+        self._longest_input = packed_input_size(cfg.num_players, lay_distances=True)
         self._layout = layout
         parts = layout.parts
 
@@ -668,6 +688,11 @@ class G1889TransformerNet(nn.Module):
         # The MLP over [g, a, c, s, h_k]: one GELU hidden layer of the trunk's width.
         self.choice_hidden = nn.Linear(5 * d, d)
         self.choice_out = nn.Linear(d, 1)
+        # What it is worth to a corp to be 0-5 lays from a center, or farther, by
+        # which lay_distances weights the centers' rows in h_k.
+        if cfg.lay_distances:
+            self.distance_worth = nn.Embedding(_CLOSENESS_LAYS + 1, 1)
+            self.lay_center_proj = nn.Linear(d, d, bias=False)
 
         # --- Value head: v1's, applied per player row ---
         self.value_head = nn.Sequential(
@@ -888,6 +913,18 @@ class G1889TransformerNet(nn.Module):
             + self._named_topmost[phase_idx].unsqueeze(-1) * topmost.unsqueeze(1)
         ) * scale[:, None, None]
 
+    def _lay_term(self, tokens: torch.Tensor, parts: dict[str, torch.Tensor]) -> torch.Tensor:
+        """``(B, rows, d)``: the projected CENTER rows, each weighted by what the
+        choice does to its distance from the decision corp, the worth of the new
+        one less that of the old. Zero for a choice that moves no center."""
+        corp = parts["CORP"][..., _CORP_DECISION, None]  # (B, corps, 1), one-hot
+        now = (parts["CORP_CENTER"][..., _BUILD_DISTANCE_CHANNELS["CORP_CENTER"]] * corp).sum(1, keepdim=True)
+        closeness = torch.cat([now, now + parts[_LAY_DISTANCES]], dim=1)  # (B, 1 + rows, centers)
+        lays = (_CLOSENESS_LAYS * (1 - closeness)).round().long().clamp(0, _CLOSENESS_LAYS)
+        worth = _match(self.distance_worth.weight.T, tokens).expand(len(lays), -1).gather(1, lays.flatten(1)).view_as(lays)
+        first, count = self._layout.rows["CENTER"]
+        return torch.bmm(worth[:, 1:] - worth[:, :1], self.lay_center_proj(tokens[:, first:first + count]))
+
     def _choice_logits(
         self,
         tokens: torch.Tensor,
@@ -970,6 +1007,8 @@ class G1889TransformerNet(nn.Module):
                 padding_idx=0,
             )
         )
+        if self.cfg.lay_distances:
+            h = h + self._lay_term(tokens, parts)
         # The MLP's first layer on [context, h_k], the context's part once a state.
         split = context.shape[-1]
         hidden = (
@@ -991,6 +1030,8 @@ class G1889TransformerNet(nn.Module):
             inputs: ``(batch, cfg.input_size)`` packed layout-3 vectors, fp16 or
                 fp32. They are read as fp32, which holds fp16 exactly; under
                 autocast the projections and trunk run in the autocast dtype.
+                At a table with networks that have ``lay_distances``, one that
+                does not is given their longer vectors, and reads its own part.
             legal_mask: ``(batch, unified_dim)`` bool tensor. ``True`` marks a
                 slot legal; illegal slots are masked to ``-1e9``. Only a
                 caller's scratch row, whose output it drops, may be all false.
@@ -1017,13 +1058,13 @@ class G1889TransformerNet(nn.Module):
             # Dynamo/Inductor cannot decide u0 == u1 or Eq(K * u0, 0).
             torch._check(inputs.shape[0] >= 1)
             torch._check(legal_mask.shape[0] == inputs.shape[0])
-        assert tuple(inputs.shape) == (inputs.shape[0], self.cfg.input_size), (
+        assert inputs.dim() == 2 and inputs.shape[1] in (self.cfg.input_size, self._longest_input), (
             f"inputs shape must be (batch, {self.cfg.input_size}); got {tuple(inputs.shape)}"
         )
         assert tuple(legal_mask.shape) == (inputs.shape[0], POLICY_LAYOUT.unified_dim), (
             f"legal_mask shape must be (batch, {POLICY_LAYOUT.unified_dim}); got {tuple(legal_mask.shape)}"
         )
-        raw = inputs.float()
+        raw = inputs[:, :self.cfg.input_size].float()
         parts = self._parts(raw)
         tile_embeds = self.tile_proj(self._tile_table)
         tokens = self._encode(raw, parts=parts, tile_embeds=tile_embeds)
@@ -1102,8 +1143,8 @@ class G1889TransformerNet(nn.Module):
         """Input projections and final head Linears.
 
         Muon targets hidden-layer matrices, so the trainer keeps these on
-        AdamW. ``named_proj``, which reads the trunk's final rows, and the
-        heads' hidden layers stay Muon-eligible. ``choice_phase_weight`` (W)
+        AdamW. ``named_proj`` and ``lay_center_proj``, which read the trunk's
+        final rows, and the heads' hidden layers stay Muon-eligible. ``choice_phase_weight`` (W)
         reads raw choice features; it is 3-D, with ``skip_repeats`` too, which the
         trainer keeps on AdamW with decay whatever this list holds.
         """
@@ -1142,6 +1183,12 @@ class G1889TransformerNet(nn.Module):
                 weight = weight.flatten(0, 1) if name == "choice_phase_weight" else weight.movedim(-1, 0)
                 weight[[i for i, column in enumerate(columns) if column.planning]] = 0
             self.hex_embed.weight[0] = 0  # code 0: no hex
+        if self.cfg.lay_distances:
+            # No part in the scores at first, but the projection learns from the first
+            # step: the worth of a distance starts as its closeness.
+            nn.init.zeros_(self.lay_center_proj.weight)
+            with torch.no_grad():
+                self.distance_worth.weight[:, 0] = 1 - torch.arange(_CLOSENESS_LAYS + 1) / _CLOSENESS_LAYS
 
     @torch.no_grad()
     def weights_from(self, weights: dict[str, torch.Tensor], cfg: TransformerConfig | TrainingConfig,
@@ -1165,19 +1212,24 @@ class G1889TransformerNet(nn.Module):
                 for to, factor in ({place: 1.0} if place in index else self._repeated(place)).items():
                     new[index[to]] += factor * weight
             weights[name] = new.view_as(self.choice_phase_weight) if of_choices else new.movedim(0, -1).contiguous()
+        if self.cfg.lay_distances and not cfg.lay_distances:
+            weights |= {"distance_worth.weight": self.distance_worth.weight,
+                        "lay_center_proj.weight": torch.zeros_like(self.lay_center_proj.weight)}
         return weights
 
     @torch.no_grad()
     def optional_inputs_filled(self, inputs: torch.Tensor) -> dict[str, tuple[int, int]]:
         """Of each option's inputs that this network reads, how many are nonzero
         somewhere in these rows, and how many there are. A slot counts once for all
-        its row type's rows, a pair block's channel once, and a choice slot at each
-        phase that has it, over that phase's decisions."""
+        its row type's rows, a pair block's channel once, a choice slot at each
+        phase that has it, over that phase's decisions, and a center of the lays'
+        distances once."""
         parts = self._parts_of(inputs)
         phase = parts["GLOBAL"][:, 0, _GLOBAL_PHASE:_GLOBAL_PHASE + self._num_phases].argmax(1)
-        cfg = replace(self.cfg, skip_repeats=True)  # else it has places of planning_inputs without the option
+        # Without skip_repeats it has places of planning_inputs without the option.
+        cfg = replace(self.cfg, skip_repeats=True, lay_distances=False)
         reads, filled = _reads(self._layout, cfg), {}
-        for option in ("dividend_record", *OPTIONAL_INPUTS):
+        for option in ("dividend_record", "track_offers", "planning_inputs"):
             if not getattr(cfg, option):
                 continue
             without = _reads(self._layout, replace(cfg, **{option: False}))
@@ -1190,6 +1242,9 @@ class G1889TransformerNet(nn.Module):
                     choices = parts[_CHOICES][phase == p][..., self._features]
                     values += [choices[..., s] for s in added]
             filled[option] = sum(bool(v.any()) for v in values), len(values)
+        if self.cfg.lay_distances:
+            centers = parts[_LAY_DISTANCES].flatten(0, 1).any(0)
+            filled["lay_distances"] = int(centers.sum()), len(centers)
         return filled
 
     def _repeated(self, place: tuple[str | int, ...]) -> dict[tuple[str | int, ...], float]:
@@ -1207,7 +1262,7 @@ def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889Transforme
     """The loader's entry point: the model of ``config``'s sizes for ``spec``."""
     assert spec.game == "1889", f"nn/transformer-1889-v2.py runs game 1889, not {spec.game!r}"
     assert spec.layout_version == INPUT_LAYOUT_VERSION, f"layout {spec.layout_version}, not {INPUT_LAYOUT_VERSION}"
-    assert spec.input_size == packed_input_size(spec.num_players), (
+    assert spec.input_size == packed_input_size(spec.num_players, lay_distances=spec.lay_distances), (
         f"input_size {spec.input_size} for {spec.num_players} players"
     )
     assert spec.num_tokens == 0 and spec.token_dim == 0, (
@@ -1225,6 +1280,7 @@ def build_model(config: TrainingConfig, spec: ModelInputSpec) -> G1889Transforme
         dividend_record=config.dividend_record,
         track_offers=config.track_offers,
         planning_inputs=config.planning_inputs,
+        lay_distances=config.lay_distances,
         skip_repeats=config.skip_repeats,
         aux_nw_head=bool(getattr(config, "aux_nw_loss_weight", 0.0) > 0.0),
     ))

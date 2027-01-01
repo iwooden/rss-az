@@ -246,6 +246,10 @@ class TrainingConfig:
     # fall, and what a token costs the rivals and the president's other corps. Off,
     # the inputs' slots for it stay zero.
     planning_inputs: bool = False
+    # nn/transformer-1889-v2.py reads how much closer each track lay brings the corp
+    # to each revenue center (token-data-1889.md, "The lays' distances"). Needs
+    # planning_inputs. Off, the inputs don't hold it.
+    lay_distances: bool = False
     # nn/transformer-1889-v2.py skips the input slots that repeat another or are
     # always zero (token-data-1889.md, "Repeated slots"). Off, it reads them all.
     skip_repeats: bool = False
@@ -545,10 +549,12 @@ class TrainingConfig:
             raise ValueError(
                 f"zero_sum_values must be bool, got {self.zero_sum_values!r}"
             )
-        for name in ("dividend_record", "track_offers", "planning_inputs", "skip_repeats"):
+        for name in ("dividend_record", "track_offers", "planning_inputs", "lay_distances", "skip_repeats"):
             value = getattr(self, name)
             if not isinstance(value, bool) or value and self.game != "1889":
                 raise ValueError(f"{name} must be bool, and off but for game '1889', got {value!r}")
+        if self.lay_distances and not self.planning_inputs:
+            raise ValueError("lay_distances needs planning_inputs")
         if self.d_model < 1:
             raise ValueError(f"d_model must be >= 1, got {self.d_model}")
         if self.d_proj < 1:

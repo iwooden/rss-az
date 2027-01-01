@@ -156,11 +156,11 @@ class VecEnv:
         sources = [opening_weight, *(weight for _, weight in starts)]
         if min(sources) < 0 or not sum(sources) > 0:
             raise ValueError(f"start weights must be >= 0 and not all 0, got {sources}")
-        assert game.input_size is not None
         self.num_envs, self.num_workers, self.groups = num_envs, num_workers, groups
         self.group_size = num_envs // groups
         self.state_size = game.state_size(max_players)
-        self.input_size = game.input_size(max_players, layout_version=self.layout_version)
+        input_spec = get_model_input_spec(config)
+        self.input_size = input_spec.input_size
         for rows, _ in starts:
             self._check_starts(rows)
         n, i32 = num_envs, "int32"
@@ -224,7 +224,7 @@ class VecEnv:
             offsets.append(offsets[-1] + len(rows))
         shared = dict(
             config=config.to_json(), spec=spec, size=size, fd=fd, groups=groups, group_size=self.group_size,
-            seed=seed, fill_options=get_model_input_spec(config).fill_options, player_counts=list(counts),
+            seed=seed, fill_options=input_spec.fill_options, player_counts=list(counts),
             player_count_weights=weights, source_weights=sources, start_offsets=offsets, side_options=list(side_options),
             envs_per_start=envs_per_start, cast=cast, drawn=len(personalities), own=own, opponents=seatings, tables=tables,
             opponent_draw=opponent_draw, log_temperatures=[math.log(t) for t in opponent_temperature],

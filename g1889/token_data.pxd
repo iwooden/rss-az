@@ -115,7 +115,8 @@ cpdef enum ChoiceTable3:
 
 # The parts' offsets. The players' three parts come last, each max_players
 # long: PLAYER rows at IN3_PLAYERS, PLAYER x CORP after them, then PLAYER x
-# PRIVATE, so every other offset is the same at every capacity.
+# PRIVATE, so every other offset is the same at every capacity. Only a fill with
+# lay_distances has LAY_DISTANCES after them.
 cpdef enum InputOffset3:
     IN3_GLOBAL = 0
     IN3_CORP = 135
@@ -128,6 +129,7 @@ cpdef enum InputOffset3:
     IN3_CHOICES = 2944
     IN3_PLAYERS = 5520
     IN3_PER_PLAYER = 57             # TW3_PLAYER + NUM_CORPS * 3 + NUM_PRIVATES * 2
+    IN3_LAY_DISTANCES = 1150        # the length of that part, CHOICE3_ROWS x NUM_RCS
 
 # ``get_named_rows``' entries besides a trunk row.
 cpdef enum NamedRow3:
@@ -137,7 +139,7 @@ cpdef enum NamedRow3:
 cpdef int get_num_tokens(int max_players) noexcept nogil
 cpdef int get_token_dim(int layout_version) except -1
 cpdef object get_token_widths(int max_players, int layout_version)
-cdef int input_size3(int max_players) noexcept nogil
+cdef int input_size3(int max_players, bint lay_distances) noexcept nogil
 
 # Shared with the relation fills: the prologue, the player-count checks
 # (3 <= num_players <= max_players <= 5; max_players 0 is the row's count),

@@ -53,7 +53,7 @@ def checkpoints(tmp_path_factory) -> dict[str, Path]:
         "v2": V2_CONFIG,
         "v2b": V2B_CONFIG,
         "record": dataclasses.replace(V2B_CONFIG, dividend_record=True),
-        "offers": dataclasses.replace(V2B_CONFIG, track_offers=True, planning_inputs=True),
+        "offers": dataclasses.replace(V2B_CONFIG, track_offers=True, planning_inputs=True, lay_distances=True),
     }
     for seed, (name, config) in enumerate(configs.items()):
         torch.manual_seed(seed)

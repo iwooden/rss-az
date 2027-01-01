@@ -152,10 +152,10 @@ class Game:
     # Packed layouts' model inputs: one float32 vector a state, no token rows
     # and no relations. A game without them leaves these empty.
     packed_layouts: frozenset[int] = frozenset()
-    # (max_players, *, layout_version) -> the vector's length
+    # (max_players, *, layout_version, lay_distances=False) -> the vector's length
     input_size: Callable[..., int] | None = None
-    # (state, float32 (input_size,) buf, max_players=0, *, layout_version); 1889's
-    # also takes track_offers=False and planning_inputs=False (ModelInputSpec.fill_options)
+    # (state, float32 (input_size,) buf, max_players=0, *, layout_version); 1889's also
+    # takes the options of nn.model_contract.OPTIONAL_INPUTS (ModelInputSpec.fill_options)
     fill_inputs: Callable[..., None] | None = None
     # (rows, float32 (n, input_size) buf, max_players=0, *, layout_version), and the same
     fill_inputs_batch: Callable[..., None] | None = None

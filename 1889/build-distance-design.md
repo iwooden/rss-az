@@ -4,7 +4,9 @@
 5 have it. Layout 3 shows it to a network with `planning_inputs`:
 [`token-data-1889.md`](../token-data-1889.md), "The planning inputs", gives the
 slots, in place of Section 4's, and `nn/transformer-1889-v2.py` reads them, in
-place of Section 6. It was built without waiting for Section 9's tests. **What
+place of Section 6. It was built without waiting for Section 9's tests. Since
+2026-12-31 a network can also see which centers a lay brings closer
+(`lay_distances`; 4.3, 4.4, and item 4 of Section 8). **What
 the engine module adds to the design,** or does otherwise:
 
 - **What a route costs.** The search counts the price of the lays beside their
@@ -232,6 +234,12 @@ with D_c after it. Slot 102 already counts the centers the lay reaches.
 
 The candidate head reads 109-117 raw, with 99-108.
 
+**Changed 2026-12-31.** 109-113 count centers and don't say which. Layout 3 now
+has an optional part, `LAY_DISTANCES`, with the change in the corp's closeness to
+each of the 25 centers, for every lay on offer
+([`token-data-1889.md`](../token-data-1889.md), "The lays' distances"). The search
+after each lay had found those distances all along, and only the counts were kept.
+
 ### 4.4 HEX, layout 3 (110)
 
 At TRACK, over the decision corp's lay candidates on the hex (HEX 102 counts
@@ -246,6 +254,9 @@ them); zero elsewhere and at hexes with none.
 | 109 | the most centers of other corps a candidate here puts farther /20 |
 
 `track_hex` reads 105-109 raw, with 92-102.
+
+`LAY_DISTANCES` (4.3) has TRACK's rows too: for each center, the best that any lay
+on the hex does for it.
 
 **This part is optional and the dearest** (Section 7). TRACK shows no outcome
 today; search finds it by expanding TILE one ply down, and would find these
@@ -335,7 +346,15 @@ Settled with the user on 2026-11-10:
 2. Only lays legal in the current phase count.
 3. A full city stops every path; corps compose through their token cities.
 4. No hex-to-center relation: it would add about 470 records a state at 3
-   lays. HEX and CANDIDATE summaries carry a lay's effect.
+   lays. HEX and CANDIDATE summaries carry a lay's effect. **Changed
+   2026-12-31:** the summaries hide which centers a lay helps, and that is often
+   the choice. In 915 track decisions, 64% of the choices of a hex and 31% of
+   those of a tile had lays on offer that bring different unreached centers
+   closer. In 12% of the choices of a hex, one had its only gain at 3 lays or
+   more, which its row doesn't show at all. There is still no relation: the
+   trunk sees no more than before, and the choice head reads the 25 changes of
+   each choice beside the centers' final rows. It is the option `lay_distances`,
+   1,150 more values a state, and next to no time.
 5. Nothing is built or sent to the 5090 until Section 9's first gate.
 
 ## 9. Before building, and how to judge it

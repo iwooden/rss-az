@@ -49,7 +49,7 @@ def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
     opponent plays batches of a fixed size, one reads the dividend record and the
     optional inputs, which the run does not but its inputs hold for it, and one
     has no weight."""
-    configs = [dataclasses.replace(config, dividend_record=read, track_offers=read, planning_inputs=read)
+    configs = [dataclasses.replace(config, dividend_record=read, track_offers=read, planning_inputs=read, lay_distances=read)
                for read in (False, True, False)]
     ppo = tiny_ppo(
         num_envs=48, rollout_steps=400, opening_weight=0.1, starts=[("g1889/data/human_starts_v3_train.npz", 0.9)],
@@ -64,7 +64,7 @@ def test_an_opponent_plays_every_seat_but_one(config, tmp_path):
     finally:
         rollout.close()
     corps = rollout.inputs[..., IN3_CORP:IN3_PRIVATE].unflatten(-1, (D.NUM_CORPS, TW3_CORP))
-    assert (corps[..., 78:90] > 0).any((0, 1, 2)).all()
+    assert (corps[..., 78:90] > 0).any((0, 1, 2)).all() and rollout.inputs[..., 5805:].any()
     tables = torch.arange(48) % 24 < 12
     assert rollout.own[:, ~tables].all()
     results, favorite, seats, played = [], [], set(), set()
@@ -238,7 +238,7 @@ def test_an_opponent_moves_as_it_was_trained_to(tmp_path):
 
 def test_a_run_with_opponents(tmp_path, capsys):
     """End to end, reading the dividend record and the optional inputs, from a network that does not and against it."""
-    reads = dict.fromkeys(("dividend_record", "track_offers", "planning_inputs", "skip_repeats"), True)
+    reads = dict.fromkeys(("dividend_record", "track_offers", "planning_inputs", "lay_distances", "skip_repeats"), True)
     config = tiny_config(num_epochs=1, num_workers=2, checkpoint_interval=1, **reads, checkpoint_dir=str(tmp_path / "run"), tensorboard_dir=str(tmp_path / "runs"))
     path = _checkpoint(tmp_path, dataclasses.replace(config, **dict.fromkeys(reads, False)))
     ppo = tiny_ppo(num_envs=16, rollout_steps=50, minibatch_size=64, iterations_per_epoch=4, value_targets="final",
@@ -250,6 +250,7 @@ def test_a_run_with_opponents(tmp_path, capsys):
     # It has begun to read them: CORP 70-89, the last of its own slots, from 1.
     read = learner.model.get_parameter("row_proj.CORP.weight")[:, 69:89].detach().abs().amax(0)
     assert 0 < float(read.min()) and float(read.max()) < 0.1
+    assert 0 < float(learner.model.get_parameter("lay_center_proj.weight").abs().max()) < 0.1
     refused = dataclasses.replace(config, skip_repeats=False, checkpoint_dir=str(tmp_path / "other"))
     with pytest.raises(ValueError, match="this run needs skip_repeats too"):
         train(refused, ppo, CPU, init=str(tmp_path / "run" / "checkpoint_epoch_0000.pt"))
@@ -303,13 +304,13 @@ def test_a_strong_pull_brings_the_policy_to_the_anchor(config, tmp_path):
 def test_the_games_inputs_serve_an_anchor_that_reads_more(config, tmp_path):
     options: dict[str, Any] = dict(opening_weight=0, starts=[("g1889/data/human_starts_v3_train.npz", 1)], num_envs=32)
     for reads in (False, True):
-        anchor = _checkpoint(tmp_path, dataclasses.replace(config, planning_inputs=reads), int(reads))
+        anchor = _checkpoint(tmp_path, dataclasses.replace(config, planning_inputs=reads, lay_distances=reads), int(reads))
         rollout = Rollout(config, tiny_ppo(**options, anchor=anchor), CPU, seed=0)
         try:
             for g in range(2):
                 rollout.env.wait(g)
             corps = rollout.env.inputs[:, IN3_CORP:IN3_PRIVATE].reshape(32, D.NUM_CORPS, TW3_CORP)
-            assert (corps[..., 82:90] > 0).any() == reads
+            assert (corps[..., 82:90] > 0).any() == reads == (rollout.env.input_size == 6955)
         finally:
             rollout.close()
     with pytest.raises(ValueError, match="different inputs"):
