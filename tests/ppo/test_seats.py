@@ -15,8 +15,10 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 
 import g1889.constants as K
 from g1889.entities.turn import TURN
+from games.g1889_ppo import STAT_NAMES
 from games.g1889_starts import load_start_positions, save_start_positions
 from games.g1889_tournament import SEAT_OPTIONS
+from mcts.evaluator import compute_terminal_values
 from train.ppo.__main__ import train
 from train.ppo.learner import Learner, Rollout, forward, opponent_metrics
 from train.ppo.vec_env import VecEnv
@@ -26,6 +28,7 @@ from tests.ppo.test_opponents import _checkpoint
 from tests.ppo.test_personalities import MAX_PLAYERS, _copy, _decisions, _engine_moves
 
 CPU = torch.device("cpu")
+STAT = {name: k for k, name in enumerate(STAT_NAMES)}
 HUMANS = "g1889/data/human_starts_v3_train.npz"
 
 
@@ -233,6 +236,30 @@ def test_a_run_s_own_floater_trains_before_and_after_it_floats(config):
     assert min(seen["open"], seen["after"]) > 20, seen
 
 
+def test_a_run_s_own_goal_is_what_its_results_count():
+    """The same games either way, and only there: the config, which matches and searches read, keeps the usual results."""
+    config = tiny_config()
+    ended = []
+    for goal in ("finish", "first", "not last"):
+        with VecEnv(config, num_envs=32, num_workers=4, seed=3, own_goal=goal) as env:
+            rng, games = np.random.default_rng(0), []
+            while len(games) < 10:
+                for g in range(env.groups):
+                    env.wait(g)
+                    s = env.slice(g)
+                    for i in s.start + np.flatnonzero(env.done[s]):
+                        n = int(env.stats[i][STAT["num_players"]])
+                        scores = env.net_worths[i, :n].tolist()
+                        want = compute_terminal_values(scores, n, config.terminal_blend, config.terminal_rank_tau,
+                                                       config.terminal_margin_scale, goal)
+                        np.testing.assert_array_equal(env.terminal_values[i, :n], want)
+                        games.append(scores)
+                    env.actions[s] = random_actions(env.legal[s], rng)
+                    env.send(g)
+        ended.append(games[:10])
+    assert ended[0] == ended[1] == ended[2]
+
+
 def test_opponent_metrics():
     networks = np.array([[0, 1, 0, 0, 0], [2, 0, 2, 0, 0], [0, 0, 0, 0, 0]])
     learns = np.array([[1, 0, 0, 0, 0], [0, 1, 0, 1, 0], [1, 1, 1, 0, 0]], bool)
@@ -289,6 +316,7 @@ def test_bad_seats_are_refused():
         (dict(own_personality=["payer"], opponents=[["self", 1, "loyal"]]), "beside own_personality"),
         (dict(opponents=[["a.pt", 1, "payer"]], **drawn), "an opponent without one"),
         (dict(opponents=[["a.pt", 1]], opponent_draw="game", **drawn), "without opponents"),
+        (dict(own_goal="second"), "own_goal must be"),
         (dict(anchor="a.pt", anchor_weight=0), "anchor_weight"), (dict(anchor_min_log_prob=0), "anchor_min_log_prob"),
     ):
         with pytest.raises(ValueError, match=message):
