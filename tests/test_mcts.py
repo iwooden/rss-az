@@ -516,6 +516,38 @@ class TestSoftRank:
         np.testing.assert_array_equal(compute_terminal_values([0, 0, 0], 3, rank_tau=self.TAU), [0.0, 0.0, 0.0])
 
 
+class TestTerminalGoals:
+    TAU = 0.05
+
+    def values(self, nw, goal, tau=0.0, weight=1.0):
+        return compute_terminal_values(nw, len(nw), weight, rank_tau=tau, goal=goal)
+
+    def test_one_place_counts(self):
+        nw, third = [1000, 4000, 3000, 2000], 1 / 3
+        for tau in (0.0, self.TAU):  # gaps many widths across
+            np.testing.assert_allclose(self.values(nw, "first", tau), [-third, 1, -third, -third], atol=1e-6)
+            np.testing.assert_allclose(self.values(nw, "not last", tau), [-1, third, third, third], atol=1e-6)
+
+    def test_a_tie_shares_the_place(self):
+        for tau in (0.0, self.TAU):
+            np.testing.assert_allclose(self.values([4000, 4000, 1000], "first", tau), [0.25, 0.25, -0.5], atol=1e-6)
+            np.testing.assert_allclose(self.values([1000, 4000, 1000], "not last", tau), [-0.25, 0.5, -0.25], atol=1e-6)
+
+    def test_with_two_players_every_goal_is_the_rank(self):
+        for tau in (0.0, self.TAU):
+            for goal in ("first", "not last"):
+                np.testing.assert_allclose(self.values([5000, 5200], goal, tau), self.values([5000, 5200], "finish", tau), atol=1e-6)
+
+    def test_zero_sum_bounded_and_never_lower_for_more(self):
+        for nw in ([6794, 6282, 6302, 5254], [500, 1, 0], [4764, 4100, 3900, 3500, 3158], [100, 100, 100]):
+            for goal in ("first", "not last"):
+                for weight in (1.0, 0.75):
+                    vals = self.values(nw, goal, self.TAU, weight)
+                    assert abs(vals.sum()) < 1e-5 and (np.abs(vals) <= 1.0 + 1e-6).all(), (nw, goal)
+                    more = self.values([nw[0] + 50, *nw[1:]], goal, self.TAU, weight)
+                    assert more[0] >= vals[0], (nw, goal)
+
+
 class TestCalibratedTerminalMargin:
     SCALE = 0.25
     TABLES = [

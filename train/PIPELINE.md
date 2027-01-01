@@ -484,6 +484,12 @@ Notes below name RSS's implementations where they matter
   personality, and its decisions train the policy, on the moves that the rule leaves. One
   left without a choice trains only the critic. It takes the place of `personalities`, whose
   metrics it has under its name. The run's matches (`eval_opponents`) play without the rule.
+- **A run with a goal of its own** (`own_goal`: "first" or "not last") trains a specialist
+  with another attitude to risk. The rank part of its results, `terminal_blend` of them,
+  counts one place alone: +1 for the first and -1/(n - 1) for each of the others, or -1 for
+  the last and +1/(n - 1). `terminal_rank_tau` softens it as it does the rank. The rest
+  still follows net worth, so it plays on where its goal is decided. The statistics of its
+  games are in these results; its matches count every place.
 - **Advantages.** The critic predicts every player's terminal value. GAE runs
   over all decisions, whoever makes them, once for each player, without a
   discount; the policy trains on the actor's own. Advantages are normalized over

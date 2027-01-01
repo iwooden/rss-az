@@ -148,12 +148,34 @@ def _soft_rank_values(net_worths: list[int], num_players: int, rank_tau: float) 
     return (np.tanh(gaps).sum(axis=1) / (num_players - 1)).astype(np.float32)
 
 
+# What a player plays for: every place, only the first, or only not to be last.
+GOALS = ("finish", "first", "not last")
+
+
+def _one_place_values(net_worths: list[int], num_players: int, rank_tau: float, goal: str) -> np.ndarray:
+    """Zero-sum values of one place alone: +1 for the first and the same loss for all
+    others (``"first"``), or -1 for the last and the same gain (``"not last"``).
+
+    Each player has a share of that place. With ``rank_tau`` it is a softmax of the
+    net worths, whose odds between two players are those of ``_soft_rank_values``;
+    without, those who tie for the place share it. With two players both goals are
+    the rank."""
+    sign = 1.0 if goal == "first" else -1.0
+    nw = sign * np.asarray(net_worths, dtype=np.float64)
+    if rank_tau > 0.0:
+        share = np.exp(2.0 * (nw - nw.max()) / (rank_tau * np.abs(nw).mean()))
+    else:
+        share = (nw == nw.max()).astype(np.float64)
+    return (sign * (num_players * share / share.sum() - 1.0) / (num_players - 1)).astype(np.float32)
+
+
 def compute_terminal_values(
     net_worths: list[int],
     num_players: int,
     rank_weight: float = 0.5,
     rank_tau: float = 0.0,
     margin_scale: float = 0.0,
+    goal: str = "finish",
 ) -> np.ndarray:
     """Compute canonical reward values for a terminal game state.
 
@@ -185,6 +207,7 @@ def compute_terminal_values(
         margin_scale: 0 for the legacy linear margin ``n/(n-1) * (nw - mean) /
             max_nw``. Above 0, the spread-calibrated tanh margin scale as a
             share of the mean net worth.
+        goal: One of ``GOALS``: the places that the rank component counts.
 
     Returns:
         np.ndarray of shape (num_players,) with reward values per player.
@@ -194,7 +217,10 @@ def compute_terminal_values(
     if max_nw == 0:
         return np.zeros(num_players, dtype=np.float32)
 
-    if rank_tau > 0.0:
+    assert goal in GOALS, goal
+    if goal != "finish":
+        rank_values = _one_place_values(net_worths, num_players, rank_tau, goal)
+    elif rank_tau > 0.0:
         rank_values = _soft_rank_values(net_worths, num_players, rank_tau)
     else:
         rank_values = _hard_rank_values(net_worths, num_players)

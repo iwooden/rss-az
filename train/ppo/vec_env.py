@@ -103,6 +103,7 @@ class VecEnv:
         personality_share: float | np.ndarray = 0.0,
         seat_personalities: np.ndarray | None = None,
         own_personality: Sequence[Any] = (),
+        own_goal: str = "finish",
         opponents: Sequence[Sequence[Any]] = (),
         opponent_share: float = 0.0,
         opponent_draw: str = "game",
@@ -120,6 +121,7 @@ class VecEnv:
         starts. Seat ``p`` of environment ``i`` is played by ``networks[i, p]``, 0 for the
         network being trained and k for the k-th checkpoint among ``opponents``, from 1,
         under ``personalities[i, p]``, the k-th of ``all_personalities``, or 0 for none.
+        ``own_goal`` is what ``terminal_values`` count, for all seats.
         ``personality_share`` may be one for each environment. ``sides`` and
         ``seat_personalities``, (num_envs, max_players), set the two for all games instead.
         The draws have a random stream of their own, so the starts don't depend on them.
@@ -228,7 +230,7 @@ class VecEnv:
             player_count_weights=weights, source_weights=sources, start_offsets=offsets, side_options=list(side_options),
             envs_per_start=envs_per_start, cast=cast, drawn=len(personalities), own=own, opponents=seatings, tables=tables,
             opponent_draw=opponent_draw, log_temperatures=[math.log(t) for t in opponent_temperature],
-            fixed_personalities=seat_personalities is not None,
+            fixed_personalities=seat_personalities is not None, goal=own_goal,
         )
         environ = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
                    "CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
@@ -433,7 +435,7 @@ class _Worker:
         arrays["net_worths"][i, :n] = scores
         arrays["terminal_values"][i] = 0
         arrays["terminal_values"][i, :n] = compute_terminal_values(
-            scores, n, config.terminal_blend, config.terminal_rank_tau, config.terminal_margin_scale)
+            scores, n, config.terminal_blend, config.terminal_rank_tau, config.terminal_margin_scale, self.shared["goal"])
         arrays["stats"][i] = self.stats[i].finish(state, int(arrays["decisions"][i]), scores)
         arrays["ended_networks"][i] = arrays["networks"][i]
         if self.cast:

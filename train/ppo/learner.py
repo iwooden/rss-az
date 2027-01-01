@@ -126,6 +126,8 @@ def opponent_metrics(networks: np.ndarray, learns: np.ndarray, results: np.ndarr
 def _print_seats(ppo: PPOConfig, cast: list[tuple[str, float, float]]) -> None:
     """Who has the games' seats, for the start of the log. ``cast`` is ``VecEnv``'s."""
     acts = iter([f"acts with chance {chance:g}" for *_, chance in cast])
+    if ppo.own_goal != "finish":
+        print(f"The network being trained plays for one thing: {ppo.own_goal}")
     if ppo.own_personality:
         print(f"The network being trained has the personality {ppo.own_personality[0]} ({next(acts)}) at all its seats")
     if ppo.personalities:
@@ -171,6 +173,7 @@ class Rollout:
             player_count_weights=ppo.player_count_weights or None,
             side_options=self.opponents.side_options,
             personalities=ppo.personalities, personality_share=ppo.personality_share, own_personality=ppo.own_personality,
+            own_goal=ppo.own_goal,
             opponents=ppo.opponents, opponent_share=ppo.opponent_share, opponent_draw=ppo.opponent_draw,
             opponent_temperature=ppo.opponent_temperature,
         )

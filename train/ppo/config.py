@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from mcts.evaluator import GOALS
 from train.config import TrainingConfig
 
 AMP_DTYPES = (None, "float16", "bfloat16")
@@ -73,6 +74,11 @@ class PPOConfig:
     # Instead: (name) or (name, chance), a personality of every seat that the network being
     # trained plays. These seats learn, from the decisions that the rule leaves open.
     own_personality: tuple[()] | tuple[str] | tuple[str, float] = ()
+    # What the network being trained plays for (mcts/evaluator.py's GOALS): "finish", as
+    # high a place as it can, "first", that place alone, or "not last". The other two make
+    # opponents with another attitude to risk. This run alone has the goal: its matches, and
+    # all else that reads the checkpoints, count every place.
+    own_goal: str = "finish"
 
     # --- Update ---
     iterations_per_epoch: int = 60
@@ -192,6 +198,7 @@ class PPOConfig:
                     'personalities need environments without opponents, or opponent_draw "seat" and an opponent without one')
             require(not self.own_personality, "own_personality can't be combined with personalities")
         require(not (self.own_personality and any(own)), f'"{SELF}" can\'t have a personality beside own_personality')
+        require(self.own_goal in GOALS, f"own_goal must be one of {GOALS}, got {self.own_goal!r}")
         require(bool(self.personalities) == (self.personality_share > 0) and self.personality_share <= 1,
                 f"personalities need a personality_share in (0, 1], and it needs them, got {self.personality_share}")
         require(0 <= self.gae_lambda <= 1, f"gae_lambda must be in [0, 1], got {self.gae_lambda}")
