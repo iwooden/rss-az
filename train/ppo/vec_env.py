@@ -107,6 +107,7 @@ class VecEnv:
         opponents: Sequence[Sequence[Any]] = (),
         opponent_share: float = 0.0,
         opponent_draw: str = "game",
+        opponent_alike: float = 0.0,
         opponent_temperature: tuple[float, float] = (1.0, 1.0),
     ) -> None:
         """A finished game's environment draws its next start from the opening or
@@ -229,7 +230,7 @@ class VecEnv:
             seed=seed, fill_options=input_spec.fill_options, player_counts=list(counts),
             player_count_weights=weights, source_weights=sources, start_offsets=offsets, side_options=list(side_options),
             envs_per_start=envs_per_start, cast=cast, drawn=len(personalities), own=own, opponents=seatings, tables=tables,
-            opponent_draw=opponent_draw, log_temperatures=[math.log(t) for t in opponent_temperature],
+            opponent_draw=opponent_draw, opponent_alike=opponent_alike, log_temperatures=[math.log(t) for t in opponent_temperature],
             fixed_personalities=seat_personalities is not None, goal=own_goal,
         )
         environ = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
@@ -403,11 +404,14 @@ class _Worker:
         learner, opponent, kinds = rng.randrange(n), None, [shared["own"]] * n
         if opponents:
             arrays["networks"][i] = 0
+        alike = shared["opponent_draw"] == "game"
+        if shared["opponent_alike"]:
+            alike = rng.random() < shared["opponent_alike"]
         for p in range(n):
             if p == learner:
                 continue
             if i % shared["group_size"] < shared["tables"]:
-                if opponent is None or shared["opponent_draw"] == "seat":
+                if opponent is None or not alike:
                     entry, = rng.choices(opponents, [weight for _, weight, _ in opponents])
                     opponent = *entry, math.exp(rng.uniform(*shared["log_temperatures"]))
                 arrays["networks"][i, p], _, kinds[p], arrays["temperatures"][i, p] = opponent

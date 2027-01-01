@@ -91,6 +91,23 @@ def test_the_draws_of_networks_and_personalities(config, draw):
     np.testing.assert_allclose((networks[tables] > 0).mean(0), 0.75 * (0.5 if draw == "seat" else 1), atol=0.05)
 
 
+@pytest.mark.parametrize("alike", [0.25, 1.0])
+def test_a_share_of_the_tables_has_one_draw_for_all_other_seats(config, alike):
+    """Those are as with "game", the others as with "seat", and the seats' shares stay the weights'."""
+    opponents = [("self", 2), ("a.pt", 1), ("b.pt", 1, "payer")]
+    with VecEnv(config, num_envs=4096, num_workers=3, seed=8, player_count_weights=(0, 1, 0), opponents=opponents,
+                opponent_share=1.0, opponent_draw="seat", opponent_alike=alike) as env:
+        for g in range(2):
+            env.wait(g)
+        networks, kinds = env.networks[:, :4].copy(), env.personalities[:, :4].copy()
+    np.testing.assert_array_equal(kinds > 0, networks == 2)
+    for network, share in ((1, 0.25), (2, 0.25)):
+        seats = np.bincount((networks == network).sum(1), minlength=5) / 4096
+        apart = np.array([math.comb(3, k) * share ** k * (1 - share) ** (3 - k) for k in range(4)] + [0])
+        together = np.array([1 - share, 0, 0, share, 0])
+        np.testing.assert_allclose(seats, alike * together + (1 - alike) * apart, atol=0.03)
+
+
 def test_an_opponent_s_rule_and_options_hold_from_the_first_decision():
     """Network 1 may not stall and bids the minimum, network 2 is a payer, and both the run's
     own and network 2 move under the run's looser options."""
@@ -316,6 +333,8 @@ def test_bad_seats_are_refused():
         (dict(own_personality=["payer"], opponents=[["self", 1, "loyal"]]), "beside own_personality"),
         (dict(opponents=[["a.pt", 1, "payer"]], **drawn), "an opponent without one"),
         (dict(opponents=[["a.pt", 1]], opponent_draw="game", **drawn), "without opponents"),
+        (dict(opponent_alike=1.5), "opponent_alike must be"),
+        (dict(opponents=[["a.pt", 1]], opponent_draw="game", opponent_alike=0.5), "opponent_alike must be"),
         (dict(own_goal="second"), "own_goal must be"),
         (dict(anchor="a.pt", anchor_weight=0), "anchor_weight"), (dict(anchor_min_log_prob=0), "anchor_min_log_prob"),
     ):

@@ -439,7 +439,8 @@ Notes below name RSS's implementations where they matter
   environments one seat a game, drawn at random, learns, and `opponents` play the others.
   With `opponent_draw: "game"` one of them, drawn by weight, has all these seats. With
   `"seat"` each seat draws its own, and the path `"self"` stands for the network being
-  trained, which learns there too. An entry is (checkpoint path, weight), or (path, weight,
+  trained, which learns there too; in a share `opponent_alike` of these games the first draw
+  has all the other seats, as with `"game"`. An entry is (checkpoint path, weight), or (path, weight,
   personality) or (path, weight, personality, chance) for a network that always plays under
   that rule, such as a specialist trained by `own_personality`. The checkpoints play at a
   temperature from `opponent_temperature`, drawn with each opponent: one a game with `"game"`,

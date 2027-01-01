@@ -142,6 +142,8 @@ def _print_seats(ppo: PPOConfig, cast: list[tuple[str, float, float]]) -> None:
             has = f", {rule[0]}, {next(acts)}" if rule else ""
             entries.append(f"{path if path == SELF else f'{k}. {path}'} (weight {weight:g}{has})")
         others = "each other seat draws" if ppo.opponent_draw == "seat" else "the others all have"
+        if ppo.opponent_alike:
+            others += f" (in {ppo.opponent_alike:.0%} of the games: the others all have)"
         print(f"In {ppo.opponent_share:.0%} of the environments one seat learns, and {others} one of: {', '.join(entries)}")
 
 
@@ -175,7 +177,7 @@ class Rollout:
             personalities=ppo.personalities, personality_share=ppo.personality_share, own_personality=ppo.own_personality,
             own_goal=ppo.own_goal,
             opponents=ppo.opponents, opponent_share=ppo.opponent_share, opponent_draw=ppo.opponent_draw,
-            opponent_temperature=ppo.opponent_temperature,
+            opponent_alike=ppo.opponent_alike, opponent_temperature=ppo.opponent_temperature,
         )
         _print_seats(ppo, env.cast)
         steps, envs, players = ppo.rollout_steps, ppo.num_envs, env.max_players

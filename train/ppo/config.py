@@ -55,11 +55,13 @@ class PPOConfig:
     # that its seats always have, (path, weight, name) or (path, weight, name, chance).
     # opponent_draw "game": one of them, drawn by weight, has all the other seats. "seat":
     # each is drawn by itself, and the path "self" stands for the network being trained,
-    # which learns there too unless the seat has a personality.
+    # which learns there too unless the seat has a personality. With the chance
+    # opponent_alike, a game's first draw has all the other seats with "seat" too.
     opponents: list[tuple[str, float] | tuple[str, float, str] | tuple[str, float, str, float]] = field(
         default_factory=list)
     opponent_share: float = 0.0
     opponent_draw: str = "game"
+    opponent_alike: float = 0.0
     # The temperature of the checkpoints' moves, drawn with each opponent between these
     # two, evenly in its logarithm. The network being trained always plays at 1.
     opponent_temperature: tuple[float, float] = (1.0, 1.0)
@@ -182,6 +184,8 @@ class PPOConfig:
         require(0 < self.opponent_temperature[0] <= self.opponent_temperature[1],
                 f"opponent_temperature must be a range above 0, got {self.opponent_temperature}")
         require(self.opponent_draw in OPPONENT_DRAWS, f"opponent_draw must be one of {OPPONENT_DRAWS}, got {self.opponent_draw!r}")
+        require(0 <= self.opponent_alike <= (self.opponent_draw == "seat"),
+                f'opponent_alike must be in [0, 1], and 0 without opponent_draw "seat", got {self.opponent_alike}')
         own = [rule for path, _, *rule in self.opponents if path == SELF]
         require(not own or self.opponent_draw == "seat", f'"{SELF}" among opponents needs opponent_draw "seat"')
         if rules := all_personalities(self.personalities, self.own_personality, self.opponents):
