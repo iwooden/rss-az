@@ -104,6 +104,7 @@ class VecEnv:
         seat_personalities: np.ndarray | None = None,
         own_personality: Sequence[Any] = (),
         own_goal: str = "finish",
+        block_company_chance: float = 0.0,
         opponents: Sequence[Sequence[Any]] = (),
         opponent_share: float = 0.0,
         opponent_draw: str = "game",
@@ -187,7 +188,7 @@ class VecEnv:
             "start_rows": ((sum(len(rows) for rows, _ in starts), self.state_size), "int16"),
             "networks": ((n, max_players), "uint8"), "ended_networks": ((n, max_players), "uint8"),
             "temperatures": ((n, max_players), "float32"),
-            "trains": ((n,), "uint8"), "personality_share": ((n,), "float64"),
+            "trains": ((n,), "uint8"), "blocked": ((n,), i32), "personality_share": ((n,), "float64"),
             "personalities": ((n, max_players), "uint8"),
             "ended_personalities": ((n, max_players), "uint8"), "rule_acts": ((n, max_players), i32),
             "acted": ((n,), "uint8"),
@@ -208,6 +209,7 @@ class VecEnv:
         self.temperatures = arrays["temperatures"]  # of each checkpoint's seat
         # 0: a decision that can't train the policy, a checkpoint's or one under a drawn personality.
         self.trains = arrays["trains"]
+        self.blocked = arrays["blocked"]  # a legal slot that the seat, which learns, may not choose, or -1
         # Written by the parent: unified slots, and where the rule "second" chose them.
         self.actions, self.acted = arrays["actions"], arrays["acted"]
         # And what privates go for by the number of players, which the tweakers of the games
@@ -245,6 +247,7 @@ class VecEnv:
             opponent_draw=opponent_draw, opponent_alike=opponent_alike, log_temperatures=[math.log(t) for t in opponent_temperature],
             fixed_personalities=seat_personalities is not None, goal=own_goal,
             rule_options=dict(tweaker_spread=tweaker_spread, gobbler_premium=gobbler_premium),
+            block_company_chance=block_company_chance,
         )
         environ = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
                    "CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
@@ -361,7 +364,7 @@ class _Worker:
     def __init__(self, shared: dict[str, Any]) -> None:
         import torch
 
-        from games.g1889_ppo import GameStats
+        from games.g1889_ppo import ClosedCompany, GameStats
 
         torch.set_num_threads(1)
         self.shared = shared
@@ -397,6 +400,8 @@ class _Worker:
         self.fixed_personalities = arrays["personalities"].copy() if shared["fixed_personalities"] else None
         self.parts: dict[int, dict[int, Personality]] = {}  # by environment, and by seat
         self.part_rngs = {i: random.Random(f"{shared['seed']}/{i}/seats") for i in self.rngs}
+        self.closed = {i: ClosedCompany(shared["block_company_chance"], random.Random(f"{shared['seed']}/{i}/closed"))
+                       for i in self.rngs}
         self.ids = np.zeros((self.n, game.policy.max_action_size), np.uint16)
         self.id_rows = list(self.ids)
         self.id_range = np.arange(self.ids.shape[1])
@@ -419,6 +424,7 @@ class _Worker:
         arrays["start_kind"][i], arrays["start_row"][i], arrays["decisions"][i] = kind, row, 0
         arrays["num_players"][i] = self.game.num_players_from_row(arrays["states"][i])
         self.stats[i].start(state, from_opening=kind == 0)
+        self.closed[i].start()
         if self.cast or shared["opponents"]:
             self.seat(i, state)
 
@@ -542,6 +548,22 @@ class _Worker:
             if not self.shared["own"]:
                 self.arrays["trains"][i] = 0
 
+    def close_company(self, block: slice, states: list[Any], phases: np.ndarray, counts: np.ndarray) -> None:
+        """Keep everyone from starting the stock round's closed company: a seat that learns
+        is told the slot, and another loses the move, unless it is its only one."""
+        from games.g1889_ppo import STOCK
+
+        for k in np.flatnonzero((phases == STOCK) & (counts > 1)).tolist():
+            i, ids = block.start + k, self.id_rows[k]
+            kept = ids[:counts[k]] != self.closed[i].action(states[k])
+            if kept.all():
+                continue
+            if self.arrays["trains"][i]:
+                self.arrays["blocked"][i] = self.phase_offsets[STOCK] + ids[kept.argmin()]
+            else:
+                counts[k] -= 1
+                ids[:counts[k]] = ids[:counts[k] + 1][kept]
+
     def observe(self, group: int) -> None:
         """Write the group's current masks, columns, and inputs."""
         from games.g1889_ppo import follow_prices, settled_bid
@@ -564,6 +586,9 @@ class _Worker:
         assert counts.min() > 0 and phases.min() >= 0, "a state without a decision"
         if self.cast:
             self.limit(block, states, phases, counts)
+        arrays["blocked"][block] = -1
+        if self.shared["block_company_chance"]:
+            self.close_company(block, states, phases, counts)
         env, k = np.nonzero(self.id_range < counts[:, None])
         legal = arrays["legal"][block]
         legal[:] = 0

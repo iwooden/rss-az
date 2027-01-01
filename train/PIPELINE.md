@@ -546,6 +546,19 @@ Notes below name RSS's implementations where they matter
   is below an equal share of 1 in `certainty_cap` (with four moves and a cap of
   100, 1 in 300), which, unlike the entropy bonus, doesn't fade as the chance goes to zero.
   Each loss is ln(floor / chance), times `withhold_floor_weight` or `certainty_cap_weight`.
+- **Blocked moves** (`block_move_chance`, `block_company_chance`), so that the network also
+  tries, and trains on, what it has all but ruled out. With the first's chance, a decision
+  of a seat that learns has its likeliest move blocked. With the second's, a stock round has
+  a company, drawn from those not started yet, that nobody may start in it. A seat that
+  learns still sees the move as legal; if it draws it, it draws again from the rest. Such a
+  forced move (`Rollout.forced`) trains like any other, by its chance among all moves, so one
+  that does better than the critic expected gains on the blocked move too. What it led to
+  doesn't count for the decisions before it: their GAE ends at the critic's value of the
+  position it was made in. The critic skips the forced decisions themselves, but the final
+  results it learns from (`value_targets`) include what they led to. The other seats just
+  lose the closed company's start, unless it is their only move. `ppo/forced_share` is the
+  forced moves' share of the decisions that train the policy, `ppo/forced_better` how often
+  one's advantage is above 0, and `ppo/forced_advantage` its mean, in units of the result.
 - **The pull** (`anchor`, `anchor_weight`). A checkpoint, such as one that imitates people,
   can draw the policy towards its own: the loss has `anchor_weight` times the KL from the
   policy to the anchor's, over the same decisions as the entropy bonus. The anchor's
