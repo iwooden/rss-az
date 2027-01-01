@@ -76,6 +76,14 @@ class PPOConfig:
     # Instead: (name) or (name, chance), a personality of every seat that the network being
     # trained plays. These seats learn, from the decisions that the rule leaves open.
     own_personality: tuple[()] | tuple[str] | tuple[str, float] = ()
+    # Blocked moves, so that the network also tries, and trains on, what it has all but
+    # ruled out. With block_move_chance, a decision of a seat that learns has its likeliest
+    # move blocked: if it draws that, it draws again from the rest. With block_company_chance,
+    # a stock round has a company, drawn at random, that nobody may start in it. A move made
+    # because another was blocked trains against all moves, the blocked one too, and the
+    # advantages of the decisions before it don't count what it led to.
+    block_move_chance: float = 0.0
+    block_company_chance: float = 0.0
     # What the network being trained plays for (mcts/evaluator.py's GOALS): "finish", as
     # high a place as it can, "first", that place alone, or "not last". The other two make
     # opponents with another attitude to risk. This run alone has the goal: its matches, and
@@ -202,6 +210,8 @@ class PPOConfig:
                     'personalities need environments without opponents, or opponent_draw "seat" and an opponent without one')
             require(not self.own_personality, "own_personality can't be combined with personalities")
         require(not (self.own_personality and any(own)), f'"{SELF}" can\'t have a personality beside own_personality')
+        for name in ("block_move_chance", "block_company_chance"):
+            require(0 <= getattr(self, name) <= 1, f"{name} must be in [0, 1], got {getattr(self, name)}")
         require(self.own_goal in GOALS, f"own_goal must be one of {GOALS}, got {self.own_goal!r}")
         require(bool(self.personalities) == (self.personality_share > 0) and self.personality_share <= 1,
                 f"personalities need a personality_share in (0, 1], and it needs them, got {self.personality_share}")

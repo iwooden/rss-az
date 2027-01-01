@@ -56,7 +56,7 @@ def test_decisions_wait_for_their_own_game_s_result():
         s = slice(k * steps, (k + 1) * steps)
         numbers, over = torch.from_numpy(game[s]).float()[..., None], torch.from_numpy(ends[s]).bool()
         rollout = cast(Rollout, SimpleNamespace(
-            inputs=numbers, legal=numbers > 0, num_players=torch.full((steps, envs), 2), done=over,
+            inputs=numbers, legal=numbers > 0, num_players=torch.full((steps, envs), 2), done=over, forced=torch.zeros_like(over),
             # What a decision that ends no game leaves here must not matter.
             terminal=torch.where(over[..., None], numbers, torch.nan).expand(-1, -1, 3)))
         held = held or FinalResults(0.5, rollout)
@@ -167,6 +167,7 @@ def _fake_rollout(rollout_steps: int, learner: Learner, seed: int = 0, lose: flo
     rollout.gradients = torch.ones(steps, envs)
     rollout.actors = torch.zeros(steps, envs, dtype=torch.long)
     rollout.own = torch.ones(steps, envs, dtype=torch.bool)
+    rollout.forced = torch.zeros(steps, envs, dtype=torch.bool)
     rollout.num_players = torch.full((steps, envs), 3)
     rollout.done = torch.ones(steps, envs, dtype=torch.bool)
     rollout.terminal = torch.zeros(steps, envs, players)

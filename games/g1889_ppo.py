@@ -21,7 +21,11 @@ from g1889.state import GameState
 from games.g1889_starts import load_start_positions
 
 if TYPE_CHECKING:
+    import random
+
     from games import Game
+
+STOCK = K.DPHASE_STOCK
 
 STAT_NAMES = (
     "decisions",      # made here in the game, from its start position on
@@ -74,6 +78,27 @@ class GameStats:
             max(scores), sum(scores) / len(scores),
             self._auction_decisions, self._auction_max_spent,
         )
+
+
+class ClosedCompany:
+    """A company that nobody may start, in one environment: with a chance, drawn anew for
+    each stock round from those not started yet."""
+
+    def __init__(self, chance: float, rng: random.Random) -> None:
+        self.chance, self.rng = chance, rng
+        self.start()
+
+    def start(self) -> None:
+        """Call for each new game."""
+        self._turn, self._corp = -1, -1
+
+    def action(self, state: GameState) -> int:
+        """What it rules out at a stock decision, or -1."""
+        if TURN.turn(state) != self._turn:
+            self._turn, acts = TURN.turn(state), self.rng.random() < self.chance
+            left = [c for c, corp in enumerate(CORPS) if corp.president(state) < 0] if acts else []
+            self._corp = self.rng.choice(left) if left else -1
+        return K.STOCK_PAR + self._corp if self._corp >= 0 else -1
 
 
 def settled_bid(state: GameState) -> int:

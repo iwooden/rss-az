@@ -58,21 +58,34 @@ def amp_dtype(ppo: PPOConfig, device: torch.device) -> torch.dtype | None:
 
 def advantages(
     values: torch.Tensor, terminal: torch.Tensor, done: torch.Tensor, gae_lambda: float,
+    forced: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """GAE for every player at every decision, undiscounted, over all players' decisions.
 
     ``values`` is (T + 1, N, P), the last row for the states the rollout stops
     at. ``done[t, n]`` marks a decision that ended its game, whose outcome is
-    ``terminal[t, n]``. Added to ``values[:T]`` it is the critic's target.
+    ``terminal[t, n]``. Added to ``values[:T]`` it is the critic's target. What
+    follows a ``forced`` decision counts for it, but not for those before it, which
+    end at the critic's value of the position it was made in.
     """
     out = torch.zeros_like(terminal)
-    last = torch.zeros_like(values[0])
+    last, cut = torch.zeros_like(values[0]), torch.zeros_like(done[0])[:, None]
     for t in reversed(range(len(terminal))):
         over = done[t][:, None]
         following = torch.where(over, terminal[t], values[t + 1])
-        last = following - values[t] + gae_lambda * last.masked_fill(over, 0.0)
+        last = following - values[t] + gae_lambda * last.masked_fill(over | cut, 0.0)
         out[t] = last
+        if forced is not None:
+            cut = forced[t][:, None]
     return out
+
+
+def draw_around(logits: torch.Tensor, actions: torch.Tensor, blocked: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """``actions`` (N, 1), drawn from ``logits``, but where one is its row's ``blocked`` slot
+    (N; -1 for none), another drawn from the rest; and which those are."""
+    forced = actions == blocked[:, None]
+    rest = torch.where(forced, logits.scatter(1, actions, float("-inf")), logits)
+    return torch.where(forced, torch.multinomial(rest.float().softmax(-1), 1), actions), forced.squeeze(1)
 
 
 def keep_chances(sizes: torch.Tensor, useful: torch.Tensor, fraction: float, floor: float) -> torch.Tensor:
@@ -126,6 +139,9 @@ def opponent_metrics(networks: np.ndarray, learns: np.ndarray, results: np.ndarr
 def _print_seats(ppo: PPOConfig, cast: list[tuple[str, float, float]]) -> None:
     """Who has the games' seats, for the start of the log. ``cast`` is ``VecEnv``'s."""
     acts = iter([f"acts with chance {chance:g}" for *_, chance in cast])
+    if ppo.block_move_chance or ppo.block_company_chance:
+        print(f"Blocked: the likeliest move at {ppo.block_move_chance:.3g} of the decisions that train the policy, and a "
+              f"company's start in {ppo.block_company_chance:.3g} of the stock rounds")
     if ppo.own_goal != "finish":
         print(f"The network being trained plays for one thing: {ppo.own_goal}")
     if ppo.own_personality:
@@ -175,7 +191,7 @@ class Rollout:
             player_count_weights=ppo.player_count_weights or None,
             side_options=self.opponents.side_options,
             personalities=ppo.personalities, personality_share=ppo.personality_share, own_personality=ppo.own_personality,
-            own_goal=ppo.own_goal,
+            own_goal=ppo.own_goal, block_company_chance=ppo.block_company_chance,
             opponents=ppo.opponents, opponent_share=ppo.opponent_share, opponent_draw=ppo.opponent_draw,
             opponent_alike=ppo.opponent_alike, opponent_temperature=ppo.opponent_temperature,
         )
@@ -193,6 +209,7 @@ class Rollout:
         self.values = zeros(steps + 1, envs, players)
         self.actions = zeros(steps, envs, dtype=torch.long)
         self.own = zeros(steps, envs, dtype=torch.bool)  # those that train the policy: VecEnv.trains
+        self.forced = zeros(steps, envs, dtype=torch.bool)  # those made because another move was blocked
         # The trained network's, whoever chose the action.
         self.log_probs = zeros(steps, envs)
         # Length of the policy loss's gradient on the logits, for an advantage of 1.
@@ -209,6 +226,7 @@ class Rollout:
         opponents (rows of ``env.stat_names``), and metrics."""
         env, ppo, opponents, finished = self.env, self.ppo, self.opponents, []
         withheld, dividends = torch.zeros((), device=self.device), 0
+        blocking, blocked = bool(ppo.block_move_chance or ppo.block_company_chance), torch.empty(0)
         model.eval()
         with torch.no_grad():
             for t in range(self.steps + 1):
@@ -237,12 +255,19 @@ class Rollout:
                     dividend = (env.phase[s] == self.dividend_phase) & (env.networks[s] == 0).all(1) & (env.trains[s] == 1)
                     dividends += int(dividend.sum())
                     dividend = torch.from_numpy(dividend).to(self.device)
+                    if blocking:
+                        blocked = torch.from_numpy(env.blocked[s]).to(self.device, torch.long)
                     turns = opponents.turns(env, s)
                     logits, self.values[t, s] = self.forward(
                         model, self.inputs[t, s], self.legal[t, s], self.amp_dtype)
                     log_probs = F.log_softmax(logits, -1)
                     probs = log_probs.exp()
                     action = torch.multinomial(probs, 1)
+                    if blocking:
+                        drawn = torch.rand(len(action), device=self.device) < ppo.block_move_chance
+                        drawn &= self.own[t, s] & (self.legal[t, s].sum(1) > 1) & (blocked < 0)
+                        blocked = torch.where(drawn, logits.argmax(1), blocked)
+                        action, self.forced[t, s] = draw_around(logits, action, blocked)
                     opponents.play(turns, self.inputs[t, s], self.legal[t, s], action, self.amp_dtype)
                     env.actions[s] = action.squeeze(1).cpu().numpy()
                     env.send(g)
@@ -293,7 +318,7 @@ class FinalResults:
         """Hold back a share of the rollout's decisions, and give those held
         whose games it ended their results."""
         done = rollout.done.long()
-        chosen = torch.nonzero(torch.rand(done.shape, device=done.device) < self.share)
+        chosen = torch.nonzero((torch.rand(done.shape, device=done.device) < self.share) & ~rollout.forced)
         places = torch.nonzero(~(self.waiting | self.ready)).squeeze(1)[:len(chosen)]
         t, n = chosen[torch.randperm(len(chosen), device=done.device)[:len(places)]].unbind(1)
         games = self.over + done.cumsum(0) - done  # each decision's game, counted in its environment
@@ -389,7 +414,7 @@ class Learner:
         """One pass over (a share of) the rollout's decisions, in minibatches."""
         config, ppo, device = self.config, self.ppo, self.device
         steps, size = rollout.steps, ppo.minibatch_size
-        gae = advantages(rollout.values, rollout.terminal, rollout.done, ppo.gae_lambda)
+        gae = advantages(rollout.values, rollout.terminal, rollout.done, ppo.gae_lambda, rollout.forced)
         old_values = rollout.values[:steps].flatten(0, 1)
         inputs, legal = rollout.inputs[:steps].flatten(0, 1), rollout.legal[:steps].flatten(0, 1)
         targets, actions = gae.flatten(0, 1) + old_values, rollout.actions.flatten()
@@ -397,9 +422,11 @@ class Learner:
         # The policy trains on the actor's own advantage, where it had a choice.
         choice = (legal.sum(1) > 1) & rollout.own.flatten()
         advantage = gae.flatten(0, 1).gather(1, rollout.actors.flatten()[:, None]).squeeze(1)
+        forced = advantage[rollout.forced.flatten()]
         advantage = (advantage - advantage[choice].mean()) / (advantage[choice].std() + 1e-8)
         # The critic trains on every player in the game.
         seated = (torch.arange(targets.shape[1], device=device) < rollout.num_players.flatten()[:, None]).float()
+        seated *= ~rollout.forced.flatten()[:, None]  # what the policy didn't choose says little of the position
         errors = ((targets - old_values).square() * seated).sum()
         explained = 1 - errors / (targets.square() * seated).sum()
 
@@ -492,6 +519,12 @@ class Learner:
             "ppo/trained_share": minibatches.numel() / len(actions),
             "ppo/final_rows": int(in_final[..., 0].sum()) if final else 0,
         }
+        if len(forced):
+            metrics |= {
+                "ppo/forced_share": len(forced) / int(choice.sum()),
+                "ppo/forced_advantage": float(forced.mean()),
+                "ppo/forced_better": float((forced > 0).float().mean()),
+            }
         if self.anchor:
             metrics["ppo/anchor_kl"] = away
         self._adapt_learning_rate(final_kl)
