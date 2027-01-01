@@ -43,7 +43,7 @@ import numpy as np
 
 from games import STATUS_GAME_OVER, STATUS_OK, get_game
 from train.config import TrainingConfig
-from train.ppo.config import SELF, all_personalities
+from train.ppo.config import SELF, PPOConfig, all_personalities
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -109,6 +109,9 @@ class VecEnv:
         opponent_draw: str = "game",
         opponent_alike: float = 0.0,
         opponent_temperature: tuple[float, float] = (1.0, 1.0),
+        private_prices: Sequence[float] | np.ndarray = (),
+        tweaker_spread: int = PPOConfig.tweaker_spread,
+        gobbler_premium: float = PPOConfig.gobbler_premium,
     ) -> None:
         """A finished game's environment draws its next start from the opening or
         a set of ``starts`` (state rows, weight), in proportion to
@@ -119,9 +122,10 @@ class VecEnv:
         k, each k environments in a row get the same starts.
 
         The last options are ``PPOConfig``'s: who has the seats of a game, drawn as it
-        starts. Seat ``p`` of environment ``i`` is played by ``networks[i, p]``, 0 for the
-        network being trained and k for the k-th checkpoint among ``opponents``, from 1,
-        under ``personalities[i, p]``, the k-th of ``all_personalities``, or 0 for none.
+        starts, and their rules' options. Seat ``p`` of environment ``i`` is played by
+        ``networks[i, p]``, 0 for the network being trained and k for the k-th checkpoint
+        among ``opponents``, from 1, under ``personalities[i, p]``, the k-th of
+        ``all_personalities``, or 0 for none.
         ``own_goal`` is what ``terminal_values`` count, for all seats.
         ``personality_share`` may be one for each environment. ``sides`` and
         ``seat_personalities``, (num_envs, max_players), set the two for all games instead.
@@ -134,11 +138,12 @@ class VecEnv:
         self.game = game = get_game(config)
 
         from games.g1889_personalities import with_chances
-        from games.g1889_ppo import STAT_NAMES
+        from games.g1889_ppo import PRIVATE_VALUES, STAT_NAMES
         from nn import get_model_input_spec
 
         assert not (personalities and own_personality), "the network being trained has one or draws them"
         self.cast = cast = with_chances(all_personalities(personalities, own_personality, opponents))  # (name, weight, chance)
+        self._second_chances = np.array([0.0, *(chance * (name == "second") for name, _, chance in cast)], np.float32)
         own, network, kind = int(bool(own_personality)), 0, len(personalities) + bool(own_personality)
         seatings = []  # by opponent: its network, weight, and personality
         for path, weight, *rule in opponents:
@@ -185,6 +190,9 @@ class VecEnv:
             "trains": ((n,), "uint8"), "personality_share": ((n,), "float64"),
             "personalities": ((n, max_players), "uint8"),
             "ended_personalities": ((n, max_players), "uint8"), "rule_acts": ((n, max_players), i32),
+            "acted": ((n,), "uint8"),
+            "private_prices": ((max_players + 1, len(PRIVATE_VALUES)), "float64"),
+            "private_sales": ((num_workers, max_players + 1, len(PRIVATE_VALUES), 2), "int64"),
         })
         fd = os.memfd_create("vec_env")
         os.ftruncate(fd, size)
@@ -200,14 +208,18 @@ class VecEnv:
         self.temperatures = arrays["temperatures"]  # of each checkpoint's seat
         # 0: a decision that can't train the policy, a checkpoint's or one under a drawn personality.
         self.trains = arrays["trains"]
-        # Written by the parent: unified slots.
-        self.actions = arrays["actions"]
+        # Written by the parent: unified slots, and where the rule "second" chose them.
+        self.actions, self.acted = arrays["actions"], arrays["acted"]
+        # And what privates go for by the number of players, which the tweakers of the games
+        # that start next go by. The option may also be one list for any number.
+        self.private_prices = arrays["private_prices"]
+        self.private_prices[:] = private_prices if len(private_prices) else PRIVATE_VALUES
         # What the last action did; all but ``done`` are valid only where it is set.
         self.done, self.terminal_values = arrays["done"], arrays["terminal_values"]
         self.net_worths, self.stats = arrays["net_worths"], arrays["stats"]
         self.ended_networks, self.ended_personalities = arrays["ended_networks"], arrays["ended_personalities"]
         self.rule_acts = arrays["rule_acts"]
-        self._timing = arrays["timing"]
+        self._timing, self._private_sales = arrays["timing"], arrays["private_sales"]
         # The environments with opponents: as many of each group, which play in turn.
         tables = round(opponent_share * self.group_size)
         if sides is not None:
@@ -232,6 +244,7 @@ class VecEnv:
             envs_per_start=envs_per_start, cast=cast, drawn=len(personalities), own=own, opponents=seatings, tables=tables,
             opponent_draw=opponent_draw, opponent_alike=opponent_alike, log_temperatures=[math.log(t) for t in opponent_temperature],
             fixed_personalities=seat_personalities is not None, goal=own_goal,
+            rule_options=dict(tweaker_spread=tweaker_spread, gobbler_premium=gobbler_premium),
         )
         environ = {**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
                    "CUDA_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
@@ -293,6 +306,20 @@ class VecEnv:
                 os.write(go, bytes((group,)))
             except BrokenPipeError:
                 pass  # the worker died: wait() reports it
+
+    def second_chances(self, s: slice) -> np.ndarray | None:
+        """``train.ppo.learner.second_choices``'s, for the environments in ``s``. None if no seat can have that rule."""
+        if not self._second_chances.any():
+            return None
+        return self._second_chances[self.personalities[np.arange(s.start, s.stop), self.actor[s]]]
+
+    def take_private_sales(self) -> np.ndarray:
+        """By the number of players and the private, how many were sold and for how much in all,
+        since the last call: in auctions from the opening, to the network being trained at seats
+        without a personality. Call it between ``wait`` and ``send`` for every group."""
+        sales = self._private_sales.sum(0)
+        self._private_sales[:] = 0
+        return sales
 
     def timing(self, reset: bool = False) -> dict[str, float]:
         """Seconds by ``TIMING_NAMES``, summed over workers since the start or the
@@ -377,7 +404,7 @@ class _Worker:
         if arrays["inputs"].dtype == np.float16:
             self.scratch = np.zeros((_FILL_CHUNK, arrays["inputs"].shape[1]), np.float32)
             self.torch_scratch, self.torch_inputs = torch.from_numpy(self.scratch), torch.from_numpy(arrays["inputs"])
-        self.timing = arrays["timing"][shared["worker"]]
+        self.timing, self.private_sales = arrays["timing"][shared["worker"]], arrays["private_sales"][shared["worker"]]
 
     def reset(self, i: int, state: Any) -> None:
         shared, rng, arrays = self.shared, self.rngs[i], self.arrays
@@ -420,10 +447,11 @@ class _Worker:
         if self.fixed_personalities is not None:
             kinds = self.fixed_personalities[i, :n].tolist()
         self.parts[i], arrays["personalities"][i] = {}, 0
+        options = dict(shared["rule_options"], private_prices=arrays["private_prices"][n])
         for p, kind in enumerate(kinds):
             if kind:
                 name, _, chance = self.cast[kind - 1]
-                part = PERSONALITIES[name](p, chance, rng)
+                part = PERSONALITIES[name](p, chance, rng, options)
                 if part.ready(state):
                     self.parts[i][p], arrays["personalities"][i, p] = part, kind
 
@@ -447,6 +475,12 @@ class _Worker:
             for p, part in self.parts[i].items():
                 arrays["rule_acts"][i, p] = part.acts
 
+    def count_sales(self, i: int, sales: list[tuple[int, int, int]]) -> None:
+        """Those of ``VecEnv.take_private_sales``, among environment ``i``'s."""
+        for private, player, yen in sales:
+            if not self.arrays["networks"][i, player] and not self.arrays["personalities"][i, player]:
+                self.private_sales[self.arrays["num_players"][i], private] += 1, yen
+
     def step(self, group: int) -> None:
         """Apply the group's actions and start new games where they ended one."""
         start = time.perf_counter()
@@ -461,10 +495,15 @@ class _Worker:
         stats = [self.stats[i] for i in range(block.start, block.stop)]
         arrays["decisions"][block] += 1
         arrays["done"][block] = 0
+        for i in np.flatnonzero(arrays["acted"][block]).tolist():
+            self.parts[block.start + i][int(arrays["actor"][block.start + i])].count += 1
         for i, action in enumerate((actions - self.phase_offsets[phases]).tolist()):
+            in_auction = stats[i].in_auction
+            if in_auction:
+                stats[i].before_auction_move(states[i], int(phases[i]), action)
             status = apply_action(states[i], action)
-            if stats[i].in_auction:
-                stats[i].after_auction_move(states[i])
+            if in_auction:
+                self.count_sales(block.start + i, stats[i].after_auction_move(states[i]))
             if status:
                 assert status == STATUS_GAME_OVER, f"action {action} is invalid in phase {phases[i]}"
                 finished.append(i)

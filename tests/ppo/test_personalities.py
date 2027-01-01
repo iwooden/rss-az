@@ -335,7 +335,7 @@ def test_a_run_with_personalities_beside_opponents(tmp_path, capsys, value_targe
     ppo = tiny_ppo(num_envs=16, rollout_steps=50, minibatch_size=64, iterations_per_epoch=6, value_targets=value_targets,
                    opening_weight=0, starts=[("g1889/data/human_starts_v3_train.npz", 1)], certainty_cap=100, withhold_floor=0.1,
                    opponents=[(_checkpoint(tmp_path, config), 1)], opponent_share=0.5,
-                   personalities=[[name, 1] for name in PERSONALITIES], personality_share=0.9)
+                   personalities=[[name, 4 if name == "payer" else 1] for name in PERSONALITIES], personality_share=0.9)
     assert train(config, ppo, CPU).games > 0
     out = capsys.readouterr().out
     assert "withholder (weight 1, acts with chance 0.25)" in out and "personality with chance 0.9" in out

@@ -68,11 +68,25 @@ class PPOConfig:
     # Personalities: (name, weight) or (name, weight, chance). In each game every seat but
     # one, drawn at random, has one with the chance personality_share, drawn by weight. The
     # network at the seat plays it, but its rule (games/g1889_personalities.py) limits the
-    # moves it may choose from, with ``chance`` each time that it can. Those seats' decisions
-    # don't train the policy. In opponents' environments only "seat" draws them, for the
-    # seats that have none by their entry in opponents.
+    # moves it may choose from, or chooses, with ``chance`` each time that it can. Those
+    # seats' decisions don't train the policy. In opponents' environments only "seat" draws
+    # them, for the seats that have none by their entry in opponents.
     personalities: list[tuple[str, float] | tuple[str, float, float]] = field(default_factory=list)
     personality_share: float = 0.0
+    # A tweaker values a private at the average price over the last private_price_iterations
+    # iterations of those that the network being trained won at seats without a personality,
+    # with as many players, plus an offset of up to tweaker_spread either way. private_prices,
+    # in yen from the first private to the last, stand in where there are none, and so in a
+    # run's first games; empty = the face values.
+    private_prices: list[float] = field(default_factory=list)
+    private_price_iterations: int = 10
+    tweaker_spread: int = 10
+    # A gobbler pays up to this share of a private's face value more than that. At 0.25 the
+    # others outbid it too often: at 4 players, among three of our best network, it ends with
+    # 2.3 privates, at 0.5 with 3.3, and at 0.6 or more with 3.9. Four such networks have 1.75.
+    gobbler_premium: float = 0.6
+    # A second-choice player leaves the likeliest move only for one of at least this chance.
+    second_floor: float = 0.05
     # Instead: (name) or (name, chance), a personality of every seat that the network being
     # trained plays. These seats learn, from the decisions that the rule leaves open.
     own_personality: tuple[()] | tuple[str] | tuple[str, float] = ()
@@ -190,9 +204,14 @@ class PPOConfig:
         require(not own or self.opponent_draw == "seat", f'"{SELF}" among opponents needs opponent_draw "seat"')
         if rules := all_personalities(self.personalities, self.own_personality, self.opponents):
             from games.g1889_personalities import with_chances
+            from games.g1889_ppo import BID_STEP, PRIVATE_NAMES
 
             chances = [chance for *_, chance in with_chances(rules)]
             require(0 < min(chances) and max(chances) <= 1, f"personalities' chances must be in (0, 1], got {chances}")
+            require(len(self.private_prices) in (0, len(PRIVATE_NAMES)) and min(self.private_prices, default=0) >= 0,
+                    f"private_prices must be {len(PRIVATE_NAMES)} of at least 0, or none, got {self.private_prices}")
+            require(self.tweaker_spread >= 0 and self.tweaker_spread % BID_STEP == 0,
+                    f"tweaker_spread must be a multiple of {BID_STEP}, got {self.tweaker_spread}")
         if self.personalities:
             names, weights = zip(*((name, weight) for name, weight, *_ in self.personalities))
             require(len(set(names)) == len(names), f"personalities must differ, got {names}")
@@ -201,6 +220,12 @@ class PPOConfig:
                     or self.opponent_draw == "seat" and any(len(entry) == 2 for entry in self.opponents),
                     'personalities need environments without opponents, or opponent_draw "seat" and an opponent without one')
             require(not self.own_personality, "own_personality can't be combined with personalities")
+        require(self.own_personality[:1] != ("second",),
+                'own_personality can\'t be "second": it would learn from moves that its policy did not draw')
+        require(isinstance(self.private_price_iterations, int) and self.private_price_iterations >= 1,
+                f"private_price_iterations must be an integer >= 1, got {self.private_price_iterations!r}")
+        require(self.gobbler_premium >= 0, f"gobbler_premium must be >= 0, got {self.gobbler_premium}")
+        require(0 <= self.second_floor <= 0.5, f"second_floor must be in [0, 0.5], got {self.second_floor}")
         require(not (self.own_personality and any(own)), f'"{SELF}" can\'t have a personality beside own_personality')
         require(self.own_goal in GOALS, f"own_goal must be one of {GOALS}, got {self.own_goal!r}")
         require(bool(self.personalities) == (self.personality_share > 0) and self.personality_share <= 1,
@@ -257,6 +282,8 @@ class PPOConfig:
                                    for path, weight, *rule in values["opponents"]]
         if "personalities" in values:
             values["personalities"] = [(str(name), *map(float, rest)) for name, *rest in values["personalities"]]
+        if "private_prices" in values:
+            values["private_prices"] = [float(price) for price in values["private_prices"]]
         if values.get("own_personality"):
             name, *chance = values["own_personality"]
             values["own_personality"] = (str(name), *map(float, chance))

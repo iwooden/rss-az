@@ -461,7 +461,7 @@ Notes below name RSS's implementations where they matter
   the seat, usually the current one, plays it, but at some decisions a rule, not told to
   the networks, takes legal moves away, and the network chooses among the rest. An entry
   is (name, weight) or (name, weight, chance); the chance that the rule acts is drawn
-  once for each company in each stock or operating round:
+  once for each company in each stock or operating round, or as noted:
   - `floater` (1, drawn once a game): in the auction, makes no bid that could leave it
     less than the ¥325 to float a company alone, counting those it leads; then starts a
     company drawn at random and buys its shares until it floats. From then on it has no
@@ -474,9 +474,33 @@ Notes below name RSS's implementations where they matter
   - `connector` (1): lays only track that brings Kouchi nearer, in lays, to the nearest
     of Saijou, Niihama, Ikeda, Kotohira, and Tokushima not yet joined to it, where a
     company of its can, and withholds while it could but for the ¥80.
+  - `tweaker` (1, drawn once a game): values each private at what it has gone for lately
+    plus an offset, drawn for each private and game in steps of ¥5 up to `tweaker_spread`
+    either way. It bids and buys no higher, and while it can get a private with an offset
+    above 0 for its value, without leading there, it neither passes nor drops out. With
+    `auction_pass_limit` the engine can still make it buy the topmost.
+  - `gobbler` (1, drawn once a game): collects privates. While it can get one for at most
+    1 + `gobbler_premium` times its face value, without leading there, it does, at the least
+    bid: one that another player leads if there is one, else as its network prefers.
+    Otherwise it passes or drops out.
+  - `second` (1): at every decision, with p1 and p2 its network's two highest
+    probabilities, plays the second likeliest move with the chance (this one) × p2 / p1, if
+    p2 is at least `second_floor`, and else samples as usual. The rule needs the network's
+    output, so it is not in the workers but where moves are drawn
+    (`learner.second_choices`, for matches too, with `VecEnv.second_chances`).
+
+  The tweaker and the gobbler are only in games that start in the auction, and have no
+  personality after it; in other games the seats drawn for them have none. "Lately" is the
+  average price over the last `private_price_iterations` iterations, in auctions from the
+  opening with as many players, of what the network being trained won at seats without a
+  personality, so that tweakers don't follow each other. Where there is none, it is that of
+  `private_prices`, by default the face value: in the games that a run starts with, in a run
+  with an `own_personality`, and in a `VecEnv` outside of a run. Checkpoints keep these sales
+  for a resumed run. `games/price_<private>` is an iteration's average, over all numbers of
+  players, in every run.
 
   None of such a seat's decisions train the policy or count in the KL or in
-  `games/withhold_probability`, but for a floater's once its part is over. The critic
+  `games/withhold_probability`, but for a floater's, tweaker's, or gobbler's once its part is over. The critic
   learns from all of them. By personality in `personalities`, `games/<name>_result` is the
   seats' mean result, `_others_result` that of the seats without any in the same games, and
   `_acts` how often a game the rule acted. The other game statistics include these games.
@@ -484,7 +508,8 @@ Notes below name RSS's implementations where they matter
   trains a specialist: every seat that its network plays, in all games, has this
   personality, and its decisions train the policy, on the moves that the rule leaves. One
   left without a choice trains only the critic. It takes the place of `personalities`, whose
-  metrics it has under its name. The run's matches (`eval_opponents`) play without the rule.
+  metrics it has under its name. It can't be `second`, whose moves are not drawn from the
+  policy that would learn from them. The run's matches (`eval_opponents`) play without the rule.
 - **A run with a goal of its own** (`own_goal`: "first" or "not last") trains a specialist
   with another attitude to risk. The rank part of its results, `terminal_blend` of them,
   counts one place alone: +1 for the first and -1/(n - 1) for each of the others, or -1 for

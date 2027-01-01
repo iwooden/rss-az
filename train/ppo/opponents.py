@@ -14,7 +14,7 @@ from torch.nn import functional as F
 
 from train.config import TrainingConfig
 from train.ppo.config import SELF, PPOConfig
-from train.ppo.learner import compiles, make_forward
+from train.ppo.learner import compiles, make_forward, second_choices
 from train.ppo.match import Player, load_player
 from train.ppo.vec_env import VecEnv, packed_layout
 
@@ -47,7 +47,7 @@ class Opponents:
         # What the network being trained, 0, and each of these, from 1, move under; none if all alike.
         own = {name: getattr(config, name) for name in SEAT_OPTIONS}
         self.side_options = [own, *(options for _, options in loaded)] if any(o != own for _, o in loaded) else []
-        self.device = device
+        self.device, self.second_floor = device, ppo.second_floor
         self.forward = make_forward(ppo, device)
         # A compiled network plays batches of one size, about a fifth above what it usually has
         # to play, and the rows beyond that in another: its share of the seats but the one that
@@ -67,13 +67,17 @@ class Opponents:
 
     def play(
         self, turns: list[Turns], inputs: torch.Tensor, legal: torch.Tensor, actions: torch.Tensor,
-        amp_dtype: torch.dtype | None,
+        amp_dtype: torch.dtype | None, second: torch.Tensor | None = None, acted: torch.Tensor | None = None,
     ) -> None:
-        """Overwrite ``actions`` in the rows that ``turns`` gave each network."""
+        """Overwrite ``actions``, and with ``second_choices``'s chances ``second`` also ``acted``,
+        in the rows that ``turns`` gave each network."""
         for model, (theirs, temperatures), size in zip(self.models, turns, self.batch, strict=True):
             part = size or max(len(theirs), 1)
             for rows, temperature in zip(theirs.split(part), temperatures.split(part)):
                 if len(rows):
                     padded = F.pad(rows, (0, max(size - len(rows), 0)))  # with row 0
-                    logits, _ = self.forward(model, inputs[padded], legal[padded], amp_dtype)
-                    actions[rows] = torch.multinomial((logits[:len(rows)] / temperature[:, None]).softmax(-1), 1)
+                    logits = self.forward(model, inputs[padded], legal[padded], amp_dtype)[0][:len(rows)]
+                    actions[rows] = torch.multinomial((logits / temperature[:, None]).softmax(-1), 1)
+                    if second is not None and acted is not None:
+                        actions[rows], acted[rows] = second_choices(
+                            logits, legal[rows], second[rows], actions[rows], self.second_floor)

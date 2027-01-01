@@ -148,7 +148,7 @@ def train(
     # purge_step hides what the run logged after the checkpoint it resumes from.
     writer = SummaryWriter(config.tensorboard_dir, purge_step=learner.iteration + 1)
     writer.add_text("config", f"```\n{config.to_json()}\n{ppo}\n```", learner.iteration)
-    rollout = Rollout(config, ppo, device, seed=f"{config.seed}/{learner.iteration}")
+    rollout = Rollout(config, ppo, device, seed=f"{config.seed}/{learner.iteration}", private_sales=learner.private_sales)
     metrics: dict[str, float] = {}
     saved_at = learner.iteration
     try:

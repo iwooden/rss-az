@@ -2,14 +2,15 @@
 plays under a rule, so that it also learns against players unlike itself.
 
 At certain decisions the rule limits the legal moves, and the network chooses
-among those left by its own preference. So these players get stronger with the
-network, and need none of their own. An environment's worker has one object for
-each such seat, for one game (``train.ppo.vec_env``).
+among those left by its own preference; only ``Second`` picks the move itself. So
+these players get stronger with the network, and need none of their own. An
+environment's worker has one object for each such seat, for one game
+(``train.ppo.vec_env``).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from random import Random
 from typing import Any
 
@@ -21,10 +22,11 @@ from g1889.entities.build import BuildLimits, build_distances_after_py, build_di
 from g1889.entities.corp import CORPS
 from g1889.entities.hexmap import MAP
 from g1889.entities.player import PLAYERS
-from g1889.entities.private import PRIVATES, Private, topmost
+from g1889.entities.private import PRIVATES, Private
 from g1889.entities.turn import TURN
 from g1889.state import GameState
 from games.g1889 import _scratch_state
+from games.g1889_ppo import offers
 
 FLOAT_SHARES = D.FLOAT_PERCENT * int(K.SHARES_PER_CORP) // 100  # that must leave the IPO
 FLOAT_COST = FLOAT_SHARES * D.PAR_PRICE[0]  # of floating a company alone
@@ -40,15 +42,18 @@ class Personality:
 
     default_chance = 1.0
     phases: tuple[int, ...]  # the decisions its rule is about
+    count = 0  # how often its rule has acted without a draw
 
-    def __init__(self, player: int, chance: float, rng: Random) -> None:
-        self.player, self.chance, self.rng = player, chance, rng
+    def __init__(self, player: int, chance: float, rng: Random, options: Mapping[str, Any] | None = None) -> None:
+        """``options`` are ``PPOConfig``'s for its rule, and with them ``private_prices``,
+        what each private goes for (``VecEnv``)."""
+        self.player, self.chance, self.rng, self.options = player, chance, rng, options or {}
         self.draws: dict[tuple[int, ...], bool] = {}
 
     @property
     def acts(self) -> int:
-        """How often its rule has acted: the companies and rounds it was drawn for."""
-        return sum(self.draws.values())
+        """How often its rule has acted: with a draw, the companies and rounds it was drawn for."""
+        return self.count + sum(self.draws.values())
 
     def drawn(self, state: GameState, corp: int) -> bool:
         """Whether the rule acts on ``corp`` in this round, to be asked only where it
@@ -97,23 +102,19 @@ class Floater(Personality):
         return (TURN.turn(state) > 1 or TURN.round(state) == K.ROUND_OPERATING
                 or self.corp >= 0 and CORPS[self.corp].floated(state))
 
-    def _fits(self, state: GameState, private: Private, steps: int = 0) -> bool:
-        """Whether it can pay the lowest bid on ``private``, or one ``steps`` above it, and
-        still float a company alone, should it win every other private it is the highest
-        bidder on. Where it is not, it can still drop out."""
+    def _fits(self, state: GameState, private: Private, yen: int) -> bool:
+        """Whether it can pay ``yen`` for ``private`` and still float a company alone,
+        should it win every other private it is the highest bidder on. Where it is not,
+        it can still drop out."""
         me = PLAYERS[self.player]
         bids = [(me.bid(state, p.private_id), p.high_bid(state)) for p in PRIVATES if p is not private]
         won = sum(bid for bid, highest in bids if bid == highest)
-        return me.cash(state) - won - private.min_bid(state) - D.MIN_BID_INCREMENT * steps >= FLOAT_COST
+        return me.cash(state) - won - yen >= FLOAT_COST
 
     def allowed(self, state: GameState, phase: int, ids: list[int]) -> list[int]:
-        if phase == AUCTION:
-            return [i for i in ids if i == K.AUCTION_PASS or self._fits(
-                state, PRIVATES[topmost(state) if i == K.AUCTION_BUY else i - K.AUCTION_BID + 1])]
-        if phase == BID:
-            closed = TURN.auction_private(state)
-            private = PRIVATES[closed if closed >= 0 else TURN.pending_private(state)]
-            return [i for i in ids if i == K.BID_DROP or self._fits(state, private, i - K.BID_POINT)]
+        if phase in (AUCTION, BID):
+            offered = offers(state, phase, ids)
+            return [i for i in ids if i not in offered or self._fits(state, *offered[i])]
         if self.corp >= 0:
             if phase == PAR:
                 cash = PLAYERS[self.player].cash(state)
@@ -232,9 +233,78 @@ class Connector(Personality):
         return min(costs, default=0) > CORPS[corp].cash(state)
 
 
+class _Buyer(Personality):
+    """Has a rule for the auction, in games that start in it, and is over when that is. Its
+    chance is drawn once, for the game."""
+
+    phases = AUCTION, BID
+
+    def ready(self, state: GameState) -> bool:
+        return not self.over(state) and self.rng.random() < self.chance
+
+    def over(self, state: GameState) -> bool:
+        return TURN.round(state) != K.ROUND_AUCTION
+
+    def leads(self, state: GameState, private: Private) -> bool:
+        return 0 < PLAYERS[self.player].bid(state, private.private_id) == private.high_bid(state)
+
+    def bids(self, state: GameState, offered: dict[int, tuple[Private, int]], others: list[int]) -> list[int]:
+        """Those the rule leaves of the moves ``offered``, by what they pay for which private,
+        and of ``others``: to pass or to drop out, if it is legal."""
+        raise NotImplementedError
+
+    def allowed(self, state: GameState, phase: int, ids: list[int]) -> list[int]:
+        offered = offers(state, phase, ids)
+        # If none, it may not pass (auction_pass_limit), and the first buys the topmost at its price.
+        kept = self.bids(state, offered, [i for i in ids if i not in offered]) or ids[:1]
+        self.count += len(kept) < len(ids)
+        return kept
+
+
+class Tweaker(_Buyer):
+    """Values each private at what it has gone for lately and an offset drawn for the game,
+    in steps of a bid, within ``tweaker_spread`` of it. It pays no more, and doesn't pass or
+    drop out while it can get one with an offset above 0 for that, unless it leads there."""
+
+    def ready(self, state: GameState) -> bool:
+        if not super().ready(state):
+            return False
+        step = D.MIN_BID_INCREMENT
+        most = self.options["tweaker_spread"] // step
+        self.offsets = [step * self.rng.randint(-most, most) for _ in PRIVATES]
+        self.values = [step * round(price / step) + offset
+                       for price, offset in zip(self.options["private_prices"], self.offsets)]
+        return True
+
+    def bids(self, state: GameState, offered: dict[int, tuple[Private, int]], others: list[int]) -> list[int]:
+        kept = {i: private for i, (private, yen) in offered.items() if yen <= self.values[private.private_id]}
+        wanted = any(self.offsets[private.private_id] > 0 and not self.leads(state, private) for private in kept.values())
+        return [*kept] if wanted else [*others, *kept]
+
+
+class Gobbler(_Buyer):
+    """Collects privates: while it can get one for its face value and at most the share
+    ``gobbler_premium`` of it more, and does not lead there, it takes one or bids the least it
+    may. Those that another player leads come first, as that player gets them otherwise."""
+
+    def bids(self, state: GameState, offered: dict[int, tuple[Private, int]], others: list[int]) -> list[int]:
+        wanted = {i: private for i, (private, yen) in offered.items()
+                  if yen == private.min_bid(state) and not self.leads(state, private)
+                  and yen <= (1 + self.options["gobbler_premium"]) * D.PRIVATE_VALUE[private.private_id]}
+        return [i for i, private in wanted.items() if private.high_bid(state)] or [*wanted] or others
+
+
+class Second(Personality):
+    """Plays the second likeliest move where the network is unsure. That takes the network's
+    output, so the rule is where moves are drawn (``train.ppo.learner.second_choices``),
+    which report when it acts."""
+
+    phases = ()
+
+
 PERSONALITIES: dict[str, type[Personality]] = {
     "floater": Floater, "loyal": Loyal, "payer": Payer, "withholder": Withholder, "dumper": Dumper,
-    "connector": Connector,
+    "connector": Connector, "tweaker": Tweaker, "gobbler": Gobbler, "second": Second,
 }
 
 

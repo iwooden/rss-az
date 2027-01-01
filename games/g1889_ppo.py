@@ -4,6 +4,7 @@ and the human positions its matches start from."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,7 @@ from g1889.entities.bank import BANK
 from g1889.entities.corp import CORPS
 from g1889.entities.phase import PHASE
 from g1889.entities.player import PLAYERS
+from g1889.entities.private import PRIVATES, Private, topmost
 from g1889.entities.trains import TRAINS
 from g1889.entities.turn import TURN
 from g1889.state import GameState
@@ -23,6 +25,7 @@ from games.g1889_starts import load_start_positions
 if TYPE_CHECKING:
     from games import Game
 
+BID_STEP, PRIVATE_VALUES, PRIVATE_NAMES = D.MIN_BID_INCREMENT, D.PRIVATE_VALUE, [private.sym for private in PRIVATES]
 STAT_NAMES = (
     "decisions",      # made here in the game, from its start position on
     "from_opening",   # 1 if it started from the opening
@@ -38,6 +41,18 @@ STAT_NAMES = (
 )
 
 
+def offers(state: GameState, phase: int, ids: Sequence[int]) -> dict[int, tuple[Private, int]]:
+    """Those of AUCTION's or BID's ``ids`` that buy a private or bid on one: which, and for how
+    much yen, where AUCTION only names it the least."""
+    if phase == K.DPHASE_AUCTION:
+        named = {i: PRIVATES[topmost(state) if i == K.AUCTION_BUY else i - K.AUCTION_BID + 1] for i in ids if i != K.AUCTION_PASS}
+        return {i: (private, private.min_bid(state)) for i, private in named.items()}
+    closed = TURN.auction_private(state)
+    private = PRIVATES[closed if closed >= 0 else TURN.pending_private(state)]
+    least = private.min_bid(state)
+    return {i: (private, least + D.MIN_BID_INCREMENT * (i - K.BID_POINT)) for i in ids if i != K.BID_DROP}
+
+
 class GameStats:
     """One environment's statistics, a game at a time."""
 
@@ -45,21 +60,37 @@ class GameStats:
         self.in_auction = False
         self._from_opening = False
         self._opening_cash: list[int] = []
-        self._auction_decisions = self._auction_max_spent = 0
+        self._auction_decisions = self._auction_max_spent = self._sold = 0
+        self._bids: list[int] = []
 
     def start(self, state: GameState, from_opening: bool) -> None:
         self._from_opening = from_opening
         self.in_auction = from_opening and TURN.round(state) == K.ROUND_AUCTION
         self._opening_cash = [PLAYERS[p].cash(state) for p in range(TURN.num_players(state))]
-        self._auction_decisions = self._auction_max_spent = 0
+        self._auction_decisions = self._auction_max_spent = self._sold = 0
 
-    def after_auction_move(self, state: GameState) -> None:
-        """Call after each move made while ``in_auction``."""
+    def before_auction_move(self, state: GameState, phase: int, action: int) -> None:
+        """Call before each move made while ``in_auction``, and ``after_auction_move`` after it."""
+        self._bids = [private.high_bid(state) for private in PRIVATES]
+        for private, bid in offers(state, phase, [action]).values():
+            self._bids[private.private_id] = bid
+
+    def after_auction_move(self, state: GameState) -> list[tuple[int, int, int]]:
+        """The privates that the move sold, and those it led the engine to sell: each one's
+        number, its buyer, and the yen paid."""
+        sales = []  # from the top down; one without bids goes at its price
+        for private in PRIVATES[self._sold:]:
+            if private.owner(state) < K.OWNER_PLAYER:
+                break
+            p = private.private_id
+            sales.append((p, private.owner(state) - K.OWNER_PLAYER, self._bids[p] or private.price(state)))
+        self._sold += len(sales)
         self._auction_decisions += 1
         if TURN.round(state) != K.ROUND_AUCTION:
             self.in_auction = False
             self._auction_max_spent = max(
                 cash - PLAYERS[p].cash(state) for p, cash in enumerate(self._opening_cash))
+        return sales
 
     def finish(self, state: GameState, decisions: int, scores: list[int]) -> tuple[float, ...]:
         """The finished game's ``STAT_NAMES``."""

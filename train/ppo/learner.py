@@ -1,8 +1,8 @@
 """PPO: rollouts by the current policy, advantages, and the update.
 
 Every seat of every game plays the network's own move probabilities, but for other
-networks' seats (``train.ppo.opponents``), and where a personality limits the moves
-(``PPOConfig.personalities``). An iteration has each game make
+networks' seats (``train.ppo.opponents``), and where a personality limits the moves or
+makes them (``PPOConfig.personalities``). An iteration has each game make
 ``rollout_steps`` decisions, then trains on them once and throws them away.
 """
 
@@ -12,6 +12,7 @@ import copy
 import dataclasses
 import math
 import time
+from collections import deque
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -35,6 +36,22 @@ def forward(
     with torch.autocast(inputs.device.type, amp_dtype, enabled=amp_dtype is not None):
         logits, values = model(inputs, legal)
     return logits.float(), values.float()
+
+
+def second_choices(
+    logits: torch.Tensor, legal: torch.Tensor, chances: torch.Tensor, actions: torch.Tensor,
+    floor: float = PPOConfig.second_floor, generator: torch.Generator | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``actions``, (N, 1), as drawn from ``logits`` at any temperature, but by the personality
+    "second" in the rows that have it, and where its rule acted. With p1 and p2 the chances of
+    the two likeliest legal moves at temperature 1, it plays the second with the chance
+    ``chances`` * p2 / p1 if p2 is at least ``floor``. ``chances``, (N,), are
+    ``VecEnv.second_chances``: 0 in the rows without it."""
+    top, moves = logits.masked_fill(~legal, float("-inf")).softmax(-1).topk(2)
+    first, second = top.split(1, 1)
+    draws = torch.rand(first.shape, device=first.device, generator=generator)
+    acted = (second >= floor) & (draws * first < chances[:, None] * second)
+    return moves[:, 1:].where(acted, actions), acted
 
 
 Forward = Callable[
@@ -150,8 +167,12 @@ def _print_seats(ppo: PPOConfig, cast: list[tuple[str, float, float]]) -> None:
 class Rollout:
     """The games in progress and the last iteration's decisions, on the device."""
 
-    def __init__(self, config: TrainingConfig, ppo: PPOConfig, device: torch.device, seed: int | str) -> None:
-        from games.g1889_ppo import withhold_probe
+    def __init__(
+        self, config: TrainingConfig, ppo: PPOConfig, device: torch.device, seed: int | str,
+        private_sales: deque[np.ndarray] | None = None,
+    ) -> None:
+        """``private_sales`` are ``Learner``'s, which the rollouts add theirs to."""
+        from games.g1889_ppo import PRIVATE_VALUES, withhold_probe
         from games.g1889_starts import load_start_positions
         from train.ppo.opponents import Opponents, load_opponent
 
@@ -168,6 +189,9 @@ class Rollout:
             starts.append((positions.rows[np.isin(positions.num_players, counts)], weight))
             if not len(starts[-1][0]):
                 raise ValueError(f"{path} has no positions with {counts} players")
+        self.private_sales: deque[np.ndarray] = (
+            deque(maxlen=ppo.private_price_iterations) if private_sales is None else private_sales)
+        self.first_prices, self.players = np.array(ppo.private_prices or PRIVATE_VALUES, float), config.effective_max_players
         self.env = env = VecEnv(
             config, num_envs=ppo.num_envs, num_workers=config.num_workers, seed=seed,
             opening_weight=ppo.opening_weight,
@@ -178,6 +202,7 @@ class Rollout:
             own_goal=ppo.own_goal,
             opponents=ppo.opponents, opponent_share=ppo.opponent_share, opponent_draw=ppo.opponent_draw,
             opponent_alike=ppo.opponent_alike, opponent_temperature=ppo.opponent_temperature,
+            private_prices=self.private_prices(), tweaker_spread=ppo.tweaker_spread, gobbler_premium=ppo.gobbler_premium,
         )
         _print_seats(ppo, env.cast)
         steps, envs, players = ppo.rollout_steps, ppo.num_envs, env.max_players
@@ -202,6 +227,19 @@ class Rollout:
         self.done = zeros(steps, envs, dtype=torch.bool)
         self.terminal = zeros(steps, envs, players)
         self.dividend_phase, self.withhold_slot = withhold_probe(env.game)
+
+    def private_prices(self) -> np.ndarray:
+        """By the number of players, what each private has gone for in the iterations kept, or else by the config."""
+        sales = sum(self.private_sales, np.zeros((self.players + 1, len(self.first_prices), 2)))
+        return np.where(sales[..., 0], sales[..., 1] / np.maximum(sales[..., 0], 1), self.first_prices)
+
+    def _private_metrics(self) -> dict[str, float]:
+        """Take in the iteration's sales of privates: their average prices, over all numbers of players."""
+        from games.g1889_ppo import PRIVATE_NAMES
+
+        self.private_sales.append(sales := self.env.take_private_sales())
+        self.env.private_prices[:] = self.private_prices()
+        return {f"price_{name}": yen / sold for name, (sold, yen) in zip(PRIVATE_NAMES, sales.sum(0).tolist()) if sold}
 
     def collect(self, model: torch.nn.Module) -> tuple[np.ndarray, dict[str, float]]:
         """Have ``model``, and the opponents at their seats, make ``steps``
@@ -237,14 +275,21 @@ class Rollout:
                     dividend = (env.phase[s] == self.dividend_phase) & (env.networks[s] == 0).all(1) & (env.trains[s] == 1)
                     dividends += int(dividend.sum())
                     dividend = torch.from_numpy(dividend).to(self.device)
+                    chances = env.second_chances(s)
+                    second = None if chances is None else torch.from_numpy(chances).to(self.device)
                     turns = opponents.turns(env, s)
                     logits, self.values[t, s] = self.forward(
                         model, self.inputs[t, s], self.legal[t, s], self.amp_dtype)
                     log_probs = F.log_softmax(logits, -1)
                     probs = log_probs.exp()
                     action = torch.multinomial(probs, 1)
-                    opponents.play(turns, self.inputs[t, s], self.legal[t, s], action, self.amp_dtype)
+                    acted = None
+                    if second is not None:
+                        action, acted = second_choices(logits, self.legal[t, s], second, action, ppo.second_floor)
+                    opponents.play(turns, self.inputs[t, s], self.legal[t, s], action, self.amp_dtype, second, acted)
                     env.actions[s] = action.squeeze(1).cpu().numpy()
+                    if acted is not None:
+                        env.acted[s] = acted.squeeze(1).cpu().numpy()
                     env.send(g)
                     withheld += (probs[:, self.withhold_slot] * dividend).sum()
                     self.actions[t, s] = action.squeeze(1)
@@ -258,7 +303,7 @@ class Rollout:
         if not ppo.own_personality:
             learns &= kinds == 0
         names = [name for name, *_ in all_personalities(ppo.personalities, ppo.own_personality, ())]
-        metrics = {"withhold_probability": float(withheld) / max(dividends, 1)}
+        metrics = {"withhold_probability": float(withheld) / max(dividends, 1)} | self._private_metrics()
         metrics |= opponent_metrics(networks, learns, results) | personality_metrics(names, players, kinds, results, acts)
         return stats[(networks == 0).all(1)], metrics
 
@@ -353,6 +398,8 @@ class Learner:
         self.games = 0
         self.decisions = 0
         self.lr_scale = 1.0
+        # The last iterations' VecEnv.take_private_sales, which Rollout adds to.
+        self.private_sales: deque[np.ndarray] = deque(maxlen=ppo.private_price_iterations)
 
     @property
     def learning_rate(self) -> float:
@@ -550,6 +597,7 @@ class Learner:
             "games": self.games,
             "decisions": self.decisions,
             "lr_scale": self.lr_scale,
+            "private_sales": [sales.tolist() for sales in self.private_sales],
         }
 
     def load_state_dict(self, average: dict[str, Any], state: dict[str, Any]) -> None:
@@ -566,3 +614,4 @@ class Learner:
         self.iteration, self.games = state["iteration"], state["games"]
         self.epoch, self.epoch_start = state["epoch"], state["epoch_start"]
         self.decisions, self.lr_scale = state["decisions"], state["lr_scale"]
+        self.private_sales.extend(map(np.array, state.get("private_sales", ())))  # older checkpoints lack them
