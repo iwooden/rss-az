@@ -14,7 +14,7 @@ Brute force (``tests/g1889/route_brute.py``) agrees with the solver for
 every corp with trains and a token at every OR snapshot, and on random
 networks grown in phase D colors with random trains, D trains among them.
 AutoRouter agrees on sparser random networks in phase D as well
-(``extract_states.rb --graphs``), where a D train's diesel value and
+(``g1889_extract_states.rb --graphs``), where a D train's diesel value and
 identical trains come into play, which the fixtures never reach.
 """
 
@@ -36,9 +36,9 @@ from g1889.entities.turn import TURN
 from g1889.routes.solver import best_routes_py, max_route_revenue
 
 from tests.g1889.replay.extracts import FIXTURES, load_fixture_extract, load_graph_extract
-from tests.g1889.replay.snapshot import CORP, HEX, load_state
 from tests.g1889.replay.test_network_oracles import random_map
 from tests.g1889.route_brute import best_revenue, legal_routes, normal, revenue, trains_of
+from utils_18xx.g1889_snapshot import CORP, HEX, load_state
 
 # Route snapshots, and those where the solver picks AutoRouter's routes (the rest tie).
 ROUTE_COVERAGE = {'314': (32, 25), '962': (48, 42), 'hs_jmmljkbw_17502': (0, 0), 'hs_lhglbbiz_17502': (0, 0)}

@@ -24,8 +24,8 @@ from tests.g1889.replay.action_map import (
     map_action,
 )
 from tests.g1889.replay.extracts import FIXTURES, load_fixture_extract, load_new_game_extract
-from tests.g1889.replay.snapshot import CORP, HEX, PRIVATE, TRAIN, compare, load_state
 from tests.g1889.replay.harness import new_game
+from utils_18xx.g1889_snapshot import CORP, HEX, PRIVATE, TRAIN, compare, load_state
 
 FIELDS = get_global_fields()
 CACHE_SLOTS = [get_layout(D.MAX_PLAYERS).global_offset + f
@@ -167,7 +167,7 @@ def test_compare_checks_the_stock_turn():
     snap = _mid_turn_snapshot()
     state = load(snap)
     assert (TURN.sr_bought(state), TURN.sr_sold_mask(state), TURN.sr_sold_then_bought(state)) == \
-        (1, 1 << D.CORP_SR, 0)
+        (D.CORP_SR + 1, 1 << D.CORP_SR, 0)
     TURN.set_sr_sold_then_bought(state, 1)
     TURN.set_sr_sold_mask(state, 1 << D.CORP_UR)
     paths = {diff.split(':')[0] for diff in compare(state, snap)}

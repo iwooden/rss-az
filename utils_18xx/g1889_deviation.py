@@ -240,7 +240,7 @@ def human_positions(directory: Path, max_players: int, per_cell: int, rng: np.ra
     engine's best, as the model runs its routes, where humans may have run less."""
     # The scraped games' loader and Ruby's snapshots live with the replay tests.
     from tests.g1889.replay.extracts import load_scraped_extract
-    from tests.g1889.replay.snapshot import load_state
+    from utils_18xx.g1889_snapshot import load_state
 
     phases = {D.PHASE_NAMES[p] for p in PHASES}
 

@@ -87,7 +87,7 @@ from tests.g1889.replay.action_map import (
     ReplayEnd, UnsupportedAction, map_action, no_decision, skipped_sr_turn,
 )
 from tests.g1889.replay.extracts import Extract, load_fixture_extract, load_game_extract
-from tests.g1889.replay.snapshot import CORP, compare, load_state, track_after_lay
+from utils_18xx.g1889_snapshot import CORP, compare, load_state, track_after_lay
 
 # A forced decision the driver applied: (decision phase, id, the player it was
 # for, and the row before it); the sync tests give only the first three.

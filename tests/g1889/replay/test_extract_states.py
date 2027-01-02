@@ -1,4 +1,4 @@
-"""The Ruby state extractor (extract_states.rb) and the schema extracts.py documents.
+"""The Ruby state extractor (g1889_extract_states.rb) and the schema extracts.py documents.
 
 Runs the extractor on the four 1889 fixtures and on fresh 2-6 player games,
 then checks its output against the fixture files, the tables, and itself. It

@@ -1,10 +1,12 @@
 """Compare engine states with Ruby snapshots, and build states from them.
 
 ``compare(state, snap)`` lists every difference between a GameState and a
-snapshot from ``extracts.py`` (schema in its docstring) as
+snapshot of ``g1889_extract_states.rb`` (schema in the docstring of
+``tests/g1889/replay/extracts.py``) as
 ``'<field path>: engine <value> != ruby <value>'``. ``load_state(snap, ...)``
-builds a GameState from a snapshot through the entity APIs, so oracle tests can
-start anywhere without replaying up to it (1889/engine-design.md §10.2).
+builds a GameState from a snapshot through the entity APIs, so live play and
+oracle tests can start anywhere without replaying up to it
+(1889/live-play.md, 1889/engine-design.md §10.2).
 
 Ids map through the tables mirrors. The engine stores some fields in another
 form than Ruby; ``compare`` treats these as equal (``EQUIVALENT:`` below):
@@ -21,9 +23,15 @@ form than Ruby; ``compare`` treats these as equal (``EQUIVALENT:`` below):
 - player order: Ruby rotates ``@players`` to put the priority player first,
   the engine keeps seat order and stores ``priority_player``;
 - ``last_revenue``: Ruby's None before a corp operates is the engine's 0;
-- the SR turn: Ruby lists this turn's actions (``current_actions``) and marks
-  this turn's sales ``'now'``; the engine keeps ``sr_bought``,
-  ``sr_sold_then_bought``, and the turn player's ``sr_sold_mask``;
+- the SR turn: Ruby lists this turn's actions (``current_actions``, and the
+  corp they ``bought``) and marks this turn's sales ``'now'``; the engine keeps
+  ``sr_bought``, ``sr_sold_then_bought``, and the turn player's
+  ``sr_sold_mask``;
+- the auction's payouts after a round of passes, which Ruby doesn't count: the
+  extractor does (``game.pass_payouts``), in all and since the last sale, which
+  is what the engine counts under ``auction_pass_limit``;
+- the dividend record, which Ruby doesn't keep by president: the extractor
+  counts it (``corporations.*.dividends``);
 - lays: Ruby lists every legal rotation with its cost and its
   semi-restrictive verdict, the engine one canonical rotation per candidate,
   legal only if affordable and passing the rule;
@@ -82,6 +90,7 @@ its UI does not offer (``test_train_oracles.py`` counts them); and
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 import numpy as np
@@ -235,6 +244,7 @@ def _compare_game(state, snap, ids, check) -> None:
     check('game.player_order', ids[start:] + ids[:start], g['player_order'])
     check('game.bank_cash', BANK.cash(state), g['bank_cash'])
     check('game.bank_broken', BANK.broken(state), g['bank_broken'])
+    check('game.pass_payouts', TURN.auction_pass_payouts(state), g['pass_payouts'][state.auction_pass_limit > 0])
     if g['end_reason'] != 'manually_ended':  # Ruby's end_game, which the engine does not model
         check('game.result', engine_result(state, ids) if finished else None, g['result'])
     if finished:  # Ruby keeps the last round's fields once the game is over
@@ -283,6 +293,8 @@ def _compare_players(state, snap, ids, check) -> None:
                                if player.bid(state, p)}, ruby['bids'])
         check(f'{path}.passed', player.passed(state), ruby['passed'])
         check(f'{path}.bankrupt', player.bankrupt(state), ruby['bankrupt'])
+        check(f'{path}.dividends', [player.withheld(state), player.paid(state)],
+              _dividends(corp['dividends'].get(str(ruby['id']), (0, 0)) for corp in snap['corporations'].values()))
 
 
 def _compare_corporations(state, snap, ids, check) -> None:
@@ -308,6 +320,12 @@ def _compare_corporations(state, snap, ids, check) -> None:
         check(f'{path}.privates', [p_sym for p, p_sym in enumerate(D.PRIVATE_SYMS)
                                    if PRIVATES[p].owner(state) == K.OWNER_CORP + c], ruby['privates'])
         check(f'{path}.last_revenue', corp.last_revenue(state), ruby['last_revenue'] or 0)
+        check(f'{path}.dividends', [corp.withheld(state), corp.paid(state)], _dividends(ruby['dividends'].values()))
+
+
+def _dividends(counts: Iterable[Sequence[int]]) -> list[int]:
+    """The sum of these ``[withheld, paid]``."""
+    return [sum(kind) for kind in zip([0, 0], *counts)]
 
 
 def _compare_privates(state, snap, ids, check) -> None:
@@ -361,9 +379,9 @@ def _compare_rounds(state, snap, ids, check) -> None:
             # EQUIVALENT: 'now' marks the turn player's sales this turn.
             check(f'stock.sold_now.{player_id}', _bits(TURN.sr_sold_mask(state) if i == active else 0, D.CORP_SYMS),
                   [sym for sym, when in sold.items() if when == 'now'])
-        bought, sold_then_bought = _turn_purchases(stock['current_actions'])
-        check('stock.current_actions (bought)', bool(TURN.sr_bought(state)), bought)
-        check('stock.current_actions (sold, then bought)', bool(TURN.sr_sold_then_bought(state)), sold_then_bought)
+        check('stock.bought', TURN.sr_bought(state), _bought(stock))
+        check('stock.current_actions (sold, then bought)', bool(TURN.sr_sold_then_bought(state)),
+              _sold_then_bought(stock['current_actions']))
         if stock['legal'] is not None and TURN.step(state) == K.STEP_STOCK:
             _compare_stock_legal(state, stock['legal'], check)
     if (operating := snap['operating']) is not None:
@@ -434,11 +452,16 @@ def _compare_abilities(state, abilities, check) -> None:
             check('abilities.exchange', A.can_exchange_dr_py(state, owner), abilities['exchange'])
 
 
-def _turn_purchases(current_actions: list[str]) -> tuple[bool, bool]:
-    """Whether this turn bought (a share or a par), and bought after selling."""
+def _bought(stock: dict) -> int:
+    """``sr_bought``: 1 + the corp whose share this turn bought or parred, or 0."""
+    return CORP[stock['bought']] + 1 if stock['bought'] else 0
+
+
+def _sold_then_bought(current_actions: list[str]) -> bool:
+    """Whether this turn bought (a share or a par) after selling."""
     purchases = [i for i, kind in enumerate(current_actions) if kind in ('buy_shares', 'par')]
     sales = [i for i, kind in enumerate(current_actions) if kind == 'sell_shares']
-    return bool(purchases), bool(purchases and sales and sales[0] < purchases[-1])
+    return bool(purchases and sales and sales[0] < purchases[-1])
 
 
 def ruby_lays(lays: list, cash: int) -> set[tuple[str, str, int]]:
@@ -584,10 +607,10 @@ def _compare_stock_legal(state, legal, check) -> None:
 def load_state(snap: Snapshot, num_players: int, max_players: int = 0) -> GameState:
     """A GameState equal to ``snap`` under ``compare``, built through the entity
     APIs. Cash starts in the bank and moves with ``BANK.transfer``; every cache
-    is left dirty. ``auction_pass_payouts`` has no Ruby counterpart and loads
-    as 0. Auction, SR, OR, and finished snapshots load fully (a finished one
-    with the OR's fields Ruby keeps); an SR step other than BuySellParShares,
-    which 1889 never blocks at, raises ValueError.
+    is left dirty. Its engine options are all off, so ``auction_pass_payouts``
+    counts every payout. Auction, SR, OR, and finished snapshots load fully (a
+    finished one with the OR's fields Ruby keeps); an SR step other than
+    BuySellParShares, which 1889 never blocks at, raises ValueError.
     """
     ids = [p['id'] for p in snap['players']]
     assert len(ids) == num_players, f'snapshot has {len(ids)} players, not {num_players}'
@@ -619,6 +642,11 @@ def load_state(snap: Snapshot, num_players: int, max_players: int = 0) -> GameSt
         corp.set_floated(state, ruby['floated'])
         corp.set_ipo_shares(state, ruby['ipo_percent'] // 10)
         corp.set_pool_shares(state, ruby['pool_percent'] // 10)
+        for player, counts in ruby['dividends'].items():  # each president of then keeps theirs
+            corp.set_president(state, [str(i) for i in ids].index(player))
+            for paid, count in enumerate(counts):
+                for _ in range(count):
+                    corp.count_dividend(state, bool(paid))
         corp.set_president(state, ids.index(ruby['president']) if ruby['president'] is not None else -1)
         corp.set_tokens_left(state, ruby['tokens_left'])
         corp.set_last_revenue(state, ruby['last_revenue'] or 0)
@@ -654,6 +682,7 @@ def load_state(snap: Snapshot, num_players: int, max_players: int = 0) -> GameSt
     TURN.set_end_reason(state, {name: code for code, name in END_REASONS.items()}[g['end_reason']])
     # The auction's discount outlives it: Ruby keeps it on the sold private, and the engine in the global.
     TURN.set_auction_discount(state, snap['privates'][D.PRIVATE_SYMS[DISCOUNTED_PRIVATE]]['discount'])
+    TURN.set_auction_pass_payouts(state, g['pass_payouts'][0])
     if g['finished']:
         if g['round'] == 'OR':  # Ruby keeps the last OR's fields once the game is over
             _load_operating_fields(state, snap, ids)
@@ -688,12 +717,9 @@ def _load_stock(state: GameState, stock: dict, ids: list, active: int) -> None:
         if mask:
             assert i == active, f"player {player_id} has this turn's sales on another player's turn"
             now = mask
-    bought, sold_then_bought = _turn_purchases(stock['current_actions'])
     TURN.set_sr_sold_mask(state, now)
-    # The extract lists the turn's action types only, so a purchase loads as
-    # AR's (the corp + 1); play reads only whether there was one.
-    TURN.set_sr_bought(state, bought)
-    TURN.set_sr_sold_then_bought(state, sold_then_bought)
+    TURN.set_sr_bought(state, _bought(stock))
+    TURN.set_sr_sold_then_bought(state, _sold_then_bought(stock['current_actions']))
 
 
 def _load_operating(state: GameState, snap: Snapshot, ids: list) -> None:

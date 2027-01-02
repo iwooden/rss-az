@@ -33,7 +33,7 @@ from g1889.entities.turn import TURN
 from g1889.state import GameState
 
 from tests.g1889.replay.extracts import FIXTURES, load_fixture_extract, load_graph_extract
-from tests.g1889.replay.snapshot import CORP, HEX, engine_lays, load_state, ruby_lays
+from utils_18xx.g1889_snapshot import CORP, HEX, engine_lays, load_state, ruby_lays
 
 # (OR snapshots, corp graphs, Track snapshots, corp lay sets, legal lays, rejected by the
 # semi-restrictive rule, Token snapshots, corp token sets) per fixture.

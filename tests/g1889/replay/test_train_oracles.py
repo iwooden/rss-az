@@ -24,7 +24,7 @@ counting no shares). The UI offers both only in a must-buy's emergency, and
 so does the engine; the test counts the snapshots where Ruby's steps would
 take more.
 
-In-place probes of Ruby (``extract_states.rb --probes``) cover what no
+In-place probes of Ruby (``g1889_extract_states.rb --probes``) cover what no
 fixture reaches: a president beside a co-holder of three or four shares,
 the need at ¥0 and ¥1, and a bankruptcy either side of its boundary.
 """
@@ -43,7 +43,7 @@ from g1889.entities.trains import TRAINS
 from g1889.entities.turn import TURN
 
 from tests.g1889.replay.extracts import FIXTURES, load_fixture_extract, load_probe_extract
-from tests.g1889.replay.snapshot import (
+from utils_18xx.g1889_snapshot import (
     CORP, compare, engine_train_buys, legal_actions, load_state, ruby_operator_buys, sub_decisions,
 )
 

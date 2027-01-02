@@ -69,12 +69,12 @@ from g1889.entities.turn import TURN
 from g1889.state import GameState
 
 from tests.g1889.replay.extracts import FIXTURES, load_fixture_extract, load_game_extract
-from tests.g1889.replay.snapshot import (
+from tests.g1889.replay.harness import replay_extract
+from tests.g1889.replay.test_stock_scripts import PASS, _game, route
+from utils_18xx.g1889_snapshot import (
     CORP, engine_er_lays, engine_port_lays, engine_private_buys, load_state, ruby_private_buys, ruby_special_lays,
     track_after_lay,
 )
-from tests.g1889.replay.harness import replay_extract
-from tests.g1889.replay.test_stock_scripts import PASS, _game, route
 
 AUCTION = [(0, 'TR', 20), (1, 'MF', 30), (2, 'ER', 40), (0, 'SMR', 50), (1, 'DR', 60), (2, 'SIR', 80)]
 # SR 1 floats IR, whose president is seat 0, and KO, whose president is seat 1.

@@ -39,7 +39,7 @@ from tests.g1889.replay.harness import (
     ACTIVE_PLAYER_SLOT, Forced, Held, _apply, _discard_behind_another, _discarding, _later_srs, _or_turns, _queue,
     consume, new_game, replay_extract, unverified_records,
 )
-from tests.g1889.replay.snapshot import CORP, END_REASONS, RUBY_STEPS, compare, engine_result
+from utils_18xx.g1889_snapshot import CORP, END_REASONS, RUBY_STEPS, compare, engine_result
 
 # How each fixture's game ends in Ruby: 314 when TR's president goes bankrupt
 # (record 457), 962 after the OR set in which the bank broke (record 446), and

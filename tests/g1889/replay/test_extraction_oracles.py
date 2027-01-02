@@ -33,7 +33,7 @@ from g1889.state import GameState
 from g1889.token_data import TileBlock, TokenDataSize, TokenRow as R, get_num_tokens, get_token_data
 
 from tests.g1889.replay.extracts import FIXTURES, load_fixture_extract
-from tests.g1889.replay.snapshot import CORP, HEX, TILE, load_state, ruby_lays
+from utils_18xx.g1889_snapshot import CORP, HEX, TILE, load_state, ruby_lays
 
 TB = int(TileBlock.TILE_BLOCK)
 CANDIDATES, TOKENABLE, ROUTE_MAX = 102, 103, 34  # HEX 102, HEX 103, CORP 34

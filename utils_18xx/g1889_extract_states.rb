@@ -8,12 +8,12 @@
 # prints JSON on stdout: an initial snapshot, then one record per action that
 # survives undo and redo, holding the action, pre-action annotations, and the
 # state after it. tests/g1889/replay/extracts.py runs this, caches the output,
-# and documents the schema.
+# and documents the schema. Live play (g1889_live.rb) uses its Reader.
 #
-#   ruby tests/g1889/replay/extract_states.rb path/to/game.json
-#   ruby tests/g1889/replay/extract_states.rb --new-game N [--seed S] [--players ID,ID,...]
-#   ruby tests/g1889/replay/extract_states.rb --graphs specs.json
-#   ruby tests/g1889/replay/extract_states.rb --probes specs.json
+#   ruby utils_18xx/g1889_extract_states.rb path/to/game.json
+#   ruby utils_18xx/g1889_extract_states.rb --new-game N [--seed S] [--players ID,ID,...]
+#   ruby utils_18xx/g1889_extract_states.rb --graphs specs.json
+#   ruby utils_18xx/g1889_extract_states.rb --probes specs.json
 #
 # Ruby is the oracle, so the extractor records what the engine does and never
 # corrects it. Actions are processed the way Engine::Game.load processes them:
@@ -27,8 +27,8 @@ require 'json'
 require 'logger'
 
 module G1889Extract
-  ROOT = File.expand_path('../../..', __dir__)
-  SCHEMA_VERSION = 8
+  ROOT = File.expand_path('..', __dir__)
+  SCHEMA_VERSION = 9
   TITLE = '1889'
 
   module_function
@@ -43,10 +43,53 @@ module G1889Extract
     # which MRI would hand to a shell; this stub swallows it.
     Engine.const_set(:AutoRouter, Class.new).define_singleton_method(:`) { |_| nil } unless defined?(Engine::AutoRouter)
     require File.join(ROOT, 'submodules', '18xx', 'lib', 'engine', 'auto_router')
+    Engine::Step::WaterfallAuction.prepend(PassPayoutCount)
+    Engine::Step::Dividend.prepend(DividendCount)
   ensure
     $stdout.reopen(real_stdout)
     real_stdout.close
     LOGGER.level = Logger::FATAL
+  end
+
+  # Counts the auction's payouts after a round of passes, which Ruby keeps no
+  # record of, on the game: in all, and since a private was last sold.
+  module PassPayoutCount
+    def self.of(game)
+      game.instance_variable_get(:@pass_payouts) || [0, 0]
+    end
+
+    protected
+
+    def all_passed!
+      paid = !@companies.include?(@cheapest)
+      super
+      count_payouts { |all, since_sale| [all + 1, since_sale + 1] } if paid
+    end
+
+    def buy_company(...)
+      super
+      count_payouts { |all, _| [all, 0] }
+    end
+
+    def count_payouts
+      @game.instance_variable_set(:@pass_payouts, yield(*PassPayoutCount.of(@game)))
+    end
+  end
+
+  # Counts the dividends that were a choice, which Ruby keeps no record of by
+  # president, on the game: {corporation => {president => [withheld, paid]}}.
+  # Ruby withholds by itself (skip!) where the routes earn nothing.
+  module DividendCount
+    def self.of(game)
+      game.instance_variable_get(:@dividend_counts) ||
+        game.instance_variable_set(:@dividend_counts, Hash.new { |h, k| h[k] = Hash.new { |g, l| g[l] = [0, 0] } })
+    end
+
+    def process_dividend(action)
+      corp = action.entity
+      DividendCount.of(@game)[corp][corp.owner][action.kind == 'withhold' ? 0 : 1] += 1 if total_revenue.positive?
+      super
+    end
   end
 
   # Raised for a failure in the extractor's own annotation code, which
@@ -72,9 +115,12 @@ module G1889Extract
   # read-only: in particular it never indexes the engine's default-proc
   # hashes (shares_by_corporation, players_sold), which would insert keys.
   class Reader
-    def initialize(game, player_ids)
+    # With ``auto_router`` false a Route snapshot goes without AutoRouter's
+    # best, whose path walk can take seconds.
+    def initialize(game, player_ids, auto_router: true)
       @game = game
       @player_ids = player_ids
+      @auto_router = auto_router
       @corp_index = game.corporations.each_with_index.to_h
       @company_index = game.companies.each_with_index.to_h
       @supply_names = game.all_tiles.map(&:name).uniq
@@ -183,6 +229,7 @@ module G1889Extract
         'player_order' => @game.players.map(&:id),
         'bank_cash' => @game.bank.cash,
         'bank_broken' => @game.bank.broken?,
+        'pass_payouts' => PassPayoutCount.of(@game),
         'finished' => @game.finished,
         'end_reason' => @game.game_end_reason&.to_s,
         'result' => @game.finished ? @game.result.transform_keys(&:to_s) : nil,
@@ -233,6 +280,7 @@ module G1889Extract
         'operated' => !history.empty?,
         'last_revenue' => last&.revenue,
         'last_dividend' => last&.dividend_kind&.to_s,
+        'dividends' => DividendCount.of(@game).fetch(corp, {}).to_h { |player, counts| [player.id.to_s, counts.dup] },
         'closed' => corp.closed?,
       }
     end
@@ -280,11 +328,19 @@ module G1889Extract
           [id.to_s, corps.sort_by { |c, _| @corp_index[c] }.to_h { |c, when_| [c.name, when_.to_s] }]
         end,
         'current_actions' => round.current_actions.map(&:type),
+        'bought' => round.current_actions.filter_map { |a| bought_corporation(a) }.last,
         'bought_from_ipo' => round.bought_from_ipo,
         'last_to_act' => round.last_to_act&.id,
         'pass_order' => round.pass_order.map(&:id),
         'legal' => stock_legal(round),
       }
+    end
+
+    def bought_corporation(action)
+      case action
+      when Engine::Action::Par then action.corporation.name
+      when Engine::Action::BuyShares then action.bundle.corporation.name
+      end
     end
 
     # What the turn player may do, from BuySellParShares' own checks: its
@@ -335,7 +391,7 @@ module G1889Extract
         'must_buy' => must_buy_info(round),
         'trains' => train_info(round),
         'crowded' => round.active_step.is_a?(Engine::Step::DiscardTrain) ? crowded_names : nil,
-        'auto_router' => round.active_step.is_a?(Engine::Step::Route) ? auto_router_info(round.current_operator) : nil,
+        'auto_router' => @auto_router && round.active_step.is_a?(Engine::Step::Route) ? auto_router_info(round.current_operator) : nil,
         'companies' => companies_info(round),
         'er_bonus' => er_bonus_info(round),
         'emergency' => emergency_info(round),

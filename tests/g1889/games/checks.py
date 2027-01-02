@@ -14,7 +14,6 @@ from g1889.entities.turn import TURN
 
 from tests.g1889.replay.extracts import forget_extracts, load_scraped_extract
 from tests.g1889.replay.harness import _later_srs, _or_turns, replay_extract, unverified_records
-from tests.g1889.replay.snapshot import END_REASONS, engine_result
 from tests.g1889.replay.test_extraction_oracles import check_extraction
 from tests.g1889.replay.test_network_oracles import check_must_buy, check_network, check_operating_corp_ids
 from tests.g1889.replay.test_private_oracles import check_privates
@@ -22,6 +21,7 @@ from tests.g1889.replay.test_route_oracles import (
     check_brute_force, check_human_revenues, check_solver_matches_auto_router,
 )
 from tests.g1889.replay.test_train_oracles import check_buy_train_and_discard
+from utils_18xx.g1889_snapshot import END_REASONS, engine_result
 
 
 def check_whole_game(label, extract) -> tuple[int, ...]:

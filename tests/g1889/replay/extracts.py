@@ -1,6 +1,6 @@
 """Ruby state extracts for differential replay of Shikoku 1889.
 
-``extract_states.rb``, next to this module, replays an 18xx.games game through
+``utils_18xx/g1889_extract_states.rb`` replays an 18xx.games game through
 the Ruby engine in ``submodules/18xx`` and records Ruby's state after every
 action (1889/engine-design.md section 10.2). This module runs it, caches the
 output, and returns plain JSON data: dicts, lists, strings, ints, bools, None.
@@ -144,7 +144,9 @@ Snapshot (``state``)
     in the ISR and SR, corporations in operating order in an OR), and
     ``entity_index`` into them; ``priority``, Ruby's priority deal player;
     ``player_order``, Ruby's rotated ``@players``; ``bank_cash``,
-    ``bank_broken``; ``finished``; ``end_reason`` (``'bankrupt'``,
+    ``bank_broken``; ``pass_payouts`` (schema 9), the extractor's own count of
+    the auction's payouts after a round of passes, ``[in all, since a private
+    was last sold]``; ``finished``; ``end_reason`` (``'bankrupt'``,
     ``'bank'``, ``'manually_ended'``, or None); ``result``, ``{str(player
     id): value}`` once finished (the form of a fixture's ``result``), else None.
 ``players`` (``PLAYER_KEYS``), a list in canonical order
@@ -163,7 +165,9 @@ Snapshot (``state``)
     tokens in charter order; ``trains`` (``{type: count}``) and ``train_ids``;
     ``privates``; ``operated`` (has an operating history); ``last_revenue``
     and ``last_dividend`` (``'payout'`` or ``'withhold'``) from the latest
-    operating history entry, else None; ``closed``.
+    operating history entry, else None; ``dividends`` (schema 9), the
+    extractor's own count of its dividends that were a choice, ``{str(player
+    id): [withheld, paid]}`` by who was president then; ``closed``.
 ``privates`` (``PRIVATE_KEYS``), keyed by symbol
     ``owner`` (``REF``, None while unsold or closed), ``closed``, ``value``,
     ``revenue`` (UTF's rises to 50 in phase 5), ``discount`` (the auction
@@ -186,7 +190,8 @@ Snapshot (``state``)
 ``stock``
     None outside SRs, else ``sold`` (``{str(player id): {corporation: 'now' |
     'prev'}}``, sales this SR, ``'now'`` for this turn), ``current_actions``
-    (the action types of this turn), ``bought_from_ipo``, ``last_to_act``,
+    (the action types of this turn), ``bought`` (schema 9), the corporation
+    whose share they bought or parred, else None; ``bought_from_ipo``, ``last_to_act``,
     ``pass_order``, and ``legal``: the turn player's options in
     ``BuySellParShares``, or None when another step is active. ``legal`` holds
     ``actions``, Ruby's action types for the player (``['sell_shares']`` alone
@@ -318,11 +323,11 @@ from typing import Any
 
 import pytest
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[2]
-EXTRACTOR = HERE / 'extract_states.rb'
+EXTRACTOR = REPO_ROOT / 'utils_18xx' / 'g1889_extract_states.rb'
 CACHE_DIR = HERE / '.extract_cache'
 SUBMODULE = REPO_ROOT / 'submodules' / '18xx'
 FIXTURE_DIR = SUBMODULE / 'public' / 'fixtures' / '1889'
@@ -336,18 +341,18 @@ STATE_KEYS = frozenset({
 GAME_KEYS = frozenset({
     'phase', 'train_limit', 'tile_colors', 'round', 'round_num', 'turn', 'or_count', 'step', 'current_entity',
     'active_players', 'round_entities', 'entity_index', 'priority', 'player_order', 'bank_cash', 'bank_broken',
-    'finished', 'end_reason', 'result',
+    'pass_payouts', 'finished', 'end_reason', 'result',
 })
 PLAYER_KEYS = frozenset({'id', 'name', 'cash', 'value', 'shares', 'privates', 'bids', 'passed', 'bankrupt'})
 CORPORATION_KEYS = frozenset({
     'ipoed', 'par', 'price', 'market', 'floated', 'cash', 'ipo_percent', 'pool_percent', 'president',
     'tokens_left', 'token_hexes', 'trains', 'train_ids', 'privates', 'operated', 'last_revenue', 'last_dividend',
-    'closed',
+    'dividends', 'closed',
 })
 PRIVATE_KEYS = frozenset({'owner', 'closed', 'value', 'revenue', 'discount', 'abilities'})
 HEX_KEYS = frozenset({'tile', 'rotation', 'tokens', 'reserved'})
 AUCTION_KEYS = frozenset({'companies', 'auctioning', 'min_bids'})
-STOCK_KEYS = frozenset({'sold', 'current_actions', 'bought_from_ipo', 'last_to_act', 'pass_order', 'legal'})
+STOCK_KEYS = frozenset({'sold', 'current_actions', 'bought', 'bought_from_ipo', 'last_to_act', 'pass_order', 'legal'})
 OPERATING_KEYS = frozenset({
     'operator', 'routes_revenue', 'ebuy_sold', 'ebuy_last_share_price', 'must_buy', 'trains', 'crowded',
     'auto_router', 'companies', 'er_bonus', 'emergency', 'graph', 'tokens', 'lays',
@@ -446,7 +451,7 @@ def forget_extracts() -> None:
 
 
 def load_graph_extract(label: str, specs: list[dict[str, Any]]) -> Extract:
-    """Ruby's ``Graph`` on hand-built maps (``extract_states.rb --graphs``).
+    """Ruby's ``Graph`` on hand-built maps (``g1889_extract_states.rb --graphs``).
     Each spec's ``ops`` run in order on a new 4-player game: ``['lay', hex,
     tile, rotation]`` lays a supply tile, and ``['token', corporation, hex]``
     places the corporation's next token free. An optional ``probe``,
@@ -472,7 +477,7 @@ def load_graph_extract(label: str, specs: list[dict[str, Any]]) -> Extract:
 
 def load_probe_extract(label: str, specs: list[dict[str, Any]]) -> Extract:
     """Ruby's state after in-place changes to fixtures' games
-    (``extract_states.rb --probes``, schema 8), for situations no fixture
+    (``g1889_extract_states.rb --probes``, schema 8), for situations no fixture
     reaches. Each spec loads fixture ``fixture`` (a file name in
     ``FIXTURE_DIR``) at action ``action`` and applies its ``ops`` in order:
     ``['pool_shares', corporation, player id, count]`` moves that many of the
@@ -515,7 +520,7 @@ def _extract(label: str, path: Path, args: list[str]) -> None:
     result = subprocess.run([exe, str(EXTRACTOR), *args], capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
                             cwd=REPO_ROOT, check=False)
     if result.returncode != 0:
-        raise RuntimeError(f'extract_states.rb {" ".join(args)} failed:\n{result.stderr}')
+        raise RuntimeError(f'g1889_extract_states.rb {" ".join(args)} failed:\n{result.stderr}')
 
     CACHE_DIR.mkdir(exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=CACHE_DIR, suffix='.tmp')

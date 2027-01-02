@@ -1063,9 +1063,10 @@ equal its `result`.
 ## 10. Testing plan (`tests/g1889/`)
 
 1. **Static data,** as in Section 2.
-2. **Replay tooling** (`tests/g1889/replay/`), test-only until live play
-   needs it:
-   - **`extract_states.rb`** resolves undo and redo with Ruby's own
+2. **Replay tooling** (`tests/g1889/replay/`). Live play
+   ([live-play.md](live-play.md)) uses its first and third parts, which are in
+   `utils_18xx/`:
+   - **`g1889_extract_states.rb`** resolves undo and redo with Ruby's own
      `Game::Base.filtered_actions` (`game/base.rb:789`), processes each
      surviving action with its `auto_actions`, and writes per action: the
      action; pre-action annotations (the `buy_shares` source, `place_token`
@@ -1102,7 +1103,10 @@ equal its `result`.
      with an operator: its president, `can_go_bankrupt?` (which Ruby's
      Bankrupt step checks at any step of the turn), and at BuyTrain the
      percents of the bundles BuyTrain's `can_sell?` lets the president sell,
-     by corp. `extract_states.rb --graphs` answers the same graph queries, the
+     by corp. Schema 9 (live play) adds what the engine keeps and Ruby doesn't:
+     the auction's payouts after a round of passes, the corp bought this SR
+     turn, and the dividends chosen, by corp and president.
+     `g1889_extract_states.rb --graphs` answers the same graph queries, the
      semi-restrictive verdicts, and AutoRouter, for hand-built maps given a
      phase and trains, and `--probes` (6.8b) snapshots a fixture's game at an
      action after in-place changes (pool shares moved to a player, a
@@ -1110,7 +1114,7 @@ equal its `result`.
      is unchanged by schemas 5-8 (3.1 s for 314, 8.0 s for 962); the
      random-map route extract takes about 8 s, and the six emergency probes
      13 s.
-   - **`snapshot.py`** provides `compare(state, snap)` and
+   - **`g1889_snapshot.py`** provides `compare(state, snap)` and
      `load_state(snap)`. `load_state` builds the state through entity APIs,
      so oracle tests don't depend on replaying up to that point; a closed
      auction loads at BID (6.10). Ruby's legal sets list a factored choice

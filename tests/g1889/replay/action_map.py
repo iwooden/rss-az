@@ -74,7 +74,7 @@ from g1889.entities.trains import TRAINS
 from g1889.entities.turn import TURN
 from g1889.state import GameState
 
-from tests.g1889.replay.snapshot import CORP, HEX, PRIVATE, TILE, TRAIN, legal_actions
+from utils_18xx.g1889_snapshot import CORP, HEX, PRIVATE, TILE, TRAIN, legal_actions
 
 Decision = tuple[int, int]
 # Not decision phases: ``(ROUTE_OVERRIDE, revenue)`` is ``DRIVER.override_route_revenue``,
