@@ -5,7 +5,7 @@ import urllib.error
 import pytest
 
 from utils_18xx import api_client
-from utils_18xx.api_client import ApiClient, RequestAborted
+from utils_18xx.api_client import ApiClient, RequestAborted, TransientError
 
 
 class _Response:
@@ -116,6 +116,22 @@ def test_api_client_checks_abort_after_throttling(monkeypatch):
 
     client.post_action("1", {"type": "pass"}, "token", abort_if=lambda: False)
     assert requested == ["GET", "POST"]
+
+
+def test_api_client_can_post_just_once(monkeypatch):
+    attempts = []
+
+    def fake_urlopen(req, timeout):
+        del timeout
+        attempts.append(req.get_method())
+        raise TimeoutError("the reply was lost")
+
+    monkeypatch.setattr(api_client.urllib.request, "urlopen", fake_urlopen)
+    client = ApiClient("https://18xx.games")
+
+    with pytest.raises(TransientError, match="reply was lost"):
+        client.post_action("1", {"type": "pass"}, "token", retries=1)
+    assert attempts == ["POST"]
 
 
 def test_api_client_logs_method_and_route_without_payload(monkeypatch, caplog):

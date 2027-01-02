@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 from .api_client import ApiClient, PermanentError, TransientError
+from .live_game import AttentionLog
 from .message_bus import MessageBusClient
 
 logger = logging.getLogger(__name__)
@@ -252,6 +253,7 @@ class GameFeedManager:
         base_url: str | None = None,
         bus=None,
         game_blacklist: _Blacklist | None = None,
+        attention: AttentionLog | None = None,
         status_fn: StatusFn = compute_game_status,
         clock: Callable[[], float] = time.monotonic,
     ):
@@ -260,6 +262,7 @@ class GameFeedManager:
         self._feed_dir = feed_dir
         self._work_queue = work_queue
         self._blacklist = game_blacklist
+        self._attention = attention or AttentionLog()
         self._status_fn = status_fn
         self._clock = clock
         if bus is None:
@@ -379,9 +382,10 @@ class GameFeedManager:
         """Return whether game data through ``after_id`` is out of date.
 
         True once a game action after ``after_id`` comes from a user other
-        than ``user_id`` (other players' moves and undos alike), including an
-        action still waiting behind an id gap, or when the feed is
-        re-downloading or no longer listened. Chat does not count.
+        than ``user_id`` (other players' moves and undos alike; from anyone,
+        if ``user_id`` is None), including an action still waiting behind an
+        id gap, or when the feed is re-downloading or no longer listened.
+        Chat does not count.
         """
         game_id = str(game_id)
         with self._cond:
@@ -406,7 +410,7 @@ class GameFeedManager:
                 newer.append(action)
         return any(
             action.get("type") != "message"
-            and str(action.get("user")) != str(user_id)
+            and (user_id is None or str(action.get("user")) != str(user_id))
             for action in newer
         )
 
@@ -842,6 +846,11 @@ class GameFeedManager:
         else:
             steps = []
         turn_ids = _turn_user_ids(old_acting, steps)
+        if downloaded or new_count != old_count:
+            turn_ids |= self._left_to_a_person(feed, game)
+        for state in states or ():
+            if (count := int(state.get("action_count", 0))) > old_count:
+                self._notice_sale(feed, game, actions[count - 1], state.get("bought_from"))
 
         with self._cond:
             feed.game = game
@@ -861,6 +870,30 @@ class GameFeedManager:
             self._stop_listening(feed, "game finished")
             return
         self._queue_turns(feed, turn_ids)
+
+    def _left_to_a_person(self, feed: _Feed, game: dict) -> set[str]:
+        """The bots whose turn a person was to play, as the game has moved on or
+        was downloaded again: each may try once more if it is still acting."""
+        left = {
+            bot_name: user_id
+            for bot_name, user_id in self._bots_in_game(game).items()
+            if self._attention.resolve(bot_name, feed.game_id)
+        }
+        for bot_name in left:
+            feed.enqueued_at_count.pop(bot_name, None)
+        return set(left.values()) & _acting_ids(game)
+
+    def _notice_sale(self, feed: _Feed, game: dict, action: dict, seller) -> None:
+        """Warn when another player's company bought from a bot or its company:
+        18xx.games asks no one, so a person must object at the table."""
+        for bot_name, user_id in self._bots_in_game(game).items():
+            if seller is not None and user_id == str(seller):
+                what = action.get("train") or action.get("company")
+                self._attention.notice(
+                    feed.game_id, action.get("id"),
+                    f"{action.get('entity')} bought {what} from {bot_name} for "
+                    f"{action.get('price')}, which 18xx.games lets any player do unasked",
+                )
 
     def _announce(self, feed: _Feed) -> None:
         """Queue acting bots after (re)subscribing without new actions."""

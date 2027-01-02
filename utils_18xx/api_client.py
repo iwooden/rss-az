@@ -54,17 +54,21 @@ class ApiClient:
         action: dict,
         token: str,
         abort_if: Callable[[], bool] | None = None,
+        retries: int = 3,
     ) -> dict:
         """POST /api/game/:id/action — submit a game action.
 
         ``abort_if`` is checked after throttling, right before each send
-        attempt; if it returns True, raises ``RequestAborted``.
+        attempt; if it returns True, raises ``RequestAborted``. ``retries``
+        counts the attempts; only one is safe against posting an action twice,
+        since a lost reply looks like a failure.
         """
         return self._request(
             "POST",
             f"/api/game/{game_id}/action",
             token,
             data=action,
+            retries=retries,
             abort_if=abort_if,
         )
 

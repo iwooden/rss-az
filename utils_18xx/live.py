@@ -77,11 +77,12 @@ from train.analyze_game import (
     _format_nn_eval as _format_analyze_nn_eval,
     _load_18xx_game_data,
 )
-from train.checkpoint import find_latest_checkpoint, load_model_from_checkpoint
+from train.checkpoint import load_model_from_checkpoint
 from train.config import MCTSConfig, _validate_max_acq_price_actions
 from train.debug_trace import PHASE_NAMES, format_action, format_phase_context
 from train.profile_stats import SearchStats
 
+from . import g1889_live
 from .action_mapper import engine_action_to_18xx
 from .api_client import (
     ApiClient,
@@ -93,6 +94,18 @@ from .action_parser import find_legal_action, get_legal_actions, map_action
 from .auto_actions import attach_expected_auto_actions
 from .game_feed import FEED_DIR_NAME, GameFeedManager, is_valid_game_id
 from .game_session import GameSession, format_state_mismatches
+from .live_game import (
+    RSS,
+    AttentionLog,
+    CheckpointRegistry,
+    EngineSource,
+    LiveGame,
+    NeedsPerson,
+    StaleGameState,
+    game_models,
+    raise_if_stale as _raise_if_stale,
+    resolve_eval_dtype as _resolve_live_eval_dtype,
+)
 from .share_ledger import (
     build_share_ownership as _build_share_ownership,
     resolve_buyable_share as _resolve_buyable_share,
@@ -121,15 +134,6 @@ ACQ_OFFER_TRACKING_FILE = "acq_offer_tracking.json"
 ACQ_OFFER_REJECTION_LIMIT = 3
 _INTERNAL_ACTION_METADATA_PREFIX = "_"
 EVAL_FILE_DIR = Path("/tmp")
-
-
-class StaleGameState(Exception):
-    """The game changed while a live move was being searched."""
-
-
-def _raise_if_stale(should_stop: Callable[[], bool] | None) -> None:
-    if should_stop is not None and should_stop():
-        raise StaleGameState("game changed during search")
 
 
 def default_api_min_interval(base_url: str) -> float:
@@ -168,15 +172,6 @@ def _resolve_live_max_acq_price_actions(config, override: int | None) -> int:
     cap = int(override) if override is not None else int(config.max_acq_price_actions)
     _validate_max_acq_price_actions(cap)
     return cap
-
-
-def _resolve_live_eval_dtype(config, override: str | None) -> str | None:
-    """Return CLI eval dtype override or checkpoint eval dtype."""
-    if override is None:
-        return config.eval_dtype
-    if override == "float32":
-        return None
-    return override
 
 
 def _neutral_offer_prior_condition(
@@ -1983,14 +1978,8 @@ def _get_issue_share_price(state, corp_id: int) -> int:
 # ---------------------------------------------------------------------------
 
 
-class ModelRegistry:
-    """Lazy-load search engines from the runtime model config.
-
-    ``models.json`` accepts exact player-count keys (``"3"``), range keys
-    (``"3-5"``), or a fallback key (``"default"`` / ``"*"``). A single
-    mixed-player checkpoint can therefore serve every game from 3 to 5
-    players.
-    """
+class ModelRegistry(CheckpointRegistry):
+    """Lazy-load RSS search engines from the runtime model config."""
 
     def __init__(
         self,
@@ -2006,11 +1995,10 @@ class ModelRegistry:
         determinization_count: int = 0,
         max_acq_price_actions: int | None = None,
     ):
-        self._config = models_config
+        super().__init__(models_config, checkpoint_dir)
         self._device = device
         self._num_simulations = num_simulations
         self._search_batch_size = search_batch_size
-        self._checkpoint_dir = checkpoint_dir
         self._compile_model = compile_model
         self._model_output = model_output
         self._eval_dtype = eval_dtype
@@ -2040,49 +2028,6 @@ class ModelRegistry:
             self._engines[cp_path] = engine
         engine.validate_player_count(num_players)
         return engine
-
-    def _resolve_checkpoint_path(self, num_players: int) -> Path:
-        cp_str = self._checkpoint_spec_for(num_players)
-        if cp_str == "latest":
-            if self._checkpoint_dir is None:
-                raise FileNotFoundError(
-                    "'latest' checkpoint requested but no checkpoint_dir is set"
-                )
-            found = find_latest_checkpoint(self._checkpoint_dir)
-            if found is None:
-                raise FileNotFoundError(f"No checkpoint in {self._checkpoint_dir}")
-            return found
-        return Path(cp_str)
-
-    def _checkpoint_spec_for(self, num_players: int) -> str:
-        exact = self._config.get(str(num_players))
-        if exact is not None:
-            return exact
-
-        for key, value in self._config.items():
-            if "-" not in key:
-                continue
-            lo_s, hi_s = key.split("-", 1)
-            try:
-                lo = int(lo_s)
-                hi = int(hi_s)
-            except ValueError:
-                continue
-            if lo <= num_players <= hi:
-                return value
-
-        for key in ("default", "*"):
-            value = self._config.get(key)
-            if value is not None:
-                return value
-
-        if len(self._config) == 1:
-            return next(iter(self._config.values()))
-
-        raise ValueError(
-            f"No model configured for {num_players} players. "
-            "Use an exact key like \"4\" or a range key like \"3-5\"."
-        )
 
 
 class _SearchEngine:
@@ -3232,8 +3177,9 @@ def load_auth(runtime_dir: Path) -> dict[str, dict]:
         return json.load(f)
 
 
-def load_models_config(runtime_dir: Path) -> dict[str, str]:
-    """Load models.json: exact count/range/fallback keys to checkpoint paths."""
+def load_models_config(runtime_dir: Path) -> dict[str, Any]:
+    """Load models.json: RSS's exact count/range/fallback keys to checkpoint
+    paths, and other games' under the game's name (see ``game_models``)."""
     path = runtime_dir / "models.json"
     if not path.exists():
         raise FileNotFoundError(
@@ -3251,12 +3197,13 @@ def load_models_config(runtime_dir: Path) -> dict[str, str]:
 
 
 class ControlHandler(BaseHTTPRequestHandler):
-    """Serves the loopback-only listen, poke, and eval endpoints."""
+    """Serves the loopback-only listen, poke, eval, and attention endpoints."""
 
     work_queue: queue.Queue  # set by LiveService before serving
     auth: dict[str, dict]  # set by LiveService
     game_blacklist: GameBlacklist | None = None  # set by LiveService
     game_feeds: GameFeedManager  # set by LiveService
+    attention: AttentionLog  # set by LiveService
 
     def do_GET(self):
         self._route("GET")
@@ -3271,6 +3218,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             "unlisten": self._handle_feed,
             "poke": self._handle_poke,
             "eval": self._handle_eval,
+            "attention": self._handle_attention,
         }.get(urlparse(self.path).path.strip("/").split("/", 1)[0])
         if handler is None:
             self._send_json(404, {"error": "not_found"})
@@ -3325,6 +3273,9 @@ class ControlHandler(BaseHTTPRequestHandler):
         ):
             response["blacklisted"] = True
         self._send_json(202, response)
+
+    def _handle_attention(self):
+        self._send_json(200, self.attention.status())
 
     def _handle_poke(self):
         game_id = parse_poke_game_id(self.path)
@@ -3477,17 +3428,25 @@ class MoveWorker(threading.Thread):
         work_queue: queue.Queue,
         api: ApiClient,
         auth: dict[str, dict],
-        registry: ModelRegistry,
+        registry: EngineSource,
         acq_offer_tracker: AcqOfferTracker | None = None,
         game_feeds: GameFeedManager | None = None,
+        games: dict[str, LiveGame] | None = None,
+        attention: AttentionLog | None = None,
     ):
+        """``registry`` serves RSS, and ``games`` the others by their 18xx.games title."""
         super().__init__(daemon=True, name="move-worker")
         self._queue = work_queue
         self._api = api
         self._auth = auth
-        self._registry = registry
+        self._rss = LiveGame(registry)
+        self._games = games or {}
         self._acq_offer_tracker = acq_offer_tracker
         self._game_feeds = game_feeds
+        self._attention = attention or AttentionLog()
+
+    def _game_for(self, game_data: dict) -> LiveGame:
+        return self._games.get(str(game_data.get("title")), self._rss)
 
     def _feed_game_data(self, game_id: str) -> dict | None:
         """Return the listened game's current data, or None if not listened."""
@@ -3575,7 +3534,7 @@ class MoveWorker(threading.Thread):
         players = game_data.get("players", [])
         num_players = len(players)
         try:
-            engine = self._registry.get_engine(num_players)
+            engine = self._game_for(game_data).engines.get_engine(num_players)
         except (ValueError, FileNotFoundError) as e:
             logger.error(f"[{eval_name}] {e}")
             return
@@ -3645,11 +3604,26 @@ class MoveWorker(threading.Thread):
                 "checking replay state"
             )
 
+        live_game = self._game_for(game_data)
+        strict = live_game.strict
+
+        def fail(problem: Exception | str) -> None:
+            """Leave the turn to a person, in a strict game."""
+            if not strict:
+                return
+            action_id = _next_synthetic_action_id(game_data) - 1 if game_data else None
+            self._attention.hand_over(bot_name, game_id, action_id, problem)
+
+        if strict and not from_feed:
+            fail("the bot plays this game only while it is listened to (/listen/<game_id>)")
+            return
+
         # Get the right model for this player count
         try:
-            engine = self._registry.get_engine(num_players)
+            engine = live_game.engines.get_engine(num_players)
         except (ValueError, FileNotFoundError) as e:
             logger.error(f"[{bot_name}] {e}")
+            fail(e)
             return
 
         bot_user_ids = {
@@ -3663,8 +3637,8 @@ class MoveWorker(threading.Thread):
         # IPO decisions, ACQ offers, or Closing choices). In listened games,
         # another player's move or undo during the search or before a post
         # abandons the plan, which is re-made from the new state.
-        max_consecutive = 50  # safety limit
-        for _ in range(max_consecutive):
+        lost_posts = 0
+        for _ in range(live_game.max_posts):
             last_seen_action_id = _next_synthetic_action_id(game_data) - 1
             game_changed = None
             post_kwargs = {}
@@ -3674,9 +3648,13 @@ class MoveWorker(threading.Thread):
                     self._game_feeds.changed_by_others,
                     game_id,
                     last_seen_action_id,
-                    bot_user_id,
+                    # A strict game's plan is one action, so the bot's own
+                    # account has moved only if a person used it.
+                    None if strict else bot_user_id,
                 )
                 post_kwargs["abort_if"] = game_changed
+                if strict:
+                    post_kwargs["retries"] = 1
             stale = False
             try:
                 acq_offer_rejection_counts = None
@@ -3709,13 +3687,18 @@ class MoveWorker(threading.Thread):
                 )
                 stale = True
                 api_actions = []
-            except Exception:
+            except NeedsPerson as e:
+                fail(e)
+                return
+            except Exception as e:
                 logger.exception(
                     f"[{bot_name}] Error processing turn in game {game_id}"
                 )
+                fail(f"{type(e).__name__}: {e}")
                 return
 
             if not api_actions and not stale:
+                self._attention.resolve(bot_name, game_id)
                 return
 
             # Post each action (IPO+PAR is a single compound action)
@@ -3729,11 +3712,12 @@ class MoveWorker(threading.Thread):
                         post_game_data,
                         post_action,
                     )
-                except Exception:
+                except Exception as e:
                     logger.exception(
                         f"[{bot_name}] Failed to compute auto_actions "
                         f"for game {game_id}: {post_action}"
                     )
+                    fail(f"its auto actions can't be computed: {e}")
                     return
 
                 logger.info(
@@ -3752,12 +3736,24 @@ class MoveWorker(threading.Thread):
                         f"[{bot_name}] Action rejected by server: {e}\n"
                         f"  Action: {json.dumps(action)}"
                     )
+                    fail(f"the server refused {json.dumps(action)}: {e}")
                     return
-                except TransientError:
-                    logger.error(
-                        f"[{bot_name}] Failed to post action after retries"
+                except TransientError as e:
+                    if not strict:
+                        logger.error(
+                            f"[{bot_name}] Failed to post action after retries"
+                        )
+                        return
+                    lost_posts += 1
+                    if lost_posts > live_game.max_lost_posts:
+                        fail(f"{lost_posts} posts in a row failed, last {json.dumps(action)}: {e}")
+                        return
+                    logger.warning(
+                        f"[{bot_name}] No reply to a post to game {game_id}; "
+                        "the feed will tell whether it arrived"
                     )
-                    return
+                else:
+                    lost_posts = 0
                 posted += 1
 
                 self._record_acq_offer_rejection_if_needed(
@@ -3791,6 +3787,7 @@ class MoveWorker(threading.Thread):
                         f"[{bot_name}] Game feed for {game_id} did not "
                         "provide current game data"
                     )
+                    fail("the game feed has no current data")
                     return
             else:
                 # Wait for the server to process the action before re-fetching
@@ -3805,6 +3802,7 @@ class MoveWorker(threading.Thread):
                     f"[{bot_name}] Turn complete in game {game_id}"
                 )
                 return
+        fail(f"the bot posted {live_game.max_posts} times without a pause")
 
     def _record_acq_offer_rejection_if_needed(
         self,
@@ -3848,6 +3846,7 @@ class LiveService:
         port: int = 8080,
         game_blacklist: GameBlacklist | None = None,
         acq_offer_tracker: AcqOfferTracker | None = None,
+        games: dict[str, LiveGame] | None = None,
     ):
         self._api = api
         self._auth = auth
@@ -3856,6 +3855,8 @@ class LiveService:
         self._port = port
         self._game_blacklist = game_blacklist
         self._acq_offer_tracker = acq_offer_tracker
+        self._games = games
+        self._attention = AttentionLog()
         self._work_queue: queue.Queue = queue.Queue()
         self._game_feeds = GameFeedManager(
             api,
@@ -3864,6 +3865,7 @@ class LiveService:
             self._work_queue,
             base_url=api.base_url,
             game_blacklist=game_blacklist,
+            attention=self._attention,
         )
 
     def start(self):
@@ -3873,6 +3875,7 @@ class LiveService:
         ControlHandler.auth = self._auth
         ControlHandler.game_blacklist = self._game_blacklist
         ControlHandler.game_feeds = self._game_feeds
+        ControlHandler.attention = self._attention
 
         # Start worker
         worker = MoveWorker(
@@ -3882,6 +3885,8 @@ class LiveService:
             self._registry,
             acq_offer_tracker=self._acq_offer_tracker,
             game_feeds=self._game_feeds,
+            games=self._games,
+            attention=self._attention,
         )
         worker.start()
         self._game_feeds.start()
@@ -3910,6 +3915,10 @@ class LiveService:
         logger.info(
             "Manual eval file URL: "
             f"http://<host>:{self._port}/eval/file/<filename> (reads /tmp)"
+        )
+        logger.info(
+            "Turns left to a person, and notices: "
+            f"http://<host>:{self._port}/attention"
         )
 
         try:
@@ -3954,7 +3963,7 @@ def main():
         "--simulations",
         type=int,
         default=400,
-        help="MCTS simulations per move (default: 400)",
+        help="RSS: MCTS simulations per move (default: 400)",
     )
     parser.add_argument(
         "--determinization-count",
@@ -3987,6 +3996,15 @@ def main():
             "edges, 0 searches every price (default: checkpoint config)"
         ),
     )
+    parser.add_argument(
+        "--policy-temperature",
+        type=float,
+        default=0.5,
+        help=(
+            "1889: sample each move from the network's policy at this "
+            "temperature, 0 for its likeliest move (default: 0.5)"
+        ),
+    )
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--host", type=str, default="127.0.0.1")
     parser.add_argument(
@@ -3999,8 +4017,8 @@ def main():
         "--model-output",
         action="store_true",
         help=(
-            "Print analyzer-style model values, priors, MCTS visits, and "
-            "A0GB values for each live decision"
+            "Print each live decision: analyzer-style model values, priors, "
+            "MCTS visits, and A0GB values in RSS, the policy and values in 1889"
         ),
     )
     parser.add_argument(
@@ -4053,7 +4071,7 @@ def main():
         logger.info("Limited PyTorch CPU worker threads for live CUDA inference")
 
     registry = ModelRegistry(
-        models_config,
+        game_models(models_config, RSS),
         device,
         num_simulations=args.simulations,
         search_batch_size=args.search_batch_size,
@@ -4065,6 +4083,16 @@ def main():
         determinization_count=args.determinization_count,
         max_acq_price_actions=args.max_acq_price_actions,
     )
+    games = {
+        g1889_live.GAME: g1889_live.live_game(
+            game_models(models_config, g1889_live.GAME),
+            Path(args.checkpoint_dir),
+            device,
+            temperature=args.policy_temperature,
+            eval_dtype=args.eval_dtype,
+            model_output=args.model_output,
+        ),
+    }
 
     api_min_interval = (
         args.api_min_interval
@@ -4089,6 +4117,7 @@ def main():
             runtime_dir / ACQ_OFFER_TRACKING_FILE
         ),
         feed_dir=runtime_dir / FEED_DIR_NAME,
+        games=games,
     )
     service.start()
 

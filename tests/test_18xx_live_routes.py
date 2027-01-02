@@ -15,6 +15,7 @@ from utils_18xx.live import (
     parse_feed_request,
     parse_poke_game_id,
 )
+from utils_18xx.live_game import AttentionLog, NeedsPerson
 
 
 def test_parse_poke_game_id_from_path():
@@ -174,6 +175,25 @@ def test_manual_poke_bypasses_blacklist(tmp_path, monkeypatch):
 
     assert handler.status_codes == [202]
     assert work_queue.get_nowait() == ("rss-az-1", "254153")
+
+
+def test_attention_lists_turns_left_to_a_person_and_notices(monkeypatch):
+    attention = AttentionLog()
+    monkeypatch.setattr(ControlHandler, "attention", attention, raising=False)
+    attention.hand_over("bot-a", "1", 7, NeedsPerson("odd state", "OR 3.1"))
+    attention.hand_over("bot-b", "1", 7, "the server refused")
+    attention.notice("2", 9, "a train was bought")
+    assert attention.resolve("bot-b", 1) and not attention.resolve("bot-b", 1)
+
+    handler = _make_handler("/attention")
+    handler.do_GET()
+
+    assert handler.status_codes == [200]
+    answer = json.loads(handler.response_body.getvalue())
+    (turn,), (notice,) = answer["needs_person"], answer["notices"]
+    assert (turn["game_id"], turn["bot"], turn["after_action"]) == ("1", "bot-a", 7)
+    assert (turn["reason"], turn["position"]) == ("odd state", "OR 3.1")
+    assert (notice["game_id"], notice["action"], notice["text"]) == ("2", 9, "a train was bought")
 
 
 def test_manual_eval_queues_eval_request(monkeypatch):
