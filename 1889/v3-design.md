@@ -28,7 +28,8 @@ value of side A's seats, from -1 to +1, where 0 is even and ± is one standard e
     So it is no stage of training. At play time it is as good as its model of the others: `scc` among three human-like networks gains 0.22 ± 0.06 a game with a near twin of them in its play-outs, and loses 0.17 ± 0.11 with itself there. In 48 whole games among three `cool2` it gained 0.15 ± 0.08, a tenth of what its play-outs promised. What it finds pays in the economy it plays in, not among networks of the other style.
 
 12. **A day of training pays at both sizes, and neither levels off** (4.1): each doubling of a network's iterations still adds about 0.1 a game against networks it never met.
-13. **The strongest network is a small one distilled from the one-day run's, with the planning inputs and the certainty cap** (4.2). It was still improving when it stopped.
+13. **The strongest networks are small ones distilled from the one-day run's, with the planning inputs and the certainty cap** (4.2), trained half as long again (4.3). They still improve, by less each time.
+14. **Judge a change by its worst kinds of opponent, not by one average** (4.3). Opponents drawn seat by seat gain at mixed tables what they lose against three alike; no scenario tested breaks a network; more prediction targets leave the critic as it is.
 
 ## 2. Evidence
 
@@ -1464,7 +1465,7 @@ All scores are one seat alone among three others (two and four at 3 and 5 player
 | `so_stC256` on its teacher | +0.042 ± 0.019 / +0.074 / +0.065 | +0.048 ± 0.010 / +0.069 / +0.042 | +0.045 ± 0.010 / +0.051 / +0.035 |
 | `so_stN256` on the larger `so_dayL256` | +0.057 ± 0.016 / +0.062 / +0.089 | +0.089 ± 0.021 / +0.060 / +0.065 | +0.057 ± 0.025 / +0.087 / +0.073 |
 
-- **`so_stN256` is our strongest network,** and a small one. One pair of runs; the lead over `stC` was as large at 2,000 and 5,300 iterations, but for 5 players at 5,300 (+0.004 after the auction).
+- **`so_stN256` was our strongest network then,** and a small one. One pair of runs; the lead over `stC` was as large at 2,000 and 5,300 iterations, but for 5 players at 5,300 (+0.004 after the auction).
 - **Both still climbed at the end:** `stN` gained 0.03 to 0.04 over its last 9,000 iterations at every player count.
 - **Its openings vary more.** Among 200 auctions of copies its commonest one makes up 45%, against 98% at 3,960 iterations; `stC`'s 78%. `stN` starts Uwajima first in 92% of the games, `stC` Sanuki in 96%, though it started Uwajima in every game at 5,300 iterations. So a favorite first company is partly habit.
 
@@ -1489,7 +1490,7 @@ None of the first three carried over to `humX`, a human-leaning network none of 
 - **What a rule costs its seat.** `so_stN256`, two such seats and two plain ones, 96 games from the opening at temperature 1, ± 0.03: loyal -0.06, payer -0.11, floater -0.13, connector -0.18, withholder -0.23, dumper -0.50. The dumper is never trained with: it is the test of an unknown player.
 - **They don't replace the frozen opponents.** With personalities in every environment and no opponents, a run ends -0.169 ± 0.058 / -0.068 / -0.031 behind the control. Plain self-play had ended 0.246 / 0.099 / 0.079 behind, so they win back a quarter to two fifths.
 - **They don't make the network's own play more varied.** The run with both starts Uwajima first in 100% of its games among copies.
-- **A longer pair is running** from `so_stN256`, which still climbs.
+- **The longer pair from `so_stN256` shows no gain on average** (`cP`, 4.3).
 
 **How different is an opponent?** The share of choices that differ from the last checkpoint of `stN`, at the same 3,000 positions of its own games, temperature 1:
 
@@ -1505,6 +1506,60 @@ None of the first three carried over to `humX`, a human-leaning network none of 
 - **A run's recent checkpoints are copies of it.** Older ones differ mostly in the auction. That may be why playing against past selves never helped at even tables (2.8, 2.14).
 - **Altering the weights or the chances costs strength without giving a style.** One altered seat among three `so_stN256`, 96 games, ± 0.05. Noise of 10, 20 and 30% of each weight matrix's size: -0.09, -0.30 to -0.35 and -0.48 to -0.58. The checkpoint 10,020 iterations back scores -0.18, and with its differences from the current network exaggerated (chances current x (old / current)^w), -0.37 at w = 2 and -0.48 at w = 3. Sales, purchases, withholding and tokens stay as they were in all of them.
 - **A rule is the cheapest style.** Payers by rule end 0.22 a game behind the plain seats at their table and `payc` 0.98, both withholding nothing. But `payc` differs in more than its dividends.
+
+### 4.3 Opponents, inputs and resilience (December 31 and January 1)
+
+**How designs are judged now** (the user's rule). One network has to hold up against many kinds of opponents and situations, so a change is judged by kind, not by one average:
+
+- Each kind of table counts once: three alike that lean on human play, three payers, three withholders, three different networks, seats played by a rule. Tables of three different networks count about twice, as a real table is mixed (`ppo/resil.py`).
+- A sharp drop against one kind rejects a change even if the average rises. An average lower by up to about 0.01 is fine if the worst kinds clearly improve.
+- Scenario tests (`ppo/scen.py`) start where self-play doesn't go: opponents that play 10 to 50% of their moves at random, auctions and first stock rounds played by people making random moves, the first OR of the 33 human 4-player games, and seats taken over in the middle of a game.
+
+**The luck of a run is about 0.01.** `c0` and `c0b` are one recipe with two seeds: 7,680 more iterations from `so_stN256`. After the auction a mean over one kind of table differs between them by about 0.01. From the opening it is 0.01 to 0.04, and 0.09 at the tables with personalities. So every run below is compared with the mean of both. All are 4-player games, one seat alone, means of the weights of the last 35 epochs; "after the auction" is the mean of SR1 and quarter 1.
+
+| Run from `so_stN256` | Human-like x3 | Payers x3 | Withholders x3 | Three different | Opening, kinds equal |
+|---|---|---|---|---|---|
+| `mx`: every opponent's seat draws its own player | -0.072 | -0.067 | -0.055 | +0.021 | -0.104 |
+| `bk`: the same in half the games, three alike in the rest | -0.037 | -0.037 | -0.040 | +0.007 | -0.049 |
+| `cP`: personalities in the half without opponents | +0.002 | -0.001 | -0.007 | +0.001 | +0.003 |
+| `ld`: build distance | +0.014 | +0.017 | +0.012 | +0.004 | +0.001 |
+| `ldb`: the same, second seed | +0.008 | +0.004 | -0.004 | +0.000 | +0.006 |
+| None: `so_stN256` itself, 15,360 iterations | -0.011 | -0.013 | -0.024 | -0.013 | -0.020 |
+| None: `so_stN128`, 7,680 iterations | -0.037 | -0.040 | -0.073 | -0.035 | -0.045 |
+
+- **Training longer still helps against every kind, by less each time.** After the auction, kinds equal: -0.046 at 7,680 iterations, -0.015 at 15,360, 0 at 23,040. At the tables with the gobbler (below), from the opening, the last 7,680 iterations were worth 0.14 (two tables, ± 0.04).
+- **Playing only at mixed tables (`mx`) trades one skill for another.** It loses to three of a kind and gains at tables of three different opponents, but there mostly with one strong relative of its training partners among weaker players (+0.07 / +0.06 / +0.04; +0.01 / +0.01 / 0.00 without one). At tables of strangers trained from random weights the gain is gone (-0.03 / 0.00 / +0.01).
+- **Half of each (`bk`) fails too:** it drops by 0.04 against all three kinds of three alike and gains less than 0.01 at mixed tables. In the scenario tests it gains 0.046 at mixed tables and loses 0.012 against three copies.
+- **Personalities in training (`cP`) are a swap between kinds:** better against three payers under the rule (+0.09 after the auction), worse against withholders under theirs (-0.04), even elsewhere.
+- **Build distance (`lay_distances`) does no harm, and no gain is shown.** The nine usual tables after the auction: +0.016 in the first pair of runs, +0.002 in the second. It stays an option; the networks meant for play use it.
+- **The larger network is worth about 0.02 after the auction at equal games,** as before: `lgN` (d256, 15 layers, 7,680 iterations) on `so_stN128` +0.010 ± 0.012 / +0.033 / +0.007. The small network's next 7,680 iterations were worth twice that.
+
+**No scenario breaks a network.** Seven networks score above even in every cell: 0.05 (a seat taken over in mid-game against three copies of `so_dayS256`) to 0.96 (three opponents that err 30% of the time). After human openings 0.13 against three copies and 0.32 at a mixed table, the same from the 17 games held out of training. `c0` and `c0b` differ by 0.016 at most there.
+
+**Three more personalities:** the tweaker values each private at its recent average price and an offset of up to ¥10 either way (`private_prices`, `tweaker_spread`), the gobbler buys as many as it can, at up to 60% above face value (`gobbler_premium` 0.6), and the second-choice player plays its second-likeliest move where that has 5% or more (`second_floor`). None of them beats any of seven networks. The gobbler, like the dumper, is never trained with.
+
+**Copies trained under a rule or another goal hardly change.** Eight copies of `so_stN256`, 720 iterations each at twice the rate: 8 to 12% of their choices differ, as between checkpoints of one run, and most of that within 180 iterations. Playing for first place alone (`own_goal`) brought more last places and no more firsts; playing not to be last, fewer firsts and as many lasts. Only the copy pulled towards human play (`anchor`) differed most and cost nothing.
+
+**Self-play sees few openings.** The effective number of different sets of floated companies in 33 games (at the first OR / after SR3 / after SR5):
+
+| | First OR | SR3 | SR5 |
+|---|---|---|---|
+| Self-play, temperature 1 | 2.4 | 8.4 | 1.1 |
+| Self-play, temperature 0.5 | 1.7 | 3.5 | 1.1 |
+| After an odd first stock round, mixed table | 10.0 | 23.4 | 3.7 |
+| Humans | 11.5 | 20.5 | 3.9 |
+
+Uwajima floats first in 72% of the games. With one floater at the table that falls to 26%, but the other seats still go for it. Tosa floats by the first OR in 52% of the human games and in at most 2% of ours.
+
+**Blocked moves** (the user's idea; `block_move_chance`, `block_company_chance`): now and then the likeliest move of a learning seat is made illegal, or nobody may start a certain company for a stock round, so that the network has to find another way.
+
+- The seat sees the blocked move as legal and draws again if it draws it. The critic doesn't learn from the forced decision, and the advantages of earlier decisions end at its value of the forced position.
+- **A forced move must train as if the blocked one were illegal,** as a choice among the rest. Scored by its chance among all moves instead, it pushed every alternative down, since most forced moves are worse: after one epoch the entropy at the same positions fell from 0.237 to 0.202. With the fix it is 0.244.
+- Forced moves beat the critic's expectation in about a quarter of the cases. Whether the run gains is open (`bl`, and `cx` with personalities beside it).
+
+**More targets for the critic don't help: closed.** Nine arms in two offline tests, with 2 to 3 million positions each, were taught more than the result: floated companies, trains, incomes, share prices and certificates at the next stock rounds; the phase the game ends in, who goes bankrupt, the best routes at the next two ORs, ¥325 at SR1. Every head learned its target. Against play-outs at 480 held-out positions the error of the value stayed at 0.150, within 1% of the same training without them.
+
+**Bankruptcies alone don't help either.** They end 3.3% of the self-play games, nearly always over the last train, a D. Near one the critic looks too hopeful, but those positions were picked because a bankruptcy followed; over all positions it expects 0.68% where 0.65% happen. Fifty facts about trains, money and sister companies foresee them no better than the critic's own features do (AUC 0.816 against 0.833). They cost about 0.004 a seat and game.
 
 ## 5. Not tested, and risks
 
