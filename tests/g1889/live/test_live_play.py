@@ -14,7 +14,9 @@ import numpy as np
 import pytest
 import torch
 
+import g1889.constants as K
 from g1889.entities.bank import BANK, BANK_ACCOUNT
+from g1889.entities.corp import CORPS
 from g1889.state import GameState
 from games import get_game
 from mcts.evaluator import NNEvaluator
@@ -27,6 +29,7 @@ from utils_18xx import g1889_live, live
 from utils_18xx.api_client import TransientError
 from utils_18xx.g1889_live import Choice, G1889LiveEngine, G1889ModelRegistry, PolicyChooser
 from utils_18xx.g1889_ruby import RubyEngine, RubyError
+from utils_18xx.g1889_snapshot import CORP
 from utils_18xx.game_feed import compute_game_status
 from utils_18xx.live_game import LiveGame, NeedsPerson, game_models
 
@@ -163,6 +166,26 @@ def test_the_bot_answers_outside_its_turn(engine, count, kinds):
     (action,) = engine.process_turn(game, 2, bot_user_id=344)
     assert action["type"] in kinds
     assert engine.process_turn(game, 1, bot_user_id=90) == []
+
+
+@pytest.mark.parametrize("wanted", [True, False])
+def test_dr_is_exchanged_before_the_purchase_that_ends_the_turn(make_site, engine, monkeypatch, wanted):
+    """In 314 player 90, DR's owner, has the cash for one share of KO. Our engine would then offer the
+    exchange in what is left of the turn, which 18xx.games ends with the purchase."""
+    purchase = K.STOCK_IPO + CORP["KO"]
+
+    def choose(view, should_stop):
+        ids = range(K.ACTION_SIZE_STOCK)
+        rest = K.STOCK_DR if wanted else K.STOCK_PASS
+        return Choice(purchase if CORPS[CORP["KO"]].ipo_shares(view) == ipo else rest, np.array(ids), np.ones(len(ids)))
+    site = make_site(up_to("314", 7), [1])
+    ipo = CORPS[CORP["KO"]].ipo_shares(engine._load(engine._sync(site.game)))
+    site.listen()
+    monkeypatch.setattr(engine, "_chooser", SimpleNamespace(choose=choose))
+    site.play()
+    assert [(user, action["type"], action["entity"]) for user, action in site.posts] == [
+        *([(90, "buy_shares", "DR")] if wanted else []), (90, "buy_shares", 90)]
+    assert site.game["acting"] != [90] and not reasons(site)
 
 
 def test_a_purchase_from_the_bot_is_noticed_and_played_on(make_site):

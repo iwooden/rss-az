@@ -32,12 +32,19 @@ special.
    graphs and costs included. What the network reads and Ruby doesn't keep (the auction's
    payouts after a round of passes, and who withheld dividends) the extractor counts.
    `tests/g1889/live/test_sync.py` checks that the network's inputs are those of a game
-   played through our own engine.
+   played through our own engine, under training's options too.
 2. **Decide.** The network chooses under the engine options of its checkpoint, on a copy.
    The real state has all options off, as people may make moves that training leaves out.
    Our engine splits an action into several decisions (a private, then the bid; a hex, then
    the tile), so the bot decides until an action is complete. Decisions our engine makes by
    itself become actions where Ruby asks for them: routes, a pass with nothing else to do.
+
+   One thing would get lost: 18xx.games ends a stock turn, or skips it, once its player has
+   nothing to buy or sell, where our engine still offers DR's exchange and MF's port tile.
+   The v3 networks count on that: in their 3-player opening the bot buys a fourth share of
+   IR, then exchanges DR for the fifth, so that IR runs in the first operating round. So
+   before an action that ends the turn, the bot asks the network what it would do in the
+   rest of it, and makes such a move first (`_sooner`).
 3. **Check.** Ruby makes the action and applies it to the game as the site will, which
    validates it. Ruby's state must then be one our engine expects: after the decision, or
    at one of the forced decisions that follow it.
@@ -90,11 +97,12 @@ still to act after that, it goes on by itself. `/poke/GAME_ID` makes it try agai
 
 ## 5. Known limits
 
-- **DR and MF on a skipped stock turn.** Our engine offers DR's exchange and MF's port tile
-  on every stock turn of their owner. 18xx.games skips a player who can neither buy nor
-  sell, so the bot isn't asked then. It gets to use them on its next real turn in a stock
-  round, or in the turn of a company it is president of
-  ([engine-design.md](engine-design.md), Section 12, item 4).
+- **DR and MF on a stock turn that 18xx.games skips.** Our engine offers them on every
+  stock turn of their owner, and 18xx.games only on one with something to buy or sell
+  (Section 2). On a later turn that is skipped after someone else's move the bot isn't
+  asked, and gets to use them on its next real turn, or in the turn of a company it is
+  president of. In nine games of a v3 network it wanted to do so on such a turn 0.01 times
+  in all.
 - **The moment of the post.** The worker checks for changes just before it sends. A move by
   someone else in the fraction of a second after that meets the site's own check: the
   action is refused unless it is legal there too.

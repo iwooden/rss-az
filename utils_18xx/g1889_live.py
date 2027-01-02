@@ -99,11 +99,13 @@ def load_position(snap: Snapshot, max_players: int) -> GameState:
     """Our state of Ruby's position, all engine options off, as people may make the
     moves our training leaves out."""
     state = load_state(snap, len(snap["players"]), max_players)
+    # Our engine asks for the private moves before the lay, where Ruby takes both.
     if snap["game"]["step"] == "Track" and TURN.step(state) == K.STEP_TRACK:
-        # Our engine asks for the private moves before the lay, where Ruby takes both.
         TURN.set_step(state, K.STEP_BUY_PRIVATE_PRE)
         if len(_legal(state)) == 1:
             TURN.set_step(state, K.STEP_TRACK)
+    elif TURN.step(state) == K.STEP_ER_BONUS and TURN.return_step(state) == K.STEP_TRACK:
+        TURN.set_return_step(state, K.STEP_BUY_PRIVATE_PRE)
     return state
 
 
@@ -187,28 +189,49 @@ class G1889LiveEngine:
 
     # ------------------------------------------------------------------- plan
 
-    def _plan(self, state: GameState, synced: dict[str, Any], should_stop: Callable[[], bool] | None,
-              show: bool = False) -> tuple[Intent, list[GameState]]:
-        """Decide from ``state`` on until the decisions complete an action. Returns it
-        as the composer's intent, with every state that Ruby may wait at after it:
-        ``state`` itself, if the action only closes a step our engine is past, and from
-        the decision on each that the driver passed by itself, and where it stopped."""
-        start, state = state, self._copy(state)
+    def _plan(self, start: GameState, synced: dict[str, Any], should_stop: Callable[[], bool] | None,
+              show: bool = False, first: int | None = None) -> tuple[Intent, list[GameState]]:
+        """Decide from ``start`` on, beginning with ``first`` if given, until the decisions
+        complete an action. Returns it as the composer's intent, with every state that Ruby
+        may wait at after it: ``start`` itself, if the action only closes a step our engine
+        is past, and from the decision on each that the driver passed by itself, and where
+        it stopped."""
+        state, given = self._copy(start), first
         while True:
             raise_if_stale(should_stop)
             history: list[tuple[np.ndarray, int, int]] = []
             if A.get_decision_phase_py(state) < 0:  # Ruby's Route step, which our engine runs by itself
                 DRIVER.advance(state, history)
-            elif DRIVER.apply_action(state, self._decide(state, synced, should_stop, show), history) == STATUS_INVALID:
-                raise NeedsPerson("our engine refused the move chosen")
+            else:
+                chosen = self._decide(state, synced, should_stop, show) if given is None else given
+                given = None
+                if DRIVER.apply_action(state, chosen, history) == STATUS_INVALID:
+                    raise NeedsPerson("our engine refused the move chosen")
             for i, (row, phase, action) in enumerate(history):
                 view = self._view_of(row, state)
                 intent = (decision_intent(view, phase, action, forced=i > 0) if phase >= 0
                           else route_intent(view) if action == K.STEP_ROUTE else None)
                 if intent is not None:
+                    if first is None and (sooner := self._sooner(start, state, synced, should_stop, show)) is not None:
+                        return self._plan(start, synced, should_stop, show, sooner)
                     later = [self._view_of(row, state) for row, phase, action in history[i + 1:]
                              if phase >= 0 or action == K.STEP_ROUTE]
                     return _by_user(intent, synced["players"]), [start, *later, *self._skip_sr_turns(state)]
+
+    def _sooner(self, start: GameState, after: GameState, synced: dict[str, Any],
+                should_stop: Callable[[], bool] | None, show: bool) -> int | None:
+        """DR's exchange or MF's port tile, if the player at ``start`` must make it before the
+        action that leads to ``after``: Ruby ends their SR turn with the action, or skips
+        their next, as nothing else is left to do there, and the network would make it then."""
+        if A.get_decision_phase_py(start) != K.DPHASE_STOCK:
+            return None
+        offered = set(_legal(start)) & {K.STOCK_DR, K.STOCK_MF}
+        for state in self._skip_sr_turns(after) if offered else ():
+            if (A.get_decision_phase_py(state) == K.DPHASE_STOCK and only_dr_or_mf_besides_pass(state)
+                    and TURN.active_player(state) == TURN.active_player(start)
+                    and (action := self._decide(state, synced, should_stop, show)) in offered):
+                return action
+        return None
 
     def _decide(self, state: GameState, synced: dict[str, Any], should_stop: Callable[[], bool] | None,
                 show: bool) -> int:
@@ -249,6 +272,7 @@ class G1889LiveEngine:
     def _skip_sr_turns(self, state: GameState) -> Iterator[GameState]:
         """``state``, and where the game goes on from it past the SR turns that offer
         nothing but DR's exchange or MF's port tile, which Ruby skips."""
+        state = self._copy(state)
         yield self._copy(state)
         while A.get_decision_phase_py(state) == K.DPHASE_STOCK and only_dr_or_mf_besides_pass(state):
             DRIVER.apply_action(state, K.STOCK_PASS)
