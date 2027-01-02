@@ -93,6 +93,14 @@ def test_a_price_that_keeps_one_yen_is_logged_as_it_was_paid():
     assert top and check_export("export-keep-one", log, played.net_worths, redrive(played)[1]) == []
 
 
+def test_dr_takes_another_share_than_the_purchase_it_goes_out_before():
+    """An IR share bought last in an SR turn, then DR's exchange for the next one, where Ruby has ended the turn."""
+    played = random_game(5, 1775)
+    log, notes = compose(played, created_at=1)
+    assert [note["kind"] for note in notes] == ["moved_exchange"]
+    assert check_export("export-dr-after-ir", log, played.net_worths, redrive(played)[1]) == []
+
+
 def test_the_games_reach_the_rare_actions(games):
     kinds = Counter((a["type"], a["entity_type"]) for _, log, _ in games.values() for a in log["actions"])
     for kind in [("bankrupt", "corporation"), ("discard_train", "corporation"), ("buy_shares", "company"),

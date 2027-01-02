@@ -265,7 +265,8 @@ module G1889Compose
     def apply_buy_shares(intent)
       corp = corporation(intent['corporation'])
       shares = intent['source'] == 'pool' ? @game.share_pool.shares_of(corp) : corp.ipo_shares
-      share = shares.reject(&:president).first
+      # DR takes the last one: a purchase it goes out before names the first.
+      share = shares.reject(&:president).public_send(intent['entity_type'] == 'company' ? :last : :first)
       reject("no #{intent['source']} share of #{corp.id}") unless share
       submit(intent.slice('type', 'entity', 'entity_type').merge('shares' => [share.id], 'percent' => share.percent))
     end
