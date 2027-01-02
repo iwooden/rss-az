@@ -444,7 +444,7 @@ module G1889Extract
       step = round.steps.find { |s| s.is_a?(Engine::Step::BuyCompany) }
       return nil unless corp && step
 
-      companies = @game.purchasable_companies(corp).select { |c| @game.company_sellable(c) }
+      companies = @game.purchasable_companies(corp).select { |c| @game.company_sellable?(c) }
       { 'actions' => step.actions(corp), 'companies' => companies.map { |c| [c.sym, c.min_price, c.max_price(corp)] } }
     end
 
