@@ -416,13 +416,18 @@ auction pass cap).
 
 ## Live 18xx.games Play
 
-The live server follows games, synchronizes them into this engine, runs MCTS
-on the bots' turns, and posts the chosen actions back. Each followed game is
-downloaded from the 18xx.games API once; after that the server follows the
-actions 18xx.games publishes on its MessageBus (the same long-poll updates the
-browser uses), recomputes whose turn it is locally, and only re-downloads when
-the update stream has a gap. Followed games are saved under
-`runtime/game_feeds/` so restarts resume following them without downloading.
+The live server plays Rolling Stock Stars and Shikoku 1889, told apart by the
+game's title. It follows games, synchronizes them into our engine, chooses the
+bots' moves, by MCTS in RSS and by the network's policy in 1889, and posts them
+back. Each followed game is downloaded from the 18xx.games API once; after that
+the server follows the actions 18xx.games publishes on its MessageBus (the same
+long-poll updates the browser uses), recomputes whose turn it is locally, and
+only re-downloads when the update stream has a gap. Followed games are saved
+under `runtime/game_feeds/` so restarts resume following them without
+downloading.
+
+How 1889 is played, and when its bot leaves a turn to a person, is in
+[`1889/live-play.md`](1889/live-play.md). The next paragraph is about RSS.
 
 Live decisions use the checkpoint's `v3_behavior`, acquisition scope, and ACQ
 price cap (`max_acq_price_actions`; `--max-acq-price-actions` overrides it).
@@ -450,6 +455,16 @@ transformer checkpoint can serve 3-5 player games:
 }
 ```
 
+Player counts at the top level are RSS's. 1889's go under its name, here with a
+checkpoint of `train.ppo`:
+
+```json
+{
+  "3-5": "latest",
+  "1889": {"3-5": "checkpoints-1889/checkpoint_epoch_0400.pt"}
+}
+```
+
 `runtime/auth.json` maps bot names to 18xx.games session tokens:
 
 ```json
@@ -473,6 +488,9 @@ Start the live server:
   --simulations 400 \
   --model-output
 ```
+
+`--simulations` and the search options are RSS's. 1889 samples its moves from the
+policy at `--policy-temperature` (default 0.5; 0 for the likeliest move).
 
 When `--base-url` points at `https://18xx.games`, outbound API requests are
 throttled by default to one request start every 10 seconds. Override with
@@ -498,7 +516,16 @@ games are followed but never queued.
 If another player moves or undoes (undos are new actions) while a bot is
 searching or posting in a followed game, the bot drops its plan and re-plans
 from the new state, or stops if it is no longer acting. Games the bot plays
-without following them (`poke`) have no such check.
+without following them (`poke`) have no such check; 1889 is played only in
+followed games.
+
+An 1889 bot posts nothing that it can't check first. Turns that it leaves to a
+person are listed with the reason, next to notices such as another player's
+purchase from the bot:
+
+```bash
+curl http://localhost:8080/attention
+```
 
 For manual testing, the loopback-only poke endpoint queues every configured
 bot for a game, followed or not:

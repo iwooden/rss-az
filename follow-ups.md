@@ -14,7 +14,9 @@ Improvements noticed while working on the 1889 v3 experiments, 2026-12-21. None 
 2. **Live play can post a move twice** (`utils_18xx/api_client.py:85`). If the reply to a POST is lost, the same action is sent again
    without an id, and the check for changes ignores the bot's own moves, so a second "pass" could count as its next decision.
    The double send is confirmed against a fake server; what 18xx.games does with it is read only. Small: before a retry, look for the bot's own new action.
+   1889's live play avoids it: it sends once and looks in the feed (`1889/live-play.md`, Section 2). RSS still retries.
 3. **After three failed posts the bot sits idle** until someone acts or pokes it (`utils_18xx/live.py:3598`, read). Small, together with 2.
+   RSS only: 1889 tries again after looking in the feed, and lists the turn at `/attention` if that keeps failing.
 4. **A replay-buffer save cut short loads as mismatched rows** (`train/replay_buffer.py:620`, confirmed). Once the ring is full, all saves
    have the same shapes, so `load` cannot tell; all 100 test rows paired a state with another game's value target.
    Checkpoints are not written atomically either (`train/checkpoint.py:61`, read). Small: write to a temporary name, then rename.
