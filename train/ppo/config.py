@@ -94,8 +94,8 @@ class PPOConfig:
     # ruled out. With block_move_chance, a decision of a seat that learns has its likeliest
     # move blocked: if it draws that, it draws again from the rest. With block_company_chance,
     # a stock round has a company, drawn at random, that nobody may start in it. A move made
-    # because another was blocked trains against all moves, the blocked one too, and the
-    # advantages of the decisions before it don't count what it led to.
+    # because another was blocked trains as if that one were illegal, and the advantages of
+    # the decisions before it don't count what it led to.
     block_move_chance: float = 0.0
     block_company_chance: float = 0.0
     # What the network being trained plays for (mcts/evaluator.py's GOALS): "finish", as
