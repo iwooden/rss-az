@@ -551,10 +551,13 @@ Notes below name RSS's implementations where they matter
   of a seat that learns has its likeliest move blocked. With the second's, a stock round has
   a company, drawn from those not started yet, that nobody may start in it. A seat that
   learns still sees the move as legal; if it draws it, it draws again from the rest. Such a
-  forced move (`Rollout.forced`) trains like any other, by its chance among all moves, so one
-  that does better than the critic expected gains on the blocked move too. What it led to
-  doesn't count for the decisions before it: their GAE ends at the critic's value of the
-  position it was made in. The critic skips the forced decisions themselves, but the final
+  forced move (`Rollout.forced`) trains as if the blocked one were illegal: the policy's choice
+  among the rest, by its chance among them. It doesn't make the rest as a whole likelier or
+  less likely against the blocked move. Trained by its chance among all moves, it did the
+  latter: forced moves are mostly worse, and come far more often than the policy plays them,
+  so the policy's entropy on the same positions fell by 15% in 60 iterations. What a forced
+  move led to doesn't count for the decisions before it: their GAE ends at the critic's value
+  of the position it was made in. The critic skips the forced decisions themselves, but the final
   results it learns from (`value_targets`) include what they led to. The other seats just
   lose the closed company's start, unless it is their only move. `ppo/forced_share` is the
   forced moves' share of the decisions that train the policy, `ppo/forced_better` how often

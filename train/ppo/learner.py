@@ -235,7 +235,7 @@ class Rollout:
         self.actions = zeros(steps, envs, dtype=torch.long)
         self.own = zeros(steps, envs, dtype=torch.bool)  # those that train the policy: VecEnv.trains
         self.forced = zeros(steps, envs, dtype=torch.bool)  # those made because another move was blocked
-        # The trained network's, whoever chose the action.
+        # The trained network's, whoever chose the action; a forced one's among the rest.
         self.log_probs = zeros(steps, envs)
         # Length of the policy loss's gradient on the logits, for an advantage of 1.
         self.gradients = zeros(steps, envs)
@@ -310,13 +310,20 @@ class Rollout:
                         drawn = torch.rand(len(action), device=self.device) < ppo.block_move_chance
                         drawn &= self.own[t, s] & (self.legal[t, s].sum(1) > 1) & (blocked < 0)
                         blocked = torch.where(drawn, logits.argmax(1), blocked)
-                        action, self.forced[t, s] = draw_around(logits, action, blocked)
+                        action, forced = draw_around(logits, action, blocked)
+                        self.forced[t, s] = forced
+                        # A forced move trains the choice among the rest: on all moves it would
+                        # teach, far more often than the policy plays them, that they are worse.
+                        out = torch.zeros_like(self.legal[t, s]).scatter(1, blocked.clamp_min(0)[:, None], forced[:, None])
+                        self.legal[t, s] &= ~out
+                        log_probs = F.log_softmax(logits.masked_fill(out, -1e9), -1)
                     opponents.play(turns, self.inputs[t, s], self.legal[t, s], action, self.amp_dtype, second, acted)
                     env.actions[s] = action.squeeze(1).cpu().numpy()
                     if acted is not None:
                         env.acted[s] = acted.squeeze(1).cpu().numpy()
                     env.send(g)
                     withheld += (probs[:, self.withhold_slot] * dividend).sum()
+                    probs = log_probs.exp()
                     self.actions[t, s] = action.squeeze(1)
                     self.log_probs[t, s] = log_probs.gather(1, action).squeeze(1)
                     chosen = probs.gather(1, action).squeeze(1)

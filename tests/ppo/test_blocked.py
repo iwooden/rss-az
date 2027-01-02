@@ -90,56 +90,57 @@ def test_nobody_starts_a_stock_round_s_closed_company():
 
 
 @pytest.mark.parametrize("options", [dict(block_move_chance=0.3), dict(block_company_chance=1.0), {}])
-def test_only_seats_that_learn_are_forced_and_their_chances_are_the_policy_s(config, options):
+def test_only_seats_that_learn_are_forced_and_then_the_blocked_move_counts_as_illegal(config, options, monkeypatch):
     ppo = tiny_ppo(num_envs=32, rollout_steps=40, minibatch_size=64, opening_weight=1.0 if "block_company_chance" in options else 0.5,
                    personalities=[["payer", 1]], personality_share=0.5, **options)
+    seen = []  # by group and step: the logits over every legal move, and what was blocked
+
+    def draw(logits, actions, blocked):
+        seen.append((logits, blocked))
+        return draw_around(logits, actions, blocked)
+
+    monkeypatch.setattr("train.ppo.learner.draw_around", draw)
     torch.manual_seed(0)
     learner, rollout = Learner(config, ppo, CPU), Rollout(config, ppo, CPU, seed=0)
     try:
         rollout.collect(learner.model)
-        forced, legal = rollout.forced, rollout.legal[:-1]
-        assert bool(forced.any()) == bool(options) and not (forced & ~rollout.own).any() and not (forced & (legal.sum(2) < 2)).any()
+        forced, legal, actions = rollout.forced, rollout.legal[:-1], rollout.actions[..., None]
+        assert bool(forced.any()) == bool(options) and not (forced & ~rollout.own).any()
         with torch.no_grad():
             logits, _ = forward(learner.model, rollout.inputs[:-1].flatten(0, 1), legal.flatten(0, 1), None)
         log_probs = logits.log_softmax(-1).view(*forced.shape, -1)
-        torch.testing.assert_close(rollout.log_probs, log_probs.gather(2, rollout.actions[..., None]).squeeze(2), atol=1e-3, rtol=1e-3)
+        torch.testing.assert_close(rollout.log_probs, log_probs.gather(2, actions).squeeze(2), atol=1e-3, rtol=1e-3)
+        assert legal.gather(2, actions).all() and len(seen) == (rollout.env.groups * 40 if options else 0)
+        every, blocked = legal, torch.full(forced.shape, -1)
+        if options:
+            steps = [list(zip(*seen[i:i + rollout.env.groups])) for i in range(0, len(seen), rollout.env.groups)]
+            every = torch.stack([torch.cat(logits) for logits, _ in steps]) > -1e8
+            blocked = torch.stack([torch.cat(slots) for _, slots in steps])
+            out = torch.zeros_like(every).scatter(2, blocked.clamp_min(0)[..., None], forced[..., None])
+            assert torch.equal(legal, every & ~out) and (every & out).sum() == forced.sum()
         if "block_move_chance" in options:
-            assert not (log_probs.argmax(2) == rollout.actions)[forced].any()
-            chosen = (rollout.own & (legal.sum(2) > 1))
-            want = 0.3 * log_probs.exp().amax(2)[chosen].mean()
-            assert float(forced[chosen].float().mean()) == pytest.approx(float(want), abs=0.05)
+            chosen = rollout.own & (every.sum(2) > 1)
+            assert float((blocked >= 0)[chosen].float().mean()) == pytest.approx(0.3, abs=0.06) and (blocked[~chosen] < 0).all()
         metrics = learner.update(rollout)
         assert ("ppo/forced_better" in metrics) == bool(options)
     finally:
         rollout.close()
 
 
-def test_a_forced_move_that_wins_gains_on_the_blocked_one(config):
-    """The policy is all but sure of the losing move. Blocked, it makes the other, wins, and learns from it."""
+def test_forced_moves_still_train_the_policy(config):
+    """Nothing else trains it here, as every decision is a forced one."""
     torch.manual_seed(0)
-    ppo = tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64, target_kl=0.1)
-    learner = Learner(dataclasses.replace(config, learning_rate=0.003), ppo, CPU)
-
-    rollout, good = _fake_rollout(8, learner)
-
-    def chance() -> float:
+    learner = Learner(dataclasses.replace(config, learning_rate=0.003), tiny_ppo(num_envs=64, rollout_steps=8, minibatch_size=64, target_kl=0.1), CPU)
+    chances = []
+    for i in range(13):
+        rollout, good = _fake_rollout(8, learner, seed=i)
         with torch.no_grad():
             logits, _ = forward(learner.model, rollout.inputs[0, :1], rollout.legal[0, :1], None)
-        return float(logits.double().softmax(-1)[0, good])
-
-    for i in range(25):  # the winning move, renamed the losing one
-        rollout, good = _fake_rollout(8, learner, seed=i)
-        rollout.terminal.neg_()
+        chances.append(float(logits.softmax(-1)[0, good]))
+        rollout.forced[:] = True
         learner.update(rollout)
         learner.iteration += 1
-    before = chance()
-    assert before < 0.001
-    for i in range(25):
-        rollout, good = _fake_rollout(8, learner, seed=i, lose=0.9)
-        rollout.forced = rollout.actions == good
-        learner.update(rollout)
-        learner.iteration += 1
-    assert chance() > 20 * before
+    assert chances[-1] > chances[0] + 0.1, chances
 
 
 def test_the_critic_skips_forced_decisions(config):
