@@ -54,6 +54,9 @@ the same state and evaluator, but its settings for PPO's networks are untested.
 30 s in a fresh download, whether the action arrived, and plans again from there. After
 four lost posts in a row the turn goes to a person.
 
+Against 18xx.games the client spaces its requests 10 s apart (`--api-min-interval`), so an
+operating turn of six actions takes about a minute.
+
 ## 3. What the bot is asked outside its turn
 
 | Ruby waits for | Answer |
@@ -95,13 +98,17 @@ still to act after that, it goes on by itself. `/poke/GAME_ID` makes it try agai
 - **The moment of the post.** The worker checks for changes just before it sends. A move by
   someone else in the fraction of a second after that meets the site's own check: the
   action is refused unless it is legal there too.
+- **The site's version of the engine.** Every check runs in `submodules/18xx`, and the site
+  may be newer. It validates each post itself, so a difference shows as a refused action.
 - Notices and open turns are kept in memory. After a restart, open turns are found again;
   notices are only in the log.
 
 ## 6. Trying it on a real server
 
-Not tested, as everything so far ran offline against the local Ruby engine: the real
-server's replies and MessageBus with an 1889 game, timing, and sessions.
+Everything so far ran offline, against the local Ruby engine and stand-ins for the site
+(`tests/g1889/live/site.py`). Not tested: the real server's replies and MessageBus with an
+1889 game, its timing, and sessions. Before starting, bring `submodules/18xx` up to date and
+run `tests/g1889`.
 
 1. On the local 18xx.games stack: a 3-player game with one bot, and one with bots in every
    seat, to the end. During the first, undo while the bot is thinking and right after its
