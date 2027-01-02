@@ -282,7 +282,7 @@ def _by_private(view: GameState, private: int, reach: str | None = None) -> Inte
     return {"entity": D.PRIVATE_SYMS[private], "entity_type": "company", **where}
 
 
-def _only_dr_or_mf_besides_pass(view: GameState) -> bool:
+def only_dr_or_mf_besides_pass(view: GameState) -> bool:
     """An SR turn the engine offers for DR or MF alone, which Ruby skips or ends
     without logging anything: its step offers nothing, not even the pass."""
     buf = np.empty(K.MAX_ACTION_SIZE, dtype=np.uint16)
@@ -325,7 +325,7 @@ def decision_intent(view: GameState, phase: int, action: int, forced: bool) -> I
                 "price": A.price_amount_py(view, action)}
     if phase == K.DPHASE_STOCK:
         if kind == A.ACTION_PASS:
-            return {"type": "pass", **_by_player(view), "optional": forced or _only_dr_or_mf_besides_pass(view),
+            return {"type": "pass", **_by_player(view), "optional": forced or only_dr_or_mf_besides_pass(view),
                     "done": bool(TURN.sr_bought(view) or TURN.sr_sold_mask(view))}
         if kind in (A.ACTION_BUY_IPO, A.ACTION_BUY_POOL):
             return {"type": "buy_shares", **_by_player(view), "corporation": _corp_sym(info.corp),

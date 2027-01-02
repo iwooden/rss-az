@@ -40,7 +40,7 @@ module G1889Compose
 
   module_function
 
-  # Loads the engine with its stdout logger silenced, as tests/g1889/replay/extract_states.rb does.
+  # Loads the engine with its stdout logger silenced, as utils_18xx/g1889_extract_states.rb does.
   def load_engine
     real_stdout = $stdout.dup
     $stdout.reopen(File::NULL, 'w')
@@ -53,7 +53,7 @@ module G1889Compose
   end
 
   class Composer
-    attr_reader :notes
+    attr_reader :game, :notes
 
     def initialize(doc)
       @doc = doc
