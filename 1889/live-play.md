@@ -108,21 +108,29 @@ still to act after that, it goes on by itself. `/poke/GAME_ID` makes it try agai
   action is refused unless it is legal there too.
 - **The site's version of the engine.** Every check runs in `submodules/18xx`, and the site
   may be newer. It validates each post itself, so a difference shows as a refused action.
+  One is likely after an old copy: the bot's post must name what other players' programs do
+  next, and since December 30, 2026 they can buy shares without stopping for others, or from
+  a treasury. So **update the submodule before a real game**: sync the fork, move the
+  pointer, and run `tests/g1889`, `tests/games_18xx` and `tests/test_*18xx*`.
 - Notices and open turns are kept in memory. After a restart, open turns are found again;
   notices are only in the log.
 
-## 6. Trying it on a real server
+## 6. Tried on a local copy of the site, not on 18xx.games
 
-Everything so far ran offline, against the local Ruby engine and stand-ins for the site
-(`tests/g1889/live/site.py`). Not tested: the real server's replies and MessageBus with an
-1889 game, its timing, and sessions. Before starting, bring `submodules/18xx` up to date and
-run `tests/g1889`.
+On January 1, 2027 `so_ld` (temperature 0.5) played on local copies of the site, one of
+September 2026 and one of December 31, through the real server, its MessageBus and sessions:
 
-1. On the local 18xx.games stack: a 3-player game with one bot, and one with bots in every
-   seat, to the end. During the first, undo while the bot is thinking and right after its
-   post; stop the live server in the middle of its turn and start it again; program a
-   pass; buy the bot's train for ¥1; make it discard.
-2. Create a game with the beginner variant: the bot must post nothing and `/attention`
-   must show why.
-3. On 18xx.games: a game among friends who know that one seat is a bot, with
-   `--model-output`, and `/attention` checked now and then.
+- **One bot against simulated people:** four games of 3 and 4 players to the end, two on
+  each version. The people were another network that also undid over 80 moves, while the bot
+  was thinking and right after its posts, bought its trains for ¥1, programmed passes and,
+  on the newer version, purchases. The live server was killed 11 times in the middle of a
+  game and went on after each restart. The site took all 663 posts.
+- **Bots in every seat:** a 3-player game to the end on the newer version, with a forced
+  discard.
+- **The beginner variant:** nothing posted, and `/attention` showed why.
+
+A move takes 1 to 2 s there, most of it in the Ruby processes started for each.
+
+Not tested: 18xx.games itself, with its distance, its load and the 10 s between requests,
+and real people. The first game there should be one among friends who know that a seat is a
+bot, with `--model-output`, and `/attention` checked now and then.
